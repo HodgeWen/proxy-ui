@@ -606,14 +606,17 @@ function isQuicProtocol(protocol: string): boolean {
     「0」单独合法；微秒的 µ（U+00B5）与 μ（U+03BC）内核均接受 */
 const DURATION_RE = /^0$|^([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+$/
 
-/** 编辑旧 VMess（只有 wsPath）时补成 transport=ws；空传输视为 tcp */
+/** 打开旧 VMess（无 transport，wsPath 缺失或空）时写成 transport=ws、path 为 / 或原 wsPath。
+    新建空壳没有 tls / wsPath，仍写成 tcp；已显式 tcp 不改。 */
 export function normalizeTransportConfig(protocol: string, cfg: Record<string, unknown>): void {
   if (!transportSupported(protocol)) return
   const transport = typeof cfg.transport === 'string' ? cfg.transport : ''
-  const wsPath = typeof cfg.wsPath === 'string' ? cfg.wsPath : ''
-  if (protocol === 'vmess' && !transport && wsPath) {
+  const hasWsPath = Object.hasOwn(cfg, 'wsPath')
+  const wsPath = typeof cfg.wsPath === 'string' ? cfg.wsPath.trim() : ''
+  if (protocol === 'vmess' && !transport && (hasWsPath || Object.hasOwn(cfg, 'tls'))) {
     cfg.transport = 'ws'
-    if (cfg.path == null || cfg.path === '') cfg.path = wsPath
+    const path = typeof cfg.path === 'string' ? cfg.path.trim() : ''
+    if (!path) cfg.path = wsPath || '/'
   }
   delete cfg.wsPath
   if (cfg.transport == null || cfg.transport === '') cfg.transport = 'tcp'

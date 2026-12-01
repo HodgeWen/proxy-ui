@@ -150,7 +150,7 @@ func inboundJSON(e InboundEntry, cfg any) (map[string]any, error) {
 		}
 		in["users"] = users
 	case *VMessConfig:
-		if err := writeTransport(in, c.Stream(c.WSPath), c.TLS.ServerName); err != nil {
+		if err := writeTransport(in, c.vmessStream(), c.TLS.ServerName); err != nil {
 			return nil, err
 		}
 		tls, err := c.TLS.tlsJSON(false, true, e.Cert)
@@ -222,7 +222,7 @@ func writeTransport(in map[string]any, stream Stream, serverName string) error {
 		transport := map[string]any{"type": TransportHTTPUpgrade, "path": stream.Path}
 		host := stream.Host
 		if host == "" {
-			host = concreteServerName(serverName)
+			host = ConcreteServerName(serverName)
 		}
 		if host != "" {
 			transport["host"] = host
@@ -257,8 +257,8 @@ func ClientTransport(stream Stream, host string) (map[string]any, error) {
 	}
 }
 
-// concreteServerName 返回可做精确 Host 校验的域名。空串与通配符不能用（httpupgrade 是全字匹配）。
-func concreteServerName(name string) string {
+// ConcreteServerName 返回可做精确 Host 校验的域名。空串与通配符不能用（httpupgrade 是全字匹配）。
+func ConcreteServerName(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" || strings.Contains(name, "*") {
 		return ""

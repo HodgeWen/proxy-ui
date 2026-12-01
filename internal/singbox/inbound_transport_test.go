@@ -124,19 +124,80 @@ func TestInboundTransportServerJSON(t *testing.T) {
 		t.Errorf("旧 wsPath 应仍是 WebSocket: %v", transport)
 	}
 
-	fresh, err := ParseInboundConfig(ProtoVMess, `{"tls":{"enabled":true,"serverName":"cdn.example.com","certMode":"path","certPath":"/tmp/c.pem","keyPath":"/tmp/k.pem"}}`)
+	for _, raw := range []string{
+		`{"tls":{"enabled":true,"serverName":"cdn.example.com","certMode":"path","certPath":"/tmp/c.pem","keyPath":"/tmp/k.pem"}}`,
+		`{"wsPath":"","tls":{"enabled":true,"serverName":"cdn.example.com","certMode":"path","certPath":"/tmp/c.pem","keyPath":"/tmp/k.pem"}}`,
+		`{"wsPath":"  ","tls":{"enabled":true,"serverName":"cdn.example.com","certMode":"path","certPath":"/tmp/c.pem","keyPath":"/tmp/k.pem"}}`,
+	} {
+		fresh, err := ParseInboundConfig(ProtoVMess, raw)
+		if err != nil {
+			t.Fatalf("解析旧 VMess 失败: %v", err)
+		}
+		in, err = inboundJSON(InboundEntry{
+			Tag: "vmess-in", Protocol: ProtoVMess, Port: 8080,
+			Users: []InboundUserEntry{{Name: "u1", Credential: Credential{UUID: uuid.NewString()}}},
+		}, fresh)
+		if err != nil {
+			t.Fatalf("生成旧 VMess 入站失败: %v", err)
+		}
+		transport, _ = in["transport"].(map[string]any)
+		if transport["type"] != TransportWS || transport["path"] != "/" {
+			t.Errorf("无 transport 且 wsPath 为空的 VMess 应为 ws /: %v", transport)
+		}
+	}
+
+	explicitTCP, err := ParseInboundConfig(ProtoVMess, `{"transport":"tcp","wsPath":"/ray","tls":{"enabled":true,"serverName":"cdn.example.com","certMode":"path","certPath":"/tmp/c.pem","keyPath":"/tmp/k.pem"}}`)
 	if err != nil {
-		t.Fatalf("解析 TCP VMess 失败: %v", err)
+		t.Fatalf("解析显式 TCP VMess 失败: %v", err)
 	}
 	in, err = inboundJSON(InboundEntry{
 		Tag: "vmess-in", Protocol: ProtoVMess, Port: 8080,
 		Users: []InboundUserEntry{{Name: "u1", Credential: Credential{UUID: uuid.NewString()}}},
-	}, fresh)
+	}, explicitTCP)
 	if err != nil {
-		t.Fatalf("生成 TCP VMess 入站失败: %v", err)
+		t.Fatalf("生成显式 TCP VMess 入站失败: %v", err)
 	}
 	if _, ok := in["transport"]; ok {
-		t.Errorf("无 wsPath 的 VMess 应为 tcp: %v", in["transport"])
+		t.Errorf("显式 tcp 不应输出 transport: %v", in["transport"])
+	}
+}
+
+func TestRealityHTTPUpgradeHost(t *testing.T) {
+	user := []InboundUserEntry{{Name: "u1", Credential: Credential{UUID: uuid.NewString()}}}
+	base := VLESSConfig{
+		Reality: RealityConfig{
+			Enabled: true, PrivateKey: "pk", PublicKey: "pub", ShortID: "ab",
+			HandshakeServer: "www.apple.com", HandshakePort: 443,
+		},
+		TLS:             TLSConfig{Enabled: true, ServerName: "www.microsoft.com"},
+		TransportConfig: TransportConfig{Type: TransportHTTPUpgrade, Path: "/up"},
+	}
+	in, err := inboundJSON(InboundEntry{Tag: "vless-in", Protocol: ProtoVLESS, Listen: ListenAll, Port: 443, Users: user}, &base)
+	if err != nil {
+		t.Fatalf("生成 Reality HTTPUpgrade 入站失败: %v", err)
+	}
+	if in["listen"] != ListenAll || in["listen_port"] != 443 {
+		t.Errorf("监听不应被传输配置改写: %v", in)
+	}
+	tls, _ := in["tls"].(map[string]any)
+	if tls["server_name"] != "www.apple.com" {
+		t.Errorf("Reality tls.server_name 应是握手域名: %v", tls["server_name"])
+	}
+	transport, _ := in["transport"].(map[string]any)
+	if transport["type"] != TransportHTTPUpgrade || transport["host"] != "www.microsoft.com" {
+		t.Errorf("空 Host 的 HTTPUpgrade 应使用证书域名: %v", transport)
+	}
+
+	explicit := base
+	explicit.TransportConfig.Host = "edge.example.com"
+	in, err = inboundJSON(InboundEntry{Tag: "vless-in", Protocol: ProtoVLESS, Port: 443, Users: user}, &explicit)
+	if err != nil {
+		t.Fatalf("生成显式 Host 入站失败: %v", err)
+	}
+	tls, _ = in["tls"].(map[string]any)
+	transport, _ = in["transport"].(map[string]any)
+	if tls["server_name"] != "www.apple.com" || transport["host"] != "edge.example.com" {
+		t.Errorf("显式 Host 应覆盖 transport.host，SNI 仍是握手域名: tls=%v transport=%v", tls["server_name"], transport)
 	}
 }
 
@@ -183,8 +244,23 @@ func TestValidateInboundStream(t *testing.T) {
 	if err := ValidateInboundStream(&TrojanConfig{RelayConfig: RelayConfig{OverridePort: 70000}}); err == nil {
 		t.Error("越界中转端口应被拒绝")
 	}
+	if got := TransportOf(&VMessConfig{}); got.Kind != TransportWS || got.Path != "/" {
+		t.Fatalf("无 transport 的 VMess 应为 ws /: %+v", got)
+	}
+	if got := TransportOf(&VMessConfig{WSPath: "  "}); got.Kind != TransportWS || got.Path != "/" {
+		t.Fatalf("空 wsPath 的 VMess 应为 ws /: %+v", got)
+	}
+	if got := TransportOf(&VMessConfig{TransportConfig: TransportConfig{Type: TransportTCP}, WSPath: "/ray"}); got.Kind != TransportTCP {
+		t.Fatalf("显式 tcp 的 VMess 应为 tcp: %+v", got)
+	}
+	if got := TransportOf(&VLESSConfig{}); got.Kind != TransportTCP {
+		t.Fatalf("缺省 VLESS 应为 tcp: %+v", got)
+	}
+	if got := TransportOf(&TrojanConfig{}); got.Kind != TransportTCP {
+		t.Fatalf("缺省 Trojan 应为 tcp: %+v", got)
+	}
 	if err := ValidateInboundStream(&VMessConfig{}); err != nil {
-		t.Fatalf("默认 tcp 应通过: %v", err)
+		t.Fatalf("旧 VMess 应通过校验: %v", err)
 	}
 }
 

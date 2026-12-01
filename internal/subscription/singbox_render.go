@@ -13,7 +13,9 @@ import (
 func RenderSingBox(d Data) (singbox.Config, error) {
 	hasIPv6DomainNode := false
 	for _, n := range d.Nodes {
-		if n.IPv6 && isDomain(nodeServer(n, d.Server)) {
+		// 只看 IPv6 附加节点的实际拨号地址。主节点覆盖成 IP 后，不因覆盖前的域名放开 ipv4_only。
+		dial, _ := nodeDial(n, d.Server)
+		if n.IPv6 && isDomain(dial) {
 			hasIPv6DomainNode = true
 			break
 		}
@@ -165,9 +167,9 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 // 节点出站保持自包含、不绑定具体 domain_resolver tag，域名解析交由 route.default_domain_resolver 兜底，
 // 避免提取出站时脱离 dns 段引发 domain resolver not found。
 func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
-	// origin 只用于 SNI / Host 回落；中转地址覆盖后的 dial 才写入 server。
+	// origin 只用于 SNI / Host 回落；中转覆盖后的 dial 才写入主节点 server。
 	origin := nodeServer(n, defaultServer)
-	server, port := singbox.RelayOf(n.Config).Apply(origin, n.Port)
+	server, port := nodeDial(n, defaultServer)
 	ob := map[string]any{"tag": n.Tag, "server": server, "server_port": port}
 	switch c := n.Config.(type) {
 	case *singbox.VLESSConfig:
@@ -176,9 +178,11 @@ func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
 		if flow := c.UserFlow(n.Cred); flow != "" {
 			ob["flow"] = flow
 		}
-		sni := ""
+		hostFallback := ""
 		if c.Reality.Enabled {
-			sni = c.RealitySNI()
+			sni := c.RealitySNI()
+			// HTTP Host 跟服务端 writeTransport 一样用证书域名，不用 Reality 握手域名。
+			hostFallback = singbox.ConcreteServerName(c.TLS.ServerName)
 			ob["tls"] = map[string]any{
 				"enabled":     true,
 				"server_name": sni,
@@ -190,12 +194,12 @@ func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
 				},
 			}
 		} else {
-			sni = resolveClientSNI(c.TLS.ServerName, origin, defaultServer)
+			hostFallback = resolveClientSNI(c.TLS.ServerName, origin, defaultServer)
 			if tls := clientTLS(c.TLS, origin, defaultServer, false, n.Insecure); tls != nil {
 				ob["tls"] = tls
 			}
 		}
-		if err := writeClientTransport(ob, singbox.TransportOf(c), sni); err != nil {
+		if err := writeClientTransport(ob, singbox.TransportOf(c), hostFallback); err != nil {
 			return nil, err
 		}
 	case *singbox.Hysteria2Config:
@@ -272,7 +276,7 @@ func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
 	return ob, nil
 }
 
-// writeClientTransport 写入客户端 transport。Host 显式值优先，否则用 SNI（不用中转地址）。
+// writeClientTransport 写入客户端 transport。Host 显式值优先，否则用调用方给的回落值（不用中转地址）。
 func writeClientTransport(ob map[string]any, stream singbox.Stream, sni string) error {
 	host := stream.Host
 	if host == "" {

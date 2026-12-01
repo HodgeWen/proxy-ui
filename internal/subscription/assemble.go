@@ -290,6 +290,16 @@ func nodeServer(n Node, defaultServer string) string {
 	return defaultServer
 }
 
+// nodeDial 返回客户端实际拨号的地址与端口。
+// 中转覆盖只作用于主节点；IPv6 附加节点保持自己的入口地址和监听端口。
+func nodeDial(n Node, defaultServer string) (string, int) {
+	origin := nodeServer(n, defaultServer)
+	if n.IPv6 {
+		return origin, n.Port
+	}
+	return singbox.RelayOf(n.Config).Apply(origin, n.Port)
+}
+
 // fallbackSNI 未显式配置 tls.ServerName 时返回兜底 SNI：
 // 优先用域名形式的节点地址，其次用域名形式的订阅主地址，避免裸 IPv6 写入 SNI 破坏域名证书校验。
 func fallbackSNI(server, defaultServer string) string {

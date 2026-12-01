@@ -24,7 +24,9 @@ func RenderClash(d Data) ([]byte, error) {
 			continue
 		}
 		hasIPv6Node = true
-		if isDomain(nodeServer(n, d.Server)) {
+		// 附加节点按自己的拨号地址判断，不套用主节点的中转覆盖。
+		dial, _ := nodeDial(n, d.Server)
+		if isDomain(dial) {
 			hasIPv6DomainNode = true
 		}
 	}
@@ -385,7 +387,7 @@ func clashGroupOf(g singbox.GroupEntry) clashProxyGroup {
 // clashProxyOf 把订阅节点映射为 clash proxy。
 func clashProxyOf(n Node, defaultServer string) (clashProxy, error) {
 	origin := nodeServer(n, defaultServer)
-	server, port := singbox.RelayOf(n.Config).Apply(origin, n.Port)
+	server, port := nodeDial(n, defaultServer)
 	p := clashProxy{Name: n.Tag, Server: server, Port: port, UDP: true}
 	sni := func(t singbox.TLSConfig) string {
 		return resolveClientSNI(t.ServerName, origin, defaultServer)
@@ -395,23 +397,23 @@ func clashProxyOf(n Node, defaultServer string) (clashProxy, error) {
 		p.Type = "vless"
 		p.UUID = n.Cred.UUID
 		p.Flow = c.UserFlow(n.Cred)
-		hostSNI := ""
+		hostFallback := ""
 		if c.Reality.Enabled {
-			hostSNI = c.RealitySNI()
 			p.TLS = true
-			p.ServerName = hostSNI
+			p.ServerName = c.RealitySNI()
 			p.RealityOpts = &clashRealityOpts{PublicKey: c.Reality.PublicKey, ShortID: c.Reality.ShortID}
 			p.Fingerprint = "chrome" // mihomo Reality 必须指定客户端指纹
+			hostFallback = singbox.ConcreteServerName(c.TLS.ServerName)
 		} else if c.TLS.Enabled {
-			hostSNI = sni(c.TLS)
+			hostFallback = sni(c.TLS)
 			p.TLS = true
-			p.ServerName = hostSNI
+			p.ServerName = hostFallback
 			p.ALPN = c.TLS.ALPN
 			p.SkipCertVerify = n.Insecure
 		} else {
-			hostSNI = sni(c.TLS)
+			hostFallback = sni(c.TLS)
 		}
-		if err := applyClashTransport(&p, singbox.TransportOf(c), hostSNI); err != nil {
+		if err := applyClashTransport(&p, singbox.TransportOf(c), hostFallback); err != nil {
 			return clashProxy{}, err
 		}
 	case *singbox.Hysteria2Config:

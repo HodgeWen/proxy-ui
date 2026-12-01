@@ -77,7 +77,7 @@ const (
 // SupportedTLSVersions TLS 版本候选值。
 var SupportedTLSVersions = []string{TLSVersion10, TLSVersion11, TLSVersion12, TLSVersion13}
 
-// 传输类型。空值在渲染时按 tcp 处理；VMess 旧字段 wsPath 非空且未指定类型时仍视为 ws。
+// 传输类型。空值按 tcp；VMess 未填 transport 时按 WebSocket（路径空为 /）。
 const (
 	TransportTCP         = "tcp"
 	TransportWS          = "ws"
@@ -86,9 +86,9 @@ const (
 
 // TransportConfig 传输层。只影响 VLESS / Trojan / VMess；tcp 不写内核 transport。
 type TransportConfig struct {
-	Type string `json:"transport,omitempty"` // tcp / ws / httpupgrade，空为 tcp
+	Type string `json:"transport,omitempty"` // tcp / ws / httpupgrade；空为 tcp，VMess 旧配置除外
 	Path string `json:"path,omitempty"`      // ws / httpupgrade 路径，空为 /
-	Host string `json:"host,omitempty"`      // HTTP Host，空则客户端跟随 TLS 域名
+	Host string `json:"host,omitempty"`      // HTTP Host，空则客户端跟随证书域名
 }
 
 // Stream 归一化后的传输参数。
@@ -98,8 +98,17 @@ type Stream struct {
 	Host string
 }
 
-// Stream 归一化传输类型与路径。legacyPath 仅用于旧 VMess 的 wsPath：类型未填且该值非空时视为 ws。
+// Stream 归一化传输类型与路径。未填类型为 tcp。legacyPath 只在路径为空时补上。
 func (t TransportConfig) Stream(legacyPath string) Stream {
+	return t.stream(legacyPath, false)
+}
+
+// vmessStream 旧 VMess：未填 transport 时一律 WebSocket，路径取 path，否则 wsPath，再空为 /。
+func (c *VMessConfig) vmessStream() Stream {
+	return c.TransportConfig.stream(c.WSPath, true)
+}
+
+func (t TransportConfig) stream(legacyPath string, vmessDefaultWS bool) Stream {
 	kind := strings.TrimSpace(t.Type)
 	path := strings.TrimSpace(t.Path)
 	legacyPath = strings.TrimSpace(legacyPath)
@@ -107,7 +116,7 @@ func (t TransportConfig) Stream(legacyPath string) Stream {
 		path = legacyPath
 	}
 	if kind == "" {
-		if legacyPath != "" {
+		if vmessDefaultWS {
 			kind = TransportWS
 		} else {
 			kind = TransportTCP
@@ -277,7 +286,7 @@ type TrojanConfig struct {
 
 // VMessConfig VMess 入站连接层配置。
 type VMessConfig struct {
-	// WSPath 旧字段。transport 未填且该值非空时视为 WebSocket，路径缺省取它。
+	// WSPath 旧字段。未填 transport 时按 WebSocket，路径缺省取它，空则为 /。
 	WSPath string    `json:"wsPath,omitempty"`
 	TLS    TLSConfig `json:"tls"` // TLS
 	TransportConfig
@@ -352,7 +361,8 @@ func NewTemplateConfig(protocol string) (any, error) {
 	case ProtoTrojan:
 		return &TrojanConfig{TLS: managedTLS}, nil
 	case ProtoVMess:
-		return &VMessConfig{TLS: managedTLS}, nil
+		// 新建显式 tcp。没有 transport 字段的旧配置仍按 WebSocket。
+		return &VMessConfig{TLS: managedTLS, TransportConfig: TransportConfig{Type: TransportTCP}}, nil
 	case ProtoShadowsocks:
 		const method = "2022-blake3-aes-128-gcm"
 		psk, err := NewSSKey(method)
@@ -486,7 +496,7 @@ func TransportOf(cfg any) Stream {
 	case *TrojanConfig:
 		return c.Stream("")
 	case *VMessConfig:
-		return c.Stream(c.WSPath)
+		return c.vmessStream()
 	default:
 		return Stream{Kind: TransportTCP}
 	}
@@ -562,7 +572,7 @@ func InboundWarnings(protocol string, cfg any) []string {
 		if c.Reality.Enabled && c.TLS.ECH.Enabled {
 			add("Reality 已启用，ECH 不会写入内核配置（内核不允许两者并存），如需 ECH 请关闭 Reality")
 		}
-		warnStream(c.TransportConfig, "", c.TLS, add)
+		warnStream(c.Stream(""), c.TLS, add)
 		if c.Stream("").Kind != TransportTCP {
 			if c.Flow != "" {
 				add("WebSocket / HTTPUpgrade 不支持 VLESS 流控，将不下发 flow")
@@ -622,7 +632,7 @@ func InboundWarnings(protocol string, cfg any) []string {
 		} else {
 			c.TLS.certWarnings(add)
 		}
-		warnStream(c.TransportConfig, "", c.TLS, add)
+		warnStream(c.Stream(""), c.TLS, add)
 		warnRelay(c.RelayConfig, add)
 		c.TLS.advancedWarnings(add)
 		c.ConnectConfig.warnings(protocol, add)
@@ -632,7 +642,7 @@ func InboundWarnings(protocol string, cfg any) []string {
 		} else {
 			c.TLS.certWarnings(add)
 		}
-		warnStream(c.TransportConfig, c.WSPath, c.TLS, add)
+		warnStream(c.vmessStream(), c.TLS, add)
 		warnRelay(c.RelayConfig, add)
 		c.TLS.advancedWarnings(add)
 		c.ConnectConfig.warnings(protocol, add)
@@ -648,9 +658,8 @@ func InboundWarnings(protocol string, cfg any) []string {
 	return warnings
 }
 
-// warnStream 传输层弱配置。legacyPath 只在 VMess 旧 wsPath 上使用。
-func warnStream(t TransportConfig, legacyPath string, tls TLSConfig, add func(string, ...any)) {
-	stream := t.Stream(legacyPath)
+// warnStream 传输层弱配置。
+func warnStream(stream Stream, tls TLSConfig, add func(string, ...any)) {
 	switch stream.Kind {
 	case TransportTCP, TransportWS, TransportHTTPUpgrade:
 	default:
