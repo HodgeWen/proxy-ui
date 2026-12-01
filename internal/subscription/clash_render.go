@@ -343,9 +343,12 @@ type clashProxy struct {
 	Fingerprint       string            `yaml:"client-fingerprint,omitempty"`
 }
 
-// clashWSOpts WebSocket 传输参数。
+// clashWSOpts WebSocket / HTTPUpgrade 传输参数。
+// mihomo 的 HTTPUpgrade 不是独立 network，而是 ws-opts.v2ray-http-upgrade。
 type clashWSOpts struct {
-	Path string `yaml:"path"`
+	Path             string            `yaml:"path,omitempty"`
+	Headers          map[string]string `yaml:"headers,omitempty"`
+	V2rayHTTPUpgrade bool              `yaml:"v2ray-http-upgrade,omitempty"`
 }
 
 // clashRealityOpts Reality 参数。
@@ -381,29 +384,35 @@ func clashGroupOf(g singbox.GroupEntry) clashProxyGroup {
 
 // clashProxyOf 把订阅节点映射为 clash proxy。
 func clashProxyOf(n Node, defaultServer string) (clashProxy, error) {
-	server := nodeServer(n, defaultServer)
-	p := clashProxy{Name: n.Tag, Server: server, Port: n.Port, UDP: true}
+	origin := nodeServer(n, defaultServer)
+	server, port := singbox.RelayOf(n.Config).Apply(origin, n.Port)
+	p := clashProxy{Name: n.Tag, Server: server, Port: port, UDP: true}
 	sni := func(t singbox.TLSConfig) string {
-		return resolveClientSNI(t.ServerName, server, defaultServer)
+		return resolveClientSNI(t.ServerName, origin, defaultServer)
 	}
 	switch c := n.Config.(type) {
 	case *singbox.VLESSConfig:
 		p.Type = "vless"
 		p.UUID = n.Cred.UUID
-		p.Flow = n.Cred.Flow
-		if p.Flow == "" {
-			p.Flow = c.Flow
-		}
+		p.Flow = c.UserFlow(n.Cred)
+		hostSNI := ""
 		if c.Reality.Enabled {
+			hostSNI = c.RealitySNI()
 			p.TLS = true
-			p.ServerName = c.RealitySNI()
+			p.ServerName = hostSNI
 			p.RealityOpts = &clashRealityOpts{PublicKey: c.Reality.PublicKey, ShortID: c.Reality.ShortID}
 			p.Fingerprint = "chrome" // mihomo Reality 必须指定客户端指纹
 		} else if c.TLS.Enabled {
+			hostSNI = sni(c.TLS)
 			p.TLS = true
-			p.ServerName = sni(c.TLS)
+			p.ServerName = hostSNI
 			p.ALPN = c.TLS.ALPN
 			p.SkipCertVerify = n.Insecure
+		} else {
+			hostSNI = sni(c.TLS)
+		}
+		if err := applyClashTransport(&p, singbox.TransportOf(c), hostSNI); err != nil {
+			return clashProxy{}, err
 		}
 	case *singbox.Hysteria2Config:
 		p.Type = "hysteria2"
@@ -452,22 +461,22 @@ func clashProxyOf(n Node, defaultServer string) (clashProxy, error) {
 		p.SNI = sni(c.TLS)
 		p.ALPN = c.TLS.ALPN
 		p.SkipCertVerify = n.Insecure
+		if err := applyClashTransport(&p, singbox.TransportOf(c), sni(c.TLS)); err != nil {
+			return clashProxy{}, err
+		}
 	case *singbox.VMessConfig:
 		p.Type = "vmess"
 		p.UUID = n.Cred.UUID
 		p.AlterID = new(0)
 		p.Cipher = "auto"
-		p.Network = "ws"
-		path := c.WSPath
-		if path == "" {
-			path = "/"
-		}
-		p.WSOpts = &clashWSOpts{Path: path}
 		if c.TLS.Enabled {
 			p.TLS = true
 			p.ServerName = sni(c.TLS)
 			p.ALPN = c.TLS.ALPN
 			p.SkipCertVerify = n.Insecure
+		}
+		if err := applyClashTransport(&p, singbox.TransportOf(c), sni(c.TLS)); err != nil {
+			return clashProxy{}, err
 		}
 	case *singbox.ShadowsocksConfig:
 		p.Type = "ss"
@@ -488,6 +497,29 @@ func clashProxyOf(n Node, defaultServer string) (clashProxy, error) {
 		return clashProxy{}, fmt.Errorf("节点 %s: 配置类型不符: %T", n.Tag, n.Config)
 	}
 	return p, nil
+}
+
+// applyClashTransport 写入 mihomo 的 ws / httpupgrade。tcp 不写 network。
+// HTTPUpgrade 沿用 network: ws，并置 ws-opts.v2ray-http-upgrade。
+func applyClashTransport(p *clashProxy, stream singbox.Stream, sni string) error {
+	switch stream.Kind {
+	case singbox.TransportTCP:
+		return nil
+	case singbox.TransportWS, singbox.TransportHTTPUpgrade:
+	default:
+		return fmt.Errorf("不支持的传输类型: %s", stream.Kind)
+	}
+	host := stream.Host
+	if host == "" {
+		host = sni
+	}
+	opts := &clashWSOpts{Path: stream.Path, V2rayHTTPUpgrade: stream.Kind == singbox.TransportHTTPUpgrade}
+	if host != "" {
+		opts.Headers = map[string]string{"Host": host}
+	}
+	p.Network = "ws"
+	p.WSOpts = opts
+	return nil
 }
 
 // clashRulesOf 把路由规则映射为 clash 规则行；引用规则集时返回其下载源。

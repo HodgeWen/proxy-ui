@@ -265,6 +265,9 @@ func (a *API) applyInboundReq(in *db.Inbound, req inboundReq, id uint, origProto
 	if err := singbox.CompleteRealityKeys(cfg); err != nil {
 		return false, err
 	}
+	if err := singbox.ValidateInboundStream(cfg); err != nil {
+		return false, err
+	}
 	// Shadowsocks-2022 的入站 PSK 与各用户密钥长度都取决于方法：方法变更或首次配置时
 	// 必须重新生成，否则内核会以 bad key 拒绝启动（多用户模式下 PSK 还要下发给客户端）。
 	// 这里只做校验与内存内赋值；真正落库在全部校验通过之后（见 commitSSKeys），

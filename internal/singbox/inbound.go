@@ -24,7 +24,7 @@ const (
 	ProtoTUIC        = "tuic"        // TUIC v5
 	ProtoAnyTLS      = "anytls"      // AnyTLS
 	ProtoTrojan      = "trojan"      // Trojan
-	ProtoVMess       = "vmess"       // VMess（WS + TLS）
+	ProtoVMess       = "vmess"       // VMess
 	ProtoShadowsocks = "shadowsocks" // Shadowsocks-2022
 )
 
@@ -76,6 +76,70 @@ const (
 
 // SupportedTLSVersions TLS 版本候选值。
 var SupportedTLSVersions = []string{TLSVersion10, TLSVersion11, TLSVersion12, TLSVersion13}
+
+// 传输类型。空值在渲染时按 tcp 处理；VMess 旧字段 wsPath 非空且未指定类型时仍视为 ws。
+const (
+	TransportTCP         = "tcp"
+	TransportWS          = "ws"
+	TransportHTTPUpgrade = "httpupgrade"
+)
+
+// TransportConfig 传输层。只影响 VLESS / Trojan / VMess；tcp 不写内核 transport。
+type TransportConfig struct {
+	Type string `json:"transport,omitempty"` // tcp / ws / httpupgrade，空为 tcp
+	Path string `json:"path,omitempty"`      // ws / httpupgrade 路径，空为 /
+	Host string `json:"host,omitempty"`      // HTTP Host，空则客户端跟随 TLS 域名
+}
+
+// Stream 归一化后的传输参数。
+type Stream struct {
+	Kind string
+	Path string
+	Host string
+}
+
+// Stream 归一化传输类型与路径。legacyPath 仅用于旧 VMess 的 wsPath：类型未填且该值非空时视为 ws。
+func (t TransportConfig) Stream(legacyPath string) Stream {
+	kind := strings.TrimSpace(t.Type)
+	path := strings.TrimSpace(t.Path)
+	legacyPath = strings.TrimSpace(legacyPath)
+	if path == "" {
+		path = legacyPath
+	}
+	if kind == "" {
+		if legacyPath != "" {
+			kind = TransportWS
+		} else {
+			kind = TransportTCP
+		}
+	}
+	host := strings.TrimSpace(t.Host)
+	if kind == TransportWS || kind == TransportHTTPUpgrade {
+		if path == "" {
+			path = "/"
+		} else if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+	}
+	return Stream{Kind: kind, Path: path, Host: host}
+}
+
+// RelayConfig 订阅下发覆盖。不改变源站监听地址与端口。
+type RelayConfig struct {
+	OverrideAddress string `json:"overrideAddress,omitempty"` // 客户端连接地址，空则用订阅入口
+	OverridePort    int    `json:"overridePort,omitempty"`    // 客户端连接端口，0 则用入站监听端口
+}
+
+// Apply 把覆盖套到订阅入口上。地址空白、端口 ≤0 保持原值。
+func (r RelayConfig) Apply(server string, port int) (string, int) {
+	if addr := strings.TrimSpace(r.OverrideAddress); addr != "" {
+		server = addr
+	}
+	if r.OverridePort > 0 {
+		port = r.OverridePort
+	}
+	return server, port
+}
 
 // ECHConfig ECH（Encrypted Client Hello）配置；密钥二选一：内联 PEM（Key）或服务器路径（KeyPath）。
 type ECHConfig struct {
@@ -142,10 +206,23 @@ type RealityConfig struct {
 
 // VLESSConfig VLESS 入站连接层配置（用户凭据在 InboundUser.Credential）。
 type VLESSConfig struct {
-	Flow    string        `json:"flow,omitempty"` // 流控，默认 xtls-rprx-vision
+	Flow    string        `json:"flow,omitempty"` // 流控，默认 xtls-rprx-vision；ws / httpupgrade 不下发
 	Reality RealityConfig `json:"reality"`        // Reality 配置
 	TLS     TLSConfig     `json:"tls"`            // 普通 TLS（Reality 关闭时使用）
+	TransportConfig
+	RelayConfig
 	ConnectConfig
+}
+
+// UserFlow 返回该用户应写入内核与订阅的流控。ws / httpupgrade 不支持 xtls-rprx-vision，返回空。
+func (c *VLESSConfig) UserFlow(cred Credential) string {
+	if c == nil || c.Stream("").Kind != TransportTCP {
+		return ""
+	}
+	if cred.Flow != "" {
+		return cred.Flow
+	}
+	return c.Flow
 }
 
 // RealitySNI 返回 VLESS Reality 握手与客户端共用的 SNI
@@ -193,13 +270,18 @@ type AnyTLSConfig struct {
 // TrojanConfig Trojan 入站连接层配置。
 type TrojanConfig struct {
 	TLS TLSConfig `json:"tls"` // TLS
+	TransportConfig
+	RelayConfig
 	ConnectConfig
 }
 
-// VMessConfig VMess（WS + TLS）入站连接层配置。
+// VMessConfig VMess 入站连接层配置。
 type VMessConfig struct {
-	WSPath string    `json:"wsPath,omitempty"` // WebSocket 路径，默认 /
-	TLS    TLSConfig `json:"tls"`              // TLS
+	// WSPath 旧字段。transport 未填且该值非空时视为 WebSocket，路径缺省取它。
+	WSPath string    `json:"wsPath,omitempty"`
+	TLS    TLSConfig `json:"tls"` // TLS
+	TransportConfig
+	RelayConfig
 	ConnectConfig
 }
 
@@ -270,7 +352,7 @@ func NewTemplateConfig(protocol string) (any, error) {
 	case ProtoTrojan:
 		return &TrojanConfig{TLS: managedTLS}, nil
 	case ProtoVMess:
-		return &VMessConfig{WSPath: "/", TLS: managedTLS}, nil
+		return &VMessConfig{TLS: managedTLS}, nil
 	case ProtoShadowsocks:
 		const method = "2022-blake3-aes-128-gcm"
 		psk, err := NewSSKey(method)
@@ -396,6 +478,48 @@ func NewSSKey(method string) (string, error) {
 	return randBytesBase64(n), nil
 }
 
+// TransportOf 取入站传输参数。无传输层概念的协议视为 tcp。
+func TransportOf(cfg any) Stream {
+	switch c := cfg.(type) {
+	case *VLESSConfig:
+		return c.Stream("")
+	case *TrojanConfig:
+		return c.Stream("")
+	case *VMessConfig:
+		return c.Stream(c.WSPath)
+	default:
+		return Stream{Kind: TransportTCP}
+	}
+}
+
+// RelayOf 取订阅地址/端口覆盖。无该字段的协议返回零值。
+func RelayOf(cfg any) RelayConfig {
+	switch c := cfg.(type) {
+	case *VLESSConfig:
+		return c.RelayConfig
+	case *TrojanConfig:
+		return c.RelayConfig
+	case *VMessConfig:
+		return c.RelayConfig
+	default:
+		return RelayConfig{}
+	}
+}
+
+// ValidateInboundStream 校验传输类型与中转端口。tcp / 空覆盖直接通过。
+func ValidateInboundStream(cfg any) error {
+	kind := TransportOf(cfg).Kind
+	switch kind {
+	case TransportTCP, TransportWS, TransportHTTPUpgrade:
+	default:
+		return fmt.Errorf("不支持的传输类型: %s", kind)
+	}
+	if port := RelayOf(cfg).OverridePort; port < 0 || port > 65535 {
+		return fmt.Errorf("中转端口需在 1-65535 之间")
+	}
+	return nil
+}
+
 // InboundTLS 返回入站配置中的 TLS 段（Shadowsocks 等无 TLS 概念的协议返回 nil）。
 func InboundTLS(cfg any) *TLSConfig {
 	switch c := cfg.(type) {
@@ -438,6 +562,16 @@ func InboundWarnings(protocol string, cfg any) []string {
 		if c.Reality.Enabled && c.TLS.ECH.Enabled {
 			add("Reality 已启用，ECH 不会写入内核配置（内核不允许两者并存），如需 ECH 请关闭 Reality")
 		}
+		warnStream(c.TransportConfig, "", c.TLS, add)
+		if c.Stream("").Kind != TransportTCP {
+			if c.Flow != "" {
+				add("WebSocket / HTTPUpgrade 不支持 VLESS 流控，将不下发 flow")
+			}
+			if c.Reality.Enabled {
+				add("Reality 需要客户端直连，经 CDN 中转请关闭 Reality 并改用普通 TLS")
+			}
+		}
+		warnRelay(c.RelayConfig, add)
 		c.TLS.advancedWarnings(add)
 		c.ConnectConfig.warnings(protocol, add)
 	case *Hysteria2Config:
@@ -488,6 +622,8 @@ func InboundWarnings(protocol string, cfg any) []string {
 		} else {
 			c.TLS.certWarnings(add)
 		}
+		warnStream(c.TransportConfig, "", c.TLS, add)
+		warnRelay(c.RelayConfig, add)
 		c.TLS.advancedWarnings(add)
 		c.ConnectConfig.warnings(protocol, add)
 	case *VMessConfig:
@@ -496,6 +632,8 @@ func InboundWarnings(protocol string, cfg any) []string {
 		} else {
 			c.TLS.certWarnings(add)
 		}
+		warnStream(c.TransportConfig, c.WSPath, c.TLS, add)
+		warnRelay(c.RelayConfig, add)
 		c.TLS.advancedWarnings(add)
 		c.ConnectConfig.warnings(protocol, add)
 	case *ShadowsocksConfig:
@@ -508,6 +646,27 @@ func InboundWarnings(protocol string, cfg any) []string {
 		c.ConnectConfig.warnings(protocol, add)
 	}
 	return warnings
+}
+
+// warnStream 传输层弱配置。legacyPath 只在 VMess 旧 wsPath 上使用。
+func warnStream(t TransportConfig, legacyPath string, tls TLSConfig, add func(string, ...any)) {
+	stream := t.Stream(legacyPath)
+	switch stream.Kind {
+	case TransportTCP, TransportWS, TransportHTTPUpgrade:
+	default:
+		add("传输类型 %s 不支持（可选 tcp / ws / httpupgrade）", stream.Kind)
+	}
+	if (stream.Kind == TransportWS || stream.Kind == TransportHTTPUpgrade) &&
+		len(tls.ALPN) > 0 && !slices.Contains(tls.ALPN, "http/1.1") {
+		add("WebSocket / HTTPUpgrade 需要 ALPN 含 http/1.1，当前 ALPN 可能导致握手失败")
+	}
+}
+
+// warnRelay 中转端口弱配置。0 表示沿用监听端口。
+func warnRelay(r RelayConfig, add func(string, ...any)) {
+	if r.OverridePort < 0 || r.OverridePort > 65535 {
+		add("中转端口需在 1-65535 之间，留空表示使用监听端口")
+	}
 }
 
 // validDuration 判断字符串是否为内核可解析的时长（Go duration 语法，如 10s / 500ms）。

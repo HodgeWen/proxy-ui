@@ -5,6 +5,20 @@ import { request } from './http'
 /** 监听地址语义 */
 export type ListenAddress = '::' | '0.0.0.0' | '127.0.0.1'
 
+/** VLESS / Trojan / VMess 的传输与 CDN 覆盖。覆盖只影响订阅，不改监听 */
+export interface InboundStreamConfig {
+  /** tcp / ws / httpupgrade，空为 tcp */
+  transport?: string
+  /** ws / httpupgrade 路径，空为 / */
+  path?: string
+  /** HTTP Host，空则订阅跟随 TLS 域名 */
+  host?: string
+  /** 订阅连接地址（优选 IP 或中转域名），空则用订阅入口 */
+  overrideAddress?: string
+  /** 订阅连接端口，空或 0 则用入站监听端口 */
+  overridePort?: number
+}
+
 /** 入站（后端视图：config 为连接层嵌套对象，warnings 为弱配置警示） */
 export interface Inbound {
   id: number
@@ -13,7 +27,7 @@ export interface Inbound {
   listen: ListenAddress
   listenPort: number
   enabled: boolean
-  config: Record<string, unknown>
+  config: Record<string, unknown> & Partial<InboundStreamConfig>
   warnings: string[]
   /** 该入站下的用户数（来自订阅用户勾选） */
   userCount: number
@@ -27,7 +41,7 @@ export interface InboundPayload {
   protocol: string
   listen: ListenAddress
   listenPort?: number
-  config: Record<string, unknown>
+  config: Record<string, unknown> & Partial<InboundStreamConfig>
 }
 
 /** 查询入站列表 */

@@ -36,18 +36,16 @@ func inboundJSON(e InboundEntry, cfg any) (map[string]any, error) {
 		if tls != nil {
 			in["tls"] = tls
 		}
+		if err := writeTransport(in, c.Stream(""), c.TLS.ServerName); err != nil {
+			return nil, err
+		}
 		mergeConnect(in, e.Protocol, c.ConnectConfig)
 		users, err := usersJSON(e, func(u InboundUserEntry) (map[string]any, error) {
 			if u.Credential.UUID == "" {
 				return nil, fmt.Errorf("用户 %s 缺少 UUID", u.Name)
 			}
 			user := map[string]any{"name": u.Name, "uuid": u.Credential.UUID}
-			// 用户级流控优先，缺省沿用入站级
-			flow := u.Credential.Flow
-			if flow == "" {
-				flow = c.Flow
-			}
-			if flow != "" {
+			if flow := c.UserFlow(u.Credential); flow != "" {
 				user["flow"] = flow
 			}
 			return user, nil
@@ -142,6 +140,9 @@ func inboundJSON(e InboundEntry, cfg any) (map[string]any, error) {
 		if tls != nil {
 			in["tls"] = tls
 		}
+		if err := writeTransport(in, c.Stream(""), c.TLS.ServerName); err != nil {
+			return nil, err
+		}
 		mergeConnect(in, e.Protocol, c.ConnectConfig)
 		users, err := usersJSON(e, passwordUser)
 		if err != nil {
@@ -149,11 +150,9 @@ func inboundJSON(e InboundEntry, cfg any) (map[string]any, error) {
 		}
 		in["users"] = users
 	case *VMessConfig:
-		path := c.WSPath
-		if path == "" {
-			path = "/"
+		if err := writeTransport(in, c.Stream(c.WSPath), c.TLS.ServerName); err != nil {
+			return nil, err
 		}
-		in["transport"] = map[string]any{"type": "ws", "path": path}
 		tls, err := c.TLS.tlsJSON(false, true, e.Cert)
 		if err != nil {
 			return nil, err
@@ -208,6 +207,63 @@ func inboundJSON(e InboundEntry, cfg any) (map[string]any, error) {
 		return nil, fmt.Errorf("入站 %s: 配置类型不符: %T", e.Tag, cfg)
 	}
 	return in, nil
+}
+
+// writeTransport 写入服务端 transport。tcp 不写；Host 只在 httpupgrade 上作为校验值，
+// 留空且 TLS 域名是具体域名时跟随该域名。WebSocket 服务端不校验 Host，不写 headers。
+func writeTransport(in map[string]any, stream Stream, serverName string) error {
+	switch stream.Kind {
+	case TransportTCP:
+		return nil
+	case TransportWS:
+		in["transport"] = map[string]any{"type": TransportWS, "path": stream.Path}
+		return nil
+	case TransportHTTPUpgrade:
+		transport := map[string]any{"type": TransportHTTPUpgrade, "path": stream.Path}
+		host := stream.Host
+		if host == "" {
+			host = concreteServerName(serverName)
+		}
+		if host != "" {
+			transport["host"] = host
+		}
+		in["transport"] = transport
+		return nil
+	default:
+		return fmt.Errorf("不支持的传输类型: %s", stream.Kind)
+	}
+}
+
+// ClientTransport 渲染 sing-box 客户端 transport。tcp 返回 nil。
+// host 为已解析的 HTTP Host（显式值或 TLS 域名）；WebSocket 放 headers.Host，HTTPUpgrade 放 host。
+func ClientTransport(stream Stream, host string) (map[string]any, error) {
+	switch stream.Kind {
+	case TransportTCP:
+		return nil, nil
+	case TransportWS:
+		transport := map[string]any{"type": TransportWS, "path": stream.Path}
+		if host != "" {
+			transport["headers"] = map[string]any{"Host": host}
+		}
+		return transport, nil
+	case TransportHTTPUpgrade:
+		transport := map[string]any{"type": TransportHTTPUpgrade, "path": stream.Path}
+		if host != "" {
+			transport["host"] = host
+		}
+		return transport, nil
+	default:
+		return nil, fmt.Errorf("不支持的传输类型: %s", stream.Kind)
+	}
+}
+
+// concreteServerName 返回可做精确 Host 校验的域名。空串与通配符不能用（httpupgrade 是全字匹配）。
+func concreteServerName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.Contains(name, "*") {
+		return ""
+	}
+	return name
 }
 
 // mergeConnect 把监听层选项写入入站对象：TCP Fast Open 全协议透传；

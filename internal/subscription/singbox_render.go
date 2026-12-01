@@ -165,23 +165,23 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 // 节点出站保持自包含、不绑定具体 domain_resolver tag，域名解析交由 route.default_domain_resolver 兜底，
 // 避免提取出站时脱离 dns 段引发 domain resolver not found。
 func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
-	server := nodeServer(n, defaultServer)
-	ob := map[string]any{"tag": n.Tag, "server": server, "server_port": n.Port}
+	// origin 只用于 SNI / Host 回落；中转地址覆盖后的 dial 才写入 server。
+	origin := nodeServer(n, defaultServer)
+	server, port := singbox.RelayOf(n.Config).Apply(origin, n.Port)
+	ob := map[string]any{"tag": n.Tag, "server": server, "server_port": port}
 	switch c := n.Config.(type) {
 	case *singbox.VLESSConfig:
 		ob["type"] = singbox.ProtoVLESS
 		ob["uuid"] = n.Cred.UUID
-		flow := n.Cred.Flow
-		if flow == "" {
-			flow = c.Flow
-		}
-		if flow != "" {
+		if flow := c.UserFlow(n.Cred); flow != "" {
 			ob["flow"] = flow
 		}
+		sni := ""
 		if c.Reality.Enabled {
+			sni = c.RealitySNI()
 			ob["tls"] = map[string]any{
 				"enabled":     true,
-				"server_name": c.RealitySNI(),
+				"server_name": sni,
 				"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
 				"reality": map[string]any{
 					"enabled":    true,
@@ -190,9 +190,13 @@ func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
 				},
 			}
 		} else {
-			if tls := clientTLS(c.TLS, server, defaultServer, false, n.Insecure); tls != nil {
+			sni = resolveClientSNI(c.TLS.ServerName, origin, defaultServer)
+			if tls := clientTLS(c.TLS, origin, defaultServer, false, n.Insecure); tls != nil {
 				ob["tls"] = tls
 			}
+		}
+		if err := writeClientTransport(ob, singbox.TransportOf(c), sni); err != nil {
+			return nil, err
 		}
 	case *singbox.Hysteria2Config:
 		ob["type"] = singbox.ProtoHysteria2
@@ -213,7 +217,7 @@ func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
 		if c.BBRProfile != "" && c.BBRProfile != singbox.BBRProfileStandard {
 			ob["bbr_profile"] = c.BBRProfile
 		}
-		ob["tls"] = clientTLS(c.TLS, server, defaultServer, true, n.Insecure)
+		ob["tls"] = clientTLS(c.TLS, origin, defaultServer, true, n.Insecure)
 	case *singbox.TUICConfig:
 		ob["type"] = singbox.ProtoTUIC
 		ob["uuid"] = n.Cred.UUID
@@ -221,7 +225,7 @@ func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
 		if c.CongestionControl != "" {
 			ob["congestion_control"] = c.CongestionControl
 		}
-		tls := clientTLS(c.TLS, server, defaultServer, true, n.Insecure)
+		tls := clientTLS(c.TLS, origin, defaultServer, true, n.Insecure)
 		if _, ok := tls["alpn"]; !ok {
 			tls["alpn"] = []string{"h3"}
 		}
@@ -229,23 +233,24 @@ func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
 	case *singbox.AnyTLSConfig:
 		ob["type"] = singbox.ProtoAnyTLS
 		ob["password"] = n.Cred.Password
-		ob["tls"] = clientTLS(c.TLS, server, defaultServer, true, n.Insecure)
+		ob["tls"] = clientTLS(c.TLS, origin, defaultServer, true, n.Insecure)
 	case *singbox.TrojanConfig:
 		ob["type"] = singbox.ProtoTrojan
 		ob["password"] = n.Cred.Password
-		if tls := clientTLS(c.TLS, server, defaultServer, false, n.Insecure); tls != nil {
+		if tls := clientTLS(c.TLS, origin, defaultServer, false, n.Insecure); tls != nil {
 			ob["tls"] = tls
+		}
+		if err := writeClientTransport(ob, singbox.TransportOf(c), resolveClientSNI(c.TLS.ServerName, origin, defaultServer)); err != nil {
+			return nil, err
 		}
 	case *singbox.VMessConfig:
 		ob["type"] = singbox.ProtoVMess
 		ob["uuid"] = n.Cred.UUID
-		path := c.WSPath
-		if path == "" {
-			path = "/"
-		}
-		ob["transport"] = map[string]any{"type": "ws", "path": path}
-		if tls := clientTLS(c.TLS, server, defaultServer, false, n.Insecure); tls != nil {
+		if tls := clientTLS(c.TLS, origin, defaultServer, false, n.Insecure); tls != nil {
 			ob["tls"] = tls
+		}
+		if err := writeClientTransport(ob, singbox.TransportOf(c), resolveClientSNI(c.TLS.ServerName, origin, defaultServer)); err != nil {
+			return nil, err
 		}
 	case *singbox.ShadowsocksConfig:
 		ob["type"] = singbox.ProtoShadowsocks
@@ -265,6 +270,22 @@ func nodeOutboundJSON(n Node, defaultServer string) (map[string]any, error) {
 		return nil, fmt.Errorf("节点 %s: 配置类型不符: %T", n.Tag, n.Config)
 	}
 	return ob, nil
+}
+
+// writeClientTransport 写入客户端 transport。Host 显式值优先，否则用 SNI（不用中转地址）。
+func writeClientTransport(ob map[string]any, stream singbox.Stream, sni string) error {
+	host := stream.Host
+	if host == "" {
+		host = sni
+	}
+	transport, err := singbox.ClientTransport(stream, host)
+	if err != nil {
+		return err
+	}
+	if transport != nil {
+		ob["transport"] = transport
+	}
+	return nil
 }
 
 // clientTLS 渲染客户端 TLS 对象；SNI 未配置或为通配符时用具体主域名兜底。

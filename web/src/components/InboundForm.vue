@@ -36,9 +36,12 @@ import {
   TLS_ADVANCED,
   TLS_FIELDS,
   certOptions,
+  CDN_FIELDS,
   computeInboundWarnings,
+  normalizeTransportConfig,
   protocolDef,
   protocolNotes,
+  transportSupported,
 } from '../inbound-schema'
 import type { FieldDef, FieldType, ProtocolDef } from '../inbound-schema'
 
@@ -111,9 +114,10 @@ const certsLoading = shallowRef(false)
 const templateLoading = shallowRef(false)
 const saving = shallowRef(false)
 let loadSeq = 0
-/** TLS 分组默认展开（证书选择是关键配置），高级分组默认折叠 */
+/** TLS 分组默认展开（证书选择是关键配置），高级与 CDN 分组默认折叠 */
 const tlsCollapsed = ref(false)
 const advancedCollapsed = ref(true)
+const cdnCollapsed = ref(true)
 /** TLS 卡高亮脉冲：跳转后无条件可见的反馈（视口无滚动余量时滚动/展开均为 no-op） */
 const tlsHighlighted = ref(false)
 let tlsHighlightTimer: ReturnType<typeof setTimeout> | undefined
@@ -135,6 +139,7 @@ function resetForm(): void {
   Object.keys(form).forEach((key) => delete form[key])
   tlsCollapsed.value = false
   advancedCollapsed.value = true
+  cdnCollapsed.value = true
   formRef.value?.clearValidate()
 }
 
@@ -164,6 +169,7 @@ function openCreate(protocol: string): void {
   editing.value = null
   resetForm()
   Object.assign(form, { name: '', listen: '::', listenPort: undefined }, templateShells({}))
+  normalizeTransportConfig(protocol, form)
   templateLoading.value = true
   visible.value = true
   const certTask = target.tls ? reloadCerts(seq) : Promise.resolve()
@@ -171,9 +177,11 @@ function openCreate(protocol: string): void {
     .then((tpl) => {
       if (seq !== loadSeq || !visible.value) return
       Object.assign(form, templateShells(tpl))
+      normalizeTransportConfig(protocol, form)
     })
     .catch(() => {
       // 兜底：模板拉不到也可用空壳填写，缺省字段由后端保存时补齐
+      if (seq === loadSeq && visible.value) normalizeTransportConfig(protocol, form)
     })
     .finally(() => {
       if (seq === loadSeq) templateLoading.value = false
@@ -204,6 +212,7 @@ function openEdit(row: Inbound): void {
   const currentTls = cfg.tls && typeof cfg.tls === 'object' ? (cfg.tls as Record<string, unknown>) : null
   if (currentTls && !currentTls.ech) currentTls.ech = { enabled: false }
   if (row.protocol === 'hysteria2' && !cfg.masquerade) cfg.masquerade = { type: '' }
+  normalizeTransportConfig(row.protocol, cfg)
   Object.assign(form, { name: row.name, listen: row.listen, listenPort: row.listenPort }, cfg)
   if (target.tls) void reloadCerts(seq)
   visible.value = true
@@ -247,6 +256,7 @@ async function handleSave(): Promise<void> {
   saving.value = true
   try {
     const { name, listen, listenPort, ...config } = copy(form)
+    if (typeof config.overridePort !== 'number' || config.overridePort <= 0) delete config.overridePort
     // 协议要求必须 TLS：开关不可关闭，保存口径也强制为开启（双保险）
     if (def.value.tlsRequired) {
       const prevTls =
@@ -340,6 +350,17 @@ defineExpose({ openCreate, openEdit })
           <u-switch :model-value="true" disabled />
         </u-form-item>
         <SchemaField v-for="d in tlsFields" :key="d.field" :def="d" :model="form" :certs="certs" />
+      </FormGroupCard>
+
+      <FormGroupCard
+        v-if="transportSupported(def.protocol)"
+        v-model:collapsed="cdnCollapsed"
+        title="CDN / 中转设置（选填）"
+      >
+        <p class="tls-empty">
+          适用于 Cloudflare 等 CDN 中转。填写优选 IP 后，订阅将直连该 IP，SNI 与 Host 仍保持为 TLS 域名。留空则使用订阅入口地址和入站监听端口。这里的地址和端口只影响订阅，不改变源站监听。
+        </p>
+        <SchemaField v-for="d in CDN_FIELDS" :key="d.field" :def="d" :model="form" :certs="certs" />
       </FormGroupCard>
 
       <FormGroupCard v-if="advancedFields.length" v-model:collapsed="advancedCollapsed" title="高级选项">

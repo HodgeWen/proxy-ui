@@ -227,6 +227,69 @@ const FLOW_OPTIONS: FieldOption[] = [
   { label: '不使用', value: '' },
 ]
 
+/** 支持 ws / httpupgrade 与订阅地址覆盖的协议 */
+export function transportSupported(protocol: string): boolean {
+  return protocol === 'vless' || protocol === 'trojan' || protocol === 'vmess'
+}
+
+const TRANSPORT_OPTIONS: FieldOption[] = [
+  { label: 'TCP', value: 'tcp' },
+  { label: 'WebSocket', value: 'ws' },
+  { label: 'HTTPUpgrade', value: 'httpupgrade' },
+]
+
+function streamTransport(cfg: Record<string, unknown>): boolean {
+  return cfg.transport === 'ws' || cfg.transport === 'httpupgrade'
+}
+
+/** 传输层字段：TCP 时不展示路径与 Host */
+export const TRANSPORT_FIELDS: FieldDef[] = [
+  {
+    field: 'transport',
+    label: '传输协议',
+    type: 'select',
+    description: 'TCP 为裸连接。WebSocket 与 HTTPUpgrade 可经 Cloudflare 等 CDN 回源；HTTPUpgrade 为 sing-box 原生类型，CDN 同样支持',
+    options: TRANSPORT_OPTIONS,
+  },
+  {
+    field: 'path',
+    label: '路径',
+    type: 'input',
+    placeholder: '/',
+    description: 'WebSocket / HTTPUpgrade 的请求路径，需以 / 开头（如 /ws）。CDN 转发规则要与这里一致；留空为 /',
+    when: streamTransport,
+  },
+  {
+    field: 'host',
+    label: 'Host',
+    type: 'input',
+    placeholder: '留空跟随 TLS 域名',
+    description: 'HTTP Host 头。留空时订阅里的 Host 跟随 TLS 域名，不跟随中转地址',
+    when: streamTransport,
+  },
+]
+
+/** CDN / 中转覆盖：只影响订阅下发，不改源站监听 */
+export const CDN_FIELDS: FieldDef[] = [
+  {
+    field: 'overrideAddress',
+    label: '中转/优选地址',
+    type: 'input',
+    span: 'full',
+    placeholder: '如 104.16.0.1 或 cdn.example.com',
+    description: '填写 Cloudflare 优选 IP 或中转域名后，订阅将直连该地址。留空则使用订阅入口地址',
+  },
+  {
+    field: 'overridePort',
+    label: '中转端口',
+    type: 'number',
+    min: 1,
+    max: 65535,
+    placeholder: '留空使用监听端口',
+    description: '客户端连接端口。源站监听 8443、CDN 对外 443 时填 443。留空使用入站监听端口',
+  },
+]
+
 const CC_OPTIONS: FieldOption[] = [
   { label: 'bbr（推荐）', value: 'bbr' },
   { label: 'cubic', value: 'cubic' },
@@ -290,6 +353,7 @@ export const PROTOCOL_DEFS: ProtocolDef[] = [
         type: 'switch',
         description: '启用 Reality 伪装握手，借用他人证书外观、无需自有证书；关闭后需配置真实证书',
       },
+      ...TRANSPORT_FIELDS,
     ],
     advanced: [
       TCP_FAST_OPEN_FIELD,
@@ -483,24 +547,16 @@ export const PROTOCOL_DEFS: ProtocolDef[] = [
     recommended: false,
     tls: true,
     tlsRequired: true,
-    basic: [],
+    basic: [...TRANSPORT_FIELDS],
     advanced: [TCP_FAST_OPEN_FIELD, ...multiplexFields(true)],
   },
   {
     protocol: 'vmess',
-    name: 'VMess + WS + TLS',
-    desc: 'WebSocket 传输，CDN 友好',
+    name: 'VMess',
+    desc: 'TCP、WebSocket 或 HTTPUpgrade',
     recommended: false,
     tls: true,
-    basic: [
-      {
-        field: 'wsPath',
-        label: 'WS 路径',
-        type: 'input',
-        placeholder: '/',
-        description: 'WebSocket 路径，需以 / 开头（如 /ws）；套 CDN 时需与转发规则保持一致',
-      },
-    ],
+    basic: [...TRANSPORT_FIELDS],
     advanced: [TCP_FAST_OPEN_FIELD, ...multiplexFields(true)],
   },
   {
@@ -549,6 +605,45 @@ function isQuicProtocol(protocol: string): boolean {
 /** Go time.ParseDuration 口径（与后端 validDuration 一致）：非负时长，支持复合形式（如 1m30s），
     「0」单独合法；微秒的 µ（U+00B5）与 μ（U+03BC）内核均接受 */
 const DURATION_RE = /^0$|^([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+$/
+
+/** 编辑旧 VMess（只有 wsPath）时补成 transport=ws；空传输视为 tcp */
+export function normalizeTransportConfig(protocol: string, cfg: Record<string, unknown>): void {
+  if (!transportSupported(protocol)) return
+  const transport = typeof cfg.transport === 'string' ? cfg.transport : ''
+  const wsPath = typeof cfg.wsPath === 'string' ? cfg.wsPath : ''
+  if (protocol === 'vmess' && !transport && wsPath) {
+    cfg.transport = 'ws'
+    if (cfg.path == null || cfg.path === '') cfg.path = wsPath
+  }
+  delete cfg.wsPath
+  if (cfg.transport == null || cfg.transport === '') cfg.transport = 'tcp'
+  if (typeof cfg.path !== 'string') cfg.path = ''
+  if (typeof cfg.host !== 'string') cfg.host = ''
+  if (typeof cfg.overrideAddress !== 'string') cfg.overrideAddress = ''
+}
+
+function transportWarnings(
+  protocol: string,
+  cfg: Record<string, unknown>,
+  tls: Record<string, unknown>,
+  warnings: InboundWarning[],
+): void {
+  if (!transportSupported(protocol)) return
+  const kind = typeof cfg.transport === 'string' && cfg.transport ? cfg.transport : 'tcp'
+  if (kind !== 'tcp' && kind !== 'ws' && kind !== 'httpupgrade') {
+    warnings.push({ text: `传输类型 ${kind} 不支持（可选 tcp / ws / httpupgrade）` })
+  }
+  const port = cfg.overridePort
+  if (typeof port === 'number' && (port < 0 || port > 65535)) {
+    warnings.push({ text: '中转端口需在 1-65535 之间，留空表示使用监听端口' })
+  }
+  if (kind === 'ws' || kind === 'httpupgrade') {
+    const alpn = Array.isArray(tls.alpn) ? (tls.alpn as string[]) : []
+    if (alpn.length > 0 && !alpn.includes('http/1.1')) {
+      warnings.push({ text: 'WebSocket / HTTPUpgrade 需要 ALPN 含 http/1.1，当前 ALPN 可能导致握手失败' })
+    }
+  }
+}
 
 /** 计算弱配置警示；jump 指向表单内可修复该问题的区块 */
 export function computeInboundWarnings(protocol: string, cfg: Record<string, unknown> = {}): InboundWarning[] {
@@ -615,6 +710,13 @@ export function computeInboundWarnings(protocol: string, cfg: Record<string, unk
   switch (protocol) {
     case 'vless': {
       const reality = asRecord(cfg.reality)
+      transportWarnings(protocol, cfg, tls, warnings)
+      if ((cfg.transport === 'ws' || cfg.transport === 'httpupgrade') && cfg.flow) {
+        warnings.push({ text: 'WebSocket / HTTPUpgrade 不支持 VLESS 流控，将不下发 flow' })
+      }
+      if ((cfg.transport === 'ws' || cfg.transport === 'httpupgrade') && reality.enabled) {
+        warnings.push({ text: 'Reality 需要客户端直连，经 CDN 中转请关闭 Reality 并改用普通 TLS' })
+      }
       if (!reality.enabled && !tls.enabled) {
         warnings.push({ text: '未启用 Reality 或 TLS，流量将明文传输', jump: 'tls' })
       } else if (!reality.enabled) {
@@ -656,12 +758,16 @@ export function computeInboundWarnings(protocol: string, cfg: Record<string, unk
       break
     }
     case 'anytls':
+      certWarning()
+      break
     case 'trojan':
       certWarning()
+      transportWarnings(protocol, cfg, tls, warnings)
       break
     case 'vmess':
       if (!tls.enabled) warnings.push({ text: 'VMess 未启用 TLS，流量将明文传输', jump: 'tls' })
       else certWarning()
+      transportWarnings(protocol, cfg, tls, warnings)
       break
     case 'shadowsocks': {
       if (!String(cfg.method ?? '').startsWith('2022-')) warnings.push({ text: '非 Shadowsocks-2022 加密方法，强度较弱' })

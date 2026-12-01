@@ -407,14 +407,16 @@ func TestRenderSingBoxNodes(t *testing.T) {
 		}
 	}
 
-	// VMess：UUID + WS 传输 + TLS
+	// VMess 新建默认是裸 TCP：不写 transport，服务器地址保持订阅入口
 	vmess := findOutbound(t, cfg, "n-vmess")
 	if vmess["uuid"] == "" {
 		t.Errorf("VMess 节点应有 UUID: %v", vmess)
 	}
-	transport, _ := vmess["transport"].(map[string]any)
-	if transport["type"] != "ws" || transport["path"] != "/" {
-		t.Errorf("VMess 节点传输段不符: %v", vmess)
+	if _, ok := vmess["transport"]; ok {
+		t.Errorf("默认 VMess 不应输出 transport: %v", vmess["transport"])
+	}
+	if vmess["server"] != "example.com" || vmess["server_port"] != 20006 {
+		t.Errorf("默认 VMess 应使用订阅入口与监听端口: %v", vmess)
 	}
 
 	// 每个节点的凭据互不相同
