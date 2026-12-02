@@ -3,7 +3,9 @@
 name: CI
 
 on:
+  # 只跑分支推送；tag 由 release.yml 校验，避免发版时同一提交重复跑一遍 CI
   push:
+    branches: ["**"]
   pull_request:
 
 # 同一分支/PR 的新推送取消旧任务，节省额度
