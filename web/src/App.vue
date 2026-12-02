@@ -37,6 +37,31 @@
   opacity: 1;
 }
 
+/* 库在打开弹框时把 body 写成 overflow:hidden，弹框自身也是 overflow:hidden。
+   WebKit 遇到 overflow:hidden 不绘制 backdrop-filter，半透明底还在，所以只看到透、看不到磨砂。
+   clip 同样裁切并锁住页面滚动，但不切断毛玻璃采样。 */
+body[style*='overflow: hidden'],
+body[style*='overflow:hidden'] {
+  overflow: clip !important;
+}
+
+.u-dialog.u-dialog {
+  overflow: clip;
+}
+
+/* 入场类会把滤镜写成 none，结束后部分引擎不会把变量滤镜画回来。动画期间保持主题滤镜。 */
+@media (prefers-reduced-transparency: no-preference) {
+  .u-dialog.u-dialog.fade-scale-enter-active,
+  .u-dialog.u-dialog.fade-scale-leave-active,
+  .u-dialog.u-dialog.spring-enter-active,
+  .u-dialog.u-dialog.spring-leave-active,
+  .message-confirm-enter-active .u-message-confirm__box.u-message-confirm__box,
+  .message-confirm-leave-active .u-message-confirm__box.u-message-confirm__box {
+    -webkit-backdrop-filter: var(--u-bg-filter);
+    backdrop-filter: var(--u-bg-filter);
+  }
+}
+
 /* ---------- 页面 / 卡片通用小样式：从各视图 scoped 收敛而来，勿再在组件里重复定义；
      与某处确有差异的属性（高度、内距、行距等）在该处 scoped 里按同名类补充覆盖 ---------- */
 
