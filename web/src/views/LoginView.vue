@@ -66,7 +66,7 @@ async function handleSubmit() {
   align-items: center;
   justify-content: center;
   height: 100vh;
-  background: var(--u-bg-color-middle);
+  background: var(--u-bg-color-bottom);
 }
 
 .login-title {

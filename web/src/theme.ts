@@ -21,6 +21,9 @@ import { computed, ref } from 'vue'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 
+/** 侧栏容器变体：浅色为默认。只改 data-nav-variant，不重建主题 */
+export type NavVariant = 'light' | 'dark'
+
 /** 12 预设 id → 主题对象映射（id 即 @veltra/styles/theme 导出的主题对象名），供设置页预设选择复用 */
 export const lightPresets = {
   lightTheme,
@@ -70,6 +73,7 @@ interface PersistedTheme {
   mode: ThemeMode
   light: LightPresetId
   dark: DarkPresetId
+  nav: NavVariant
   overrides: ThemeOverrides
 }
 
@@ -78,6 +82,7 @@ const mode = ref<ThemeMode>('system')
 const lightId = ref<LightPresetId>('lightTheme')
 const darkId = ref<DarkPresetId>('darkTheme')
 const overrides = ref<ThemeOverrides>({})
+const navVariant = ref<NavVariant>('light')
 /** system 模式下 OS 当前是否为深色（ref 化供 activeSeries 响应 OS 切换） */
 const systemDark = ref(false)
 
@@ -103,6 +108,7 @@ function persist(): void {
     mode: mode.value,
     light: lightId.value,
     dark: darkId.value,
+    nav: navVariant.value,
     overrides: overrides.value,
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
@@ -140,6 +146,9 @@ export function initTheme(): void {
   if (typeof saved.dark === 'string' && saved.dark in darkPresets) {
     darkId.value = saved.dark
   }
+  if (saved.nav === 'light' || saved.nav === 'dark') {
+    navVariant.value = saved.nav
+  }
   if (typeof saved.overrides === 'object' && saved.overrides !== null) {
     overrides.value = saved.overrides
   }
@@ -165,6 +174,12 @@ export function setLightPreset(id: LightPresetId): void {
   lightId.value = id
   persist()
   applyTheme()
+}
+
+/** 切换侧栏深浅：容器级变体，即时生效并持久化 */
+export function setNavVariant(next: NavVariant): void {
+  navVariant.value = next
+  persist()
 }
 
 /** 切换深色态预设：该系列生效时立即热切换预览，并持久化 */
@@ -209,7 +224,7 @@ export function captureThemeOverrides(): ThemeOverrides {
   return (diffTheme(base, current) as ThemeOverrides) ?? {}
 }
 
-/** 主题状态 composable：mode 三态、浅/深色预设 id、UTheme 编辑器变量覆盖 */
+/** 主题状态 composable：mode 三态、侧栏变体、浅/深色预设 id、UTheme 编辑器变量覆盖 */
 export function useTheme() {
-  return { mode, lightId, darkId, overrides }
+  return { mode, navVariant, lightId, darkId, overrides }
 }

@@ -13,18 +13,24 @@ import {
   presetLabels,
   setDarkPreset,
   setLightPreset,
+  setNavVariant,
   setThemeMode,
   setThemeOverrides,
   useTheme,
 } from '../../theme'
-import type { DarkPresetId, LightPresetId, ThemeMode, ThemeOverrides } from '../../theme'
+import type { DarkPresetId, LightPresetId, NavVariant, ThemeMode, ThemeOverrides } from '../../theme'
 
-const { mode, lightId, darkId, overrides } = useTheme()
+const { mode, navVariant, lightId, darkId, overrides } = useTheme()
 
 const modeItems: { label: string; value: ThemeMode }[] = [
   { label: '亮色', value: 'light' },
   { label: '暗色', value: 'dark' },
   { label: '跟随系统', value: 'system' },
+]
+
+const navItems: { label: string; value: NavVariant }[] = [
+  { label: '浅色', value: 'light' },
+  { label: '深色', value: 'dark' },
 ]
 
 /** 预设选择项：展示名 + 取自预设本体的色板预览（运行时值，非 CSS 字面量） */
@@ -75,6 +81,12 @@ function handleClearOverrides(): void {
         <div class="theme-section-title">外观模式</div>
         <u-segment :model-value="mode" :items="modeItems" @update:model-value="setThemeMode" />
         <p class="hint">「跟随系统」随操作系统外观实时切换；选择即时生效并持久化。</p>
+      </section>
+
+      <section class="theme-section">
+        <div class="theme-section-title">侧栏</div>
+        <u-segment :model-value="navVariant" :items="navItems" @update:model-value="setNavVariant" />
+        <p class="hint">默认浅色。亮色主题下是浅底深字；暗色主题下的「浅色」是比内容区更亮一档的深色面板。</p>
       </section>
 
       <section class="theme-section">

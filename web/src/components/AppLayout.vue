@@ -18,7 +18,7 @@ import type { ThemeMode } from '../theme'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const { mode } = useTheme()
+const { mode, navVariant } = useTheme()
 
 // ---------- 顶栏页面标题与内核状态 ----------
 
@@ -109,7 +109,7 @@ async function handleLogout() {
 
 <template>
   <div class="app-shell">
-    <aside class="app-aside" data-nav-variant="dark">
+    <aside class="app-aside" :data-nav-variant="navVariant">
       <div class="app-brand">
         <span class="app-brand-mark">
           <Terminal class="app-brand-icon" />
@@ -175,18 +175,23 @@ async function handleLogout() {
 .app-shell {
   display: flex;
   height: 100vh;
+  background-color: var(--u-bg-color-bottom);
+  background-image: radial-gradient(70% 50% at 100% 0%, rgba(var(--u-color-primary-rgb), 0.08), transparent 62%);
+  background-repeat: no-repeat;
 }
 
-/* 侧栏整列即 nav 表面：底色 / 叠层渐变 / 右缘发丝线全取 nav 令牌，data-nav-variant 驱动深浅联动 */
+/* 侧栏整列即 nav 的毛玻璃表面。内层 UNav 铺平，避免再叠一张浮起卡片 */
 .app-aside {
   display: flex;
   flex-direction: column;
   width: 232px;
   flex-shrink: 0;
   color: var(--u-nav-color);
-  background-color: var(--u-nav-bg-color);
+  background-color: var(--u-nav-bg-surface);
   background-image: var(--u-nav-surface-overlay), var(--u-nav-bg-image);
   background-repeat: no-repeat;
+  backdrop-filter: var(--u-bg-filter);
+  -webkit-backdrop-filter: var(--u-bg-filter);
   border-right: 1px solid var(--u-nav-surface-hairline);
 }
 
@@ -200,7 +205,7 @@ async function handleLogout() {
   flex-shrink: 0;
 }
 
-/* 渐变色 logo 方块：主色同 hue 浅→深，所有预设自动取各自主色 */
+/* logo 方块：直接用当前主题主色 */
 .app-brand-mark {
   display: inline-flex;
   align-items: center;
@@ -209,11 +214,7 @@ async function handleLogout() {
   height: 30px;
   flex-shrink: 0;
   border-radius: var(--u-radius-default);
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--u-color-primary) 90%, #fff),
-    color-mix(in srgb, var(--u-color-primary) 70%, #000)
-  );
+  background: var(--u-color-primary);
   box-shadow: var(--u-shadow-sm);
 }
 
@@ -235,7 +236,7 @@ async function handleLogout() {
   min-height: 0;
 }
 
-/* UNav 自带浮起卡片外观（边框 / 大圆角 / 阴影 / 底色），侧栏内铺平与容器同面 */
+/* 内层导航铺平：边框、圆角、阴影和它自己的毛玻璃都交给外层侧栏，避免叠两层 */
 .app-aside :deep(.u-nav) {
   background-color: transparent;
   background-image: none;
@@ -243,6 +244,7 @@ async function handleLogout() {
   border-radius: 0;
   box-shadow: none;
   backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .app-aside-footer {
@@ -297,7 +299,7 @@ async function handleLogout() {
   min-width: 0;
 }
 
-/* 顶栏在滚动容器外天然吸顶；右上角主色 radial 微光为唯一装饰，语义克制 */
+/* 顶栏在滚动容器外吸顶，表面与弹框、卡片同一套毛玻璃 */
 .app-header {
   min-height: 64px;
   display: flex;
@@ -306,9 +308,11 @@ async function handleLogout() {
   gap: 16px;
   padding: 12px 24px;
   flex-shrink: 0;
-  background-color: var(--u-bg-color-top);
+  background-color: var(--u-bg-surface-top);
   background-image: radial-gradient(85% 120% at 100% 0%, rgba(var(--u-color-primary-rgb), 0.08), transparent 60%);
   background-repeat: no-repeat;
+  backdrop-filter: var(--u-bg-filter);
+  -webkit-backdrop-filter: var(--u-bg-filter);
   border-bottom: 1px solid rgba(var(--u-border-color-rgb), 0.22);
 }
 
@@ -416,8 +420,34 @@ async function handleLogout() {
   min-height: 0;
   overflow: auto;
   padding: 24px;
-  background-image: radial-gradient(70% 40% at 100% 0%, rgba(var(--u-color-primary-rgb), 0.05), transparent 62%);
-  background-repeat: no-repeat;
-  background-color: var(--u-bg-color-middle);
+  background: transparent;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .app-aside {
+    background-color: var(--u-nav-bg-color);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .app-header {
+    background-color: var(--u-bg-color-top);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .app-aside {
+    background-color: var(--u-nav-bg-color);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .app-header {
+    background-color: var(--u-bg-color-top);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 </style>
