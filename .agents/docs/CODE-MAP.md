@@ -32,9 +32,9 @@ proxy-ui/
     └── src/
         ├── api/          # 请求封装与各资源接口（入站/出站/证书/规则+规则集/策略组/订阅用户/统计/内核/DNS/AI/面板更新）
         ├── stores/       # Pinia：auth
-        ├── views/        # 向导（一次性设置码）/登录/仪表盘（内核只读状态 + 按需打开的日志弹框、实时速率、按用户累计流量、pendingChanges 黄条）/入站（列表，用户数只读）/出站/证书（一键自签、上传/粘贴 PEM、路径引用，到期倒计时）/规则（按对象分四 tab：路由规则/规则集/策略组/兜底与模板）/订阅用户（顶部 IPv6 节点入口卡 + 配额用量；链接弹框按格式分 tab 带各自二维码；双格式配置预览弹框）/设置（拆分为 settings/ 五个平级 tab：主题/账号/面板更新/AI/DNS，UTableEditor 编辑 DNS 行）
-        ├── settings/     # 设置页五个 tab 组件（ThemeTab/AccountTab/PanelUpdateTab/AiTab/DnsTab）及 AI 弹框（AiProviderDialog/AiModelDialog/AiImportDialog）
-        ├── components/   # AppLayout、AiChatDialog（顶栏 AI 助手近全屏对话弹框）、EmptyState、FormGroupCard、InboundForm、OutboundEditorDialog、RuleListCard、RuleSetCard、RuleSetDialog、RuleEditDialog、PolicyGroupCard、FinalTemplatesCard、SubscriptionIPv6Card、SubscriptionLinksDialog、SubscriptionEditorDialog、SubscriptionPreviewDialog（sing-box/mihomo 双格式只读预览）、KernelLogDialog（仪表盘内核日志，仅打开期间轮询）、DialogFooter
+        ├── views/        # 向导（一次性设置码）/登录/仪表盘（内核只读状态 + 按需打开的日志弹框、实时速率、按用户累计流量、pendingChanges 黄条）/入站（列表，用户数只读）/出站/证书（一键自签、上传/粘贴 PEM、路径引用，到期倒计时）/规则（按对象分四 tab：路由规则/规则集/策略组/兜底与模板）/订阅用户（顶部 IPv6 节点入口卡 + 配额用量；链接弹框按格式分 tab 带各自二维码；双格式配置预览弹框）/设置（拆分为 settings/ 四个平级 tab：账号/面板更新/AI/DNS，UTableEditor 编辑 DNS 行；主题在顶栏 ThemeDrawer 抽屉）
+        ├── settings/     # 设置页四个 tab 组件（AccountTab/PanelUpdateTab/AiTab/DnsTab）及 AI 弹框（AiProviderDialog/AiModelDialog/AiImportDialog）
+        ├── components/   # AppLayout、AiChatDialog（顶栏 AI 助手近全屏对话弹框）、ThemeDrawer（顶栏主题抽屉：预设列表 + 侧栏深浅）、ThemePreviewCard（主题实时预览）、EmptyState、FormGroupCard、InboundForm、OutboundEditorDialog、RuleListCard、RuleSetCard、RuleSetDialog、RuleEditDialog、PolicyGroupCard、FinalTemplatesCard、SubscriptionIPv6Card、SubscriptionLinksDialog、SubscriptionEditorDialog、SubscriptionPreviewDialog（sing-box/mihomo 双格式只读预览）、KernelLogDialog（仪表盘内核日志，仅打开期间轮询）、DialogFooter
         ├── composables/  # useEnabledOverride（USwitch 失败不下刷 workaround，多列表/卡片共用）
         ├── utils/        # format.ts（formatBytes/formatUptime/formatDateTime）、clipboard.ts（copyText）
         ├── inbound-schema.ts # 七协议字段 schema 与弱配置警示（默认值经 template 端点取后端单一来源）

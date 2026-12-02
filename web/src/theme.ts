@@ -1,5 +1,6 @@
-// 主题基建：亮/暗/跟随系统三态切换 + localStorage 持久化 + matchMedia 跟随系统。
-// 深浅切换一律换主题对象（loadTheme 热替换），业务代码不写 [data-theme] 分支配色。
+// 主题基建：12 套预设自带明暗系列，选中即直接 loadTheme，切换动画由库的 View Transitions 涟漪提供。
+// 只持久化「所选预设 + 侧栏深浅」两项；别处不要再调 loadTheme——同一轮里第二次 loadTheme 会开第二个
+// 过渡并捕捉到已切换的快照，涟漪就看不见了。
 import {
   auroraTheme,
   celadonTheme,
@@ -16,25 +17,20 @@ import {
   newspaperTheme,
   wildTheme,
 } from '@veltra/styles/theme'
-import type { Theme, ThemeSeries, UITheme } from '@veltra/styles/theme'
-import { computed, ref } from 'vue'
+import type { ThemeSeries, UITheme } from '@veltra/styles/theme'
+import { ref } from 'vue'
 
-export type ThemeMode = 'light' | 'dark' | 'system'
-
-/** 侧栏容器变体：浅色为默认。只改 data-nav-variant，不重建主题 */
+/** 侧栏容器变体：只改 data-nav-variant，不重建主题 */
 export type NavVariant = 'light' | 'dark'
 
-/** 12 预设 id → 主题对象映射（id 即 @veltra/styles/theme 导出的主题对象名），供设置页预设选择复用 */
-export const lightPresets = {
+/** 12 预设 id → 主题对象（id 即 @veltra/styles/theme 的导出名），浅色 6 套在前、深色 6 套在后 */
+const presets = {
   lightTheme,
   irisTheme,
   celadonTheme,
   guochaoTheme,
   wildTheme,
   newspaperTheme,
-} as const satisfies Record<string, UITheme>
-
-export const darkPresets = {
   darkTheme,
   auroraTheme,
   midnightTheme,
@@ -43,11 +39,10 @@ export const darkPresets = {
   metalTheme,
 } as const satisfies Record<string, UITheme>
 
-export type LightPresetId = keyof typeof lightPresets
-export type DarkPresetId = keyof typeof darkPresets
+export type PresetId = keyof typeof presets
 
-/** 预设 id → 设置页展示名 */
-export const presetLabels: Record<LightPresetId | DarkPresetId, string> = {
+/** 预设 id → 展示名 */
+const presetLabels: Record<PresetId, string> = {
   lightTheme: '经典浅色',
   irisTheme: '鸢尾',
   celadonTheme: '青瓷',
@@ -62,36 +57,31 @@ export const presetLabels: Record<LightPresetId | DarkPresetId, string> = {
   metalTheme: '金属',
 }
 
-/** UITheme#new 入参的深 Partial（库未导出 RecursivePartial，等价重声明），UTheme 编辑器产物写入此处 */
-type DeepPartial<T> = { [P in keyof T]?: T[P] extends object ? DeepPartial<T[P]> : T[P] }
-export type ThemeOverrides = DeepPartial<Theme>
+/** 预设选项：展示名、系列与主题实例（缩略预览要按侧栏变体取色） */
+export interface PresetOption {
+  id: PresetId
+  label: string
+  series: ThemeSeries
+  themeObject: UITheme
+}
 
-/** localStorage 持久化 key（spec「主题持久化格式」） */
+export const presetOptions: PresetOption[] = (Object.keys(presets) as PresetId[]).map((id) => ({
+  id,
+  label: presetLabels[id],
+  series: presets[id].series,
+  themeObject: presets[id],
+}))
+
 const STORAGE_KEY = 'proxy-ui-theme'
 
 interface PersistedTheme {
-  mode: ThemeMode
-  light: LightPresetId
-  dark: DarkPresetId
+  preset: PresetId
   nav: NavVariant
-  overrides: ThemeOverrides
 }
 
 // 模块级共享状态：useTheme 在多处调用返回同一份
-const mode = ref<ThemeMode>('system')
-const lightId = ref<LightPresetId>('lightTheme')
-const darkId = ref<DarkPresetId>('darkTheme')
-const overrides = ref<ThemeOverrides>({})
+const presetId = ref<PresetId>('lightTheme')
 const navVariant = ref<NavVariant>('light')
-/** system 模式下 OS 当前是否为深色（ref 化供 activeSeries 响应 OS 切换） */
-const systemDark = ref(false)
-
-/** 当前实际生效的系列（system 模式按 OS 外观解析），供设置页标注「当前生效」的预设组 */
-export const activeSeries = computed<ThemeSeries>(() => resolveSeries())
-
-let media: MediaQueryList | undefined
-/** 最近一次已 loadTheme 的配置指纹；目标主题未变化时跳过重复 loadTheme */
-let appliedKey = ''
 
 function readPersisted(): Partial<PersistedTheme> {
   try {
@@ -104,74 +94,32 @@ function readPersisted(): Partial<PersistedTheme> {
 }
 
 function persist(): void {
-  const value: PersistedTheme = {
-    mode: mode.value,
-    light: lightId.value,
-    dark: darkId.value,
-    nav: navVariant.value,
-    overrides: overrides.value,
-  }
+  const value: PersistedTheme = { preset: presetId.value, nav: navVariant.value }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
 }
 
-/** system 模式按 OS 外观解析实际系列；light/dark 即自身 */
-function resolveSeries(): ThemeSeries {
-  if (mode.value === 'system') {
-    return systemDark.value ? 'dark' : 'light'
-  }
-  return mode.value
-}
-
-/** 按当前配置派生主题并热切换（不刷新页面）；系列/预设/覆盖均未变化时不重复 loadTheme */
+/** 应用当前预设（目标已是当前主题时跳过，避免重复播放过渡动画） */
 function applyTheme(): void {
-  const series = resolveSeries()
-  const key = `${series}:${series === 'dark' ? darkId.value : lightId.value}:${JSON.stringify(overrides.value)}`
-  if (key === appliedKey) return
-
-  const base = series === 'dark' ? darkPresets[darkId.value] : lightPresets[lightId.value]
-  // 深色态显式带 series: 'dark'；预设本身 reactive:false，改派生字段后需重新 loadTheme
-  loadTheme(base.new(overrides.value, { series }))
-  appliedKey = key
+  const theme = presets[presetId.value]
+  if (currentTheme.value === theme) return
+  loadTheme(theme)
 }
 
-/** 入口（main.ts）mount 前调用：恢复持久化、注册跟随系统监听并加载主题，首帧即正确系列（不闪白） */
+/** 入口（main.ts）mount 前调用：恢复持久化并加载主题，首帧即正确主题（不闪白、不播过渡） */
 export function initTheme(): void {
   const saved = readPersisted()
-  if (saved.mode === 'light' || saved.mode === 'dark' || saved.mode === 'system') {
-    mode.value = saved.mode
-  }
-  if (typeof saved.light === 'string' && saved.light in lightPresets) {
-    lightId.value = saved.light
-  }
-  if (typeof saved.dark === 'string' && saved.dark in darkPresets) {
-    darkId.value = saved.dark
+  if (typeof saved.preset === 'string' && Object.hasOwn(presets, saved.preset)) {
+    presetId.value = saved.preset as PresetId
   }
   if (saved.nav === 'light' || saved.nav === 'dark') {
     navVariant.value = saved.nav
   }
-  if (typeof saved.overrides === 'object' && saved.overrides !== null) {
-    overrides.value = saved.overrides
-  }
-
-  media = window.matchMedia('(prefers-color-scheme: dark)')
-  systemDark.value = media.matches
-  media.addEventListener('change', () => {
-    systemDark.value = media?.matches ?? false
-    applyTheme()
-  })
-  applyTheme()
+  loadTheme(presets[presetId.value], false)
 }
 
-/** 切换三态：更新状态、持久化并热切换面板主题 */
-export function setThemeMode(next: ThemeMode): void {
-  mode.value = next
-  persist()
-  applyTheme()
-}
-
-/** 切换浅色态预设：该系列生效时立即热切换预览，并持久化 */
-export function setLightPreset(id: LightPresetId): void {
-  lightId.value = id
+/** 选中预设：即时热切换（涟漪过渡）并持久化 */
+export function setPreset(id: PresetId): void {
+  presetId.value = id
   persist()
   applyTheme()
 }
@@ -182,49 +130,7 @@ export function setNavVariant(next: NavVariant): void {
   persist()
 }
 
-/** 切换深色态预设：该系列生效时立即热切换预览，并持久化 */
-export function setDarkPreset(id: DarkPresetId): void {
-  darkId.value = id
-  persist()
-  applyTheme()
-}
-
-/** 写入 UTheme 编辑器产出的变量覆盖并持久化，与三态/预设正交组合参与 loadTheme */
-export function setThemeOverrides(next: ThemeOverrides): void {
-  overrides.value = next
-  persist()
-  applyTheme()
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** 深 diff：只保留与基线不同的叶子值，返回 undefined 表示无差异 */
-function diffTheme(base: unknown, edited: unknown): unknown {
-  if (isPlainObject(edited)) {
-    const baseObject = isPlainObject(base) ? base : {}
-    const patch: Record<string, unknown> = {}
-    for (const key of Object.keys(edited)) {
-      const value = diffTheme(baseObject[key], edited[key])
-      if (value !== undefined) patch[key] = value
-    }
-    return Object.keys(patch).length ? patch : undefined
-  }
-  return base === edited ? undefined : edited
-}
-
-/** 捕获当前已加载主题（UTheme 编辑器直接改写 currentTheme）相对当前系列基线预设的差异，
- *  作为变量覆盖交给 setThemeOverrides 持久化 */
-export function captureThemeOverrides(): ThemeOverrides {
-  const series = resolveSeries()
-  const base = (series === 'dark' ? darkPresets[darkId.value] : lightPresets[lightId.value]).theme
-  const current = currentTheme.value?.theme
-  if (!current) return {}
-  return (diffTheme(base, current) as ThemeOverrides) ?? {}
-}
-
-/** 主题状态 composable：mode 三态、侧栏变体、浅/深色预设 id、UTheme 编辑器变量覆盖 */
+/** 主题状态 composable：当前预设 id 与侧栏变体 */
 export function useTheme() {
-  return { mode, navVariant, lightId, darkId, overrides }
+  return { presetId, navVariant }
 }

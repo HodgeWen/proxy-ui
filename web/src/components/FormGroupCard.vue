@@ -89,7 +89,7 @@ const collapsed = defineModel<boolean>('collapsed', { default: false })
 
 <style>
 /* 占整行只对表单栅格内的卡片有意义（scoped 样式选不到祖先，故单独一条非 scoped 规则）：
-   不在 u-form 里（如设置页主题卡内直接摆放）时保持常规块级流，不给无关父容器写栅格坐标 */
+   不在 u-form 里时保持常规块级流，不给无关父容器写栅格坐标 */
 .u-form .form-group-card {
   grid-column: 1 / -1;
 }

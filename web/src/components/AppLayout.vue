@@ -1,24 +1,24 @@
 <!-- 应用布局：左侧整列 nav 表面侧栏（渐变 logo 品牌区 / 导航 / 用户底部区），
-     右侧顶栏（标题 + 副标题 / 内核状态胶囊 / AI 助手按钮 / 主题循环按钮）与内容区。
-     顶栏位于滚动容器外天然吸顶；颜色/圆角/阴影全部走 --u-* 主题令牌，12 预设与明暗切换直接生效 -->
+     右侧顶栏（标题 + 副标题 / 内核状态胶囊 / AI 助手按钮 / 主题抽屉按钮）与内容区。
+     顶栏位于滚动容器外天然吸顶；颜色/圆角/阴影全部走 --u-* 主题令牌，切换预设直接生效 -->
 <script setup lang="ts">
 import { UButton, UNav } from '@veltra/desktop'
 import type { NavItem } from '@veltra/desktop'
-import { AiChat, Download, Filter, Monitor, Moon, Secured, Setting, Share, Sun, Terminal, Upload, UserCircle } from '@veltra/icons/normal'
+import { AiChat, Download, Filter, FontColor, Monitor, Secured, Setting, Share, Terminal, Upload, UserCircle } from '@veltra/icons/normal'
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AiChatDialog from './AiChatDialog.vue'
+import ThemeDrawer from './ThemeDrawer.vue'
 import { fetchKernelStatus } from '../api/kernel'
 import type { KernelStatus } from '../api/kernel'
 import { useAuthStore } from '../stores/auth'
-import { setThemeMode, useTheme } from '../theme'
-import type { ThemeMode } from '../theme'
+import { useTheme } from '../theme'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const { mode, navVariant } = useTheme()
+const { navVariant } = useTheme()
 
 // ---------- 顶栏页面标题与内核状态 ----------
 
@@ -56,19 +56,9 @@ onBeforeUnmount(() => {
   if (kernelTimer) clearInterval(kernelTimer)
 })
 
-// ---------- 顶栏主题循环按钮：light → dark → system，图标与提示随当前模式 ----------
+// ---------- 顶栏主题抽屉（预设自带明暗，不再做亮/暗循环切换） ----------
 
-const themeCycle: Record<ThemeMode, { icon: typeof Sun; label: string; next: ThemeMode }> = {
-  light: { icon: Sun, label: '亮色', next: 'dark' },
-  dark: { icon: Moon, label: '暗色', next: 'system' },
-  system: { icon: Monitor, label: '跟随系统', next: 'light' },
-}
-
-const themeToggle = computed(() => themeCycle[mode.value])
-
-function toggleThemeMode(): void {
-  setThemeMode(themeToggle.value.next)
-}
+const themeVisible = shallowRef(false)
 
 // ---------- 顶栏 AI 助手弹框（弹框本体轻，@veltra/ai 在打开后按需加载，避免点击延迟） ----------
 
@@ -151,14 +141,13 @@ async function handleLogout() {
             @click="openAI"
           />
           <u-button
-            class="app-theme-toggle"
             circle
             text
-            :icon="themeToggle.icon"
+            :icon="FontColor"
             :icon-size="16"
-            :title="`当前：${themeToggle.label}，点击切换`"
-            :aria-label="`当前：${themeToggle.label}，点击切换`"
-            @click="toggleThemeMode"
+            title="主题"
+            aria-label="打开主题设置"
+            @click="themeVisible = true"
           />
         </div>
       </header>
@@ -168,6 +157,7 @@ async function handleLogout() {
     </div>
     <!-- AI 助手弹框挂在布局层，全站顶栏可达；关闭弹框即重置当前对话 -->
     <AiChatDialog v-model="aiVisible" />
+    <ThemeDrawer v-model="themeVisible" />
   </div>
 </template>
 

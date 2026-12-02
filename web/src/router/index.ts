@@ -68,7 +68,7 @@ export const router = createRouter({
           path: 'settings',
           name: 'settings',
           component: SettingsView,
-          meta: { title: '设置', subtitle: '外观、账号、面板更新、AI 供应商、DNS' },
+          meta: { title: '设置', subtitle: '账号、面板更新、AI 供应商、DNS（主题在右上角「主题」抽屉）' },
         },
       ],
     },
