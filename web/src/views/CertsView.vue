@@ -258,17 +258,17 @@ onMounted(refresh)
             <span v-else class="cell-dim">{{ rowData.certError ? '—' : rowData.certPath }}</span>
           </template>
           <template #column:expiry="{ rowData }">
-            <span :class="{ 'cell-expired': isExpired(rowData) || rowData.certError }">
-              {{ expiryText(rowData) }}
+            <span :class="{ 'cell-expired': isExpired(rowData as Certificate) || rowData.certError }">
+              {{ expiryText(rowData as Certificate) }}
             </span>
           </template>
           <template #column:status="{ rowData }">
-            <u-tag :type="certStatus(rowData).type">{{ certStatus(rowData).label }}</u-tag>
+            <u-tag :type="certStatus(rowData as Certificate).type">{{ certStatus(rowData as Certificate).label }}</u-tag>
           </template>
           <template #column:actions="{ rowData }">
             <u-action-group :loading="deletingId === rowData.id">
-              <u-action @run="openEdit(rowData)">编辑</u-action>
-              <u-action type="danger" @run="handleDelete(rowData)">删除</u-action>
+              <u-action @run="openEdit(rowData as Certificate)">编辑</u-action>
+              <u-action type="danger" @run="handleDelete(rowData as Certificate)">删除</u-action>
             </u-action-group>
           </template>
         </u-table>

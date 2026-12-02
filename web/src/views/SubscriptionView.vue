@@ -235,7 +235,7 @@ onMounted(refresh)
             <span :class="{ 'cell-dim': rowData.revoked }">{{ rowData.name || '未命名' }}</span>
           </template>
           <template #column:status="{ rowData }">
-            <u-tag :type="statusOf(rowData).type">{{ statusOf(rowData).label }}</u-tag>
+            <u-tag :type="statusOf(rowData as SubscriptionToken).type">{{ statusOf(rowData as SubscriptionToken).label }}</u-tag>
           </template>
           <template #column:usage="{ rowData }">
             <div class="usage">
@@ -244,11 +244,11 @@ onMounted(refresh)
                   {{ formatBytes(rowData.usedBytes) }} /
                   {{ rowData.trafficLimitBytes ? formatBytes(rowData.trafficLimitBytes) : '不限' }}
                 </span>
-                <span v-if="rowData.trafficLimitBytes" class="cell-dim">{{ usagePercent(rowData) }}%</span>
+                <span v-if="rowData.trafficLimitBytes" class="cell-dim">{{ usagePercent(rowData as SubscriptionToken) }}%</span>
               </div>
               <u-progress
                 v-if="rowData.trafficLimitBytes"
-                :percentage="usagePercent(rowData)"
+                :percentage="usagePercent(rowData as SubscriptionToken)"
                 :type="rowData.overQuota ? 'danger' : 'primary'"
               >
                 <template #default />
@@ -256,7 +256,7 @@ onMounted(refresh)
             </div>
           </template>
           <template #column:nodes="{ rowData }">
-            <span v-if="rowData.nodes.length">{{ nodeSummary(rowData) }}</span>
+            <span v-if="rowData.nodes.length">{{ nodeSummary(rowData as SubscriptionToken) }}</span>
             <span v-else class="cell-dim">未勾选入站</span>
           </template>
           <template #column:expiresAt="{ rowData }">
@@ -269,22 +269,22 @@ onMounted(refresh)
           </template>
           <template #column:links="{ rowData }">
             <div class="links-cell">
-              <u-button text type="primary" size="small" @click="openLinks(rowData)">查看订阅</u-button>
-              <u-button text type="primary" size="small" @click="openPreview(rowData)">预览</u-button>
+              <u-button text type="primary" size="small" @click="openLinks(rowData as SubscriptionToken)">查看订阅</u-button>
+              <u-button text type="primary" size="small" @click="openPreview(rowData as SubscriptionToken)">预览</u-button>
             </div>
           </template>
           <template #column:actions="{ rowData }">
             <!-- 5 个动作超出 max=3：编辑/启停内联，其余收进「更多」下拉 -->
             <u-action-group :max="3" :loading="actingID === rowData.id">
-              <u-action @run="openEditor(rowData)">编辑</u-action>
+              <u-action @run="openEditor(rowData as SubscriptionToken)">编辑</u-action>
               <!-- 停用会让客户端立刻断供：气泡确认即可；清零流量同样在气泡里确认 -->
-              <u-action :need-confirm="!rowData.revoked" @run="handleToggle(rowData)">
+              <u-action :need-confirm="!rowData.revoked" @run="handleToggle(rowData as SubscriptionToken)">
                 {{ rowData.revoked ? '启用' : '停用' }}
               </u-action>
               <!-- 重置链接会换令牌、删除会连节点与流量一起删，走弹窗说清后果 -->
-              <u-action @run="handleReset(rowData)">重置链接</u-action>
-              <u-action need-confirm @run="handleResetTraffic(rowData)">清零流量</u-action>
-              <u-action type="danger" @run="handleDelete(rowData)">删除</u-action>
+              <u-action @run="handleReset(rowData as SubscriptionToken)">重置链接</u-action>
+              <u-action need-confirm @run="handleResetTraffic(rowData as SubscriptionToken)">清零流量</u-action>
+              <u-action type="danger" @run="handleDelete(rowData as SubscriptionToken)">删除</u-action>
             </u-action-group>
           </template>
         </u-table>

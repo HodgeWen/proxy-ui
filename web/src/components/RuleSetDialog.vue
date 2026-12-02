@@ -437,7 +437,7 @@ watch(visible, (open) => {
 }
 
 .item-row.is-active {
-  background: var(--u-color-success-a-5);
+  background: rgba(var(--u-color-success-rgb), 0.05);
 }
 
 .item-row.is-editing {

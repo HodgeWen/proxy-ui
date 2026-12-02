@@ -107,7 +107,7 @@ const SchemaField = defineComponent({
 const visible = shallowRef(false)
 const def = shallowRef<ProtocolDef>(PROTOCOL_DEFS[0])
 const editing = shallowRef<Inbound | null>(null)
-const form = reactive<Record<string, unknown>>({})
+const form = reactive<Record<string, unknown> & { name?: string; listenPort?: number }>({})
 const formRef = useTemplateRef<FormExposed>('formRef')
 const certs = shallowRef<Certificate[]>([])
 const certsLoading = shallowRef(false)
@@ -405,7 +405,7 @@ defineExpose({ openCreate, openEdit })
   padding: 10px 12px;
   border: 1px solid var(--u-color-warning);
   border-radius: var(--u-radius-small);
-  background: var(--u-color-warning-a-8);
+  background: rgba(var(--u-color-warning-rgb), 0.08);
 }
 
 .form-warning {

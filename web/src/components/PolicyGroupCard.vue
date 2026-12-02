@@ -175,16 +175,16 @@ async function handleSave(): Promise<void> {
             <!-- USwitch 没有 loading，用 disabled 在请求期间挡住重复点击 -->
             <u-switch
               size="small"
-              :model-value="rowEnabled(rowData)"
+              :model-value="rowEnabled(rowData as PolicyGroup)"
               :disabled="togglingId === rowData.id"
-              @update:model-value="(v: boolean) => handleToggle(rowData, v)"
+              @update:model-value="(v: boolean) => handleToggle(rowData as PolicyGroup, v)"
             />
           </template>
           <template #column:actions="{ rowData }">
             <u-action-group :max="3" :loading="deletingId === rowData.id">
-              <u-action @run="openEdit(rowData)">编辑</u-action>
+              <u-action @run="openEdit(rowData as PolicyGroup)">编辑</u-action>
               <!-- 确认交给 messageConfirm（需说明引用影响），不再叠 need-confirm 气泡 -->
-              <u-action type="danger" @run="handleDelete(rowData)">删除</u-action>
+              <u-action type="danger" @run="handleDelete(rowData as PolicyGroup)">删除</u-action>
             </u-action-group>
           </template>
         </u-table>

@@ -154,15 +154,15 @@ onMounted(refresh)
           <template #column:enabled="{ rowData }">
             <u-switch
               size="small"
-              :model-value="rowEnabled(rowData)"
+              :model-value="rowEnabled(rowData as Inbound)"
               :disabled="togglingId === rowData.id"
-              @update:model-value="(v: boolean) => handleToggle(rowData, v)"
+              @update:model-value="(v: boolean) => handleToggle(rowData as Inbound, v)"
             />
           </template>
           <template #column:actions="{ rowData }">
             <u-action-group :loading="deletingId === rowData.id">
-              <u-action @run="inboundForm?.openEdit(rowData)">编辑</u-action>
-              <u-action type="danger" @run="handleDelete(rowData)">删除</u-action>
+              <u-action @run="inboundForm?.openEdit(rowData as Inbound)">编辑</u-action>
+              <u-action type="danger" @run="handleDelete(rowData as Inbound)">删除</u-action>
             </u-action-group>
           </template>
         </u-table>

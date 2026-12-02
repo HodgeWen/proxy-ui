@@ -149,7 +149,7 @@ async function handleDelete(row: RuleSet): Promise<void> {
             </span>
           </template>
           <template #column:source="{ rowData }">
-            <span v-if="activeSource(rowData) !== null">{{ activeSource(rowData) }}</span>
+            <span v-if="activeSource(rowData as RuleSet) !== null">{{ activeSource(rowData as RuleSet) }}</span>
             <span v-else class="warn">未配置来源</span>
           </template>
           <template #column:usedByRules="{ rowData }">
@@ -161,14 +161,14 @@ async function handleDelete(row: RuleSet): Promise<void> {
           <template #column:actions="{ rowData }">
             <!-- max=3 恰好容纳三项，避免操作被收进「更多」下拉 -->
             <u-action-group :max="3" :loading="deletingId === rowData.id">
-              <u-action @run="emit('maintain', rowData)">维护内容项</u-action>
-              <u-action @run="openEdit(rowData)">编辑</u-action>
+              <u-action @run="emit('maintain', rowData as RuleSet)">维护内容项</u-action>
+              <u-action @run="openEdit(rowData as RuleSet)">编辑</u-action>
               <!-- UButton 的 disabled 只加类名、不设原生 disabled，因此 title 仍可悬停显示禁用原因 -->
               <u-action
                 type="danger"
-                :disabled="!!deleteBlockReason(rowData)"
-                :title="deleteBlockReason(rowData) || undefined"
-                @run="handleDelete(rowData)"
+                :disabled="!!deleteBlockReason(rowData as RuleSet)"
+                :title="deleteBlockReason(rowData as RuleSet) || undefined"
+                @run="handleDelete(rowData as RuleSet)"
               >
                 删除
               </u-action>

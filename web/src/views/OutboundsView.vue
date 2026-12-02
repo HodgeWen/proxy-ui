@@ -166,21 +166,21 @@ onMounted(refresh)
             <u-tag :type="rowData.type === 'direct' ? 'success' : 'info'">{{ rowData.type }}</u-tag>
           </template>
           <template #column:endpoint="{ rowData }">
-            {{ endpointOf(rowData) }}
+            {{ endpointOf(rowData as Outbound) }}
           </template>
           <template #column:enabled="{ rowData }">
             <u-switch
               size="small"
-              :model-value="rowEnabled(rowData)"
+              :model-value="rowEnabled(rowData as Outbound)"
               :disabled="togglingId === rowData.id"
-              @update:model-value="(v: boolean) => handleToggle(rowData, v)"
+              @update:model-value="(v: boolean) => handleToggle(rowData as Outbound, v)"
             />
           </template>
           <template #column:actions="{ rowData }">
             <u-action-group :loading="deletingId === rowData.id">
               <!-- direct 出站不可编辑，只能删除 -->
-              <u-action v-if="rowData.type !== 'direct'" @run="openEdit(rowData)">编辑</u-action>
-              <u-action type="danger" @run="handleDelete(rowData)">删除</u-action>
+              <u-action v-if="rowData.type !== 'direct'" @run="openEdit(rowData as Outbound)">编辑</u-action>
+              <u-action type="danger" @run="handleDelete(rowData as Outbound)">删除</u-action>
             </u-action-group>
           </template>
         </u-table>

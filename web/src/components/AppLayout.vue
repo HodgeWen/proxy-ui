@@ -209,7 +209,11 @@ async function handleLogout() {
   height: 30px;
   flex-shrink: 0;
   border-radius: var(--u-radius-default);
-  background: linear-gradient(135deg, var(--u-color-primary-light-1), var(--u-color-primary-dark-3));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--u-color-primary) 90%, #fff),
+    color-mix(in srgb, var(--u-color-primary) 70%, #000)
+  );
   box-shadow: var(--u-shadow-sm);
 }
 
@@ -303,9 +307,9 @@ async function handleLogout() {
   padding: 12px 24px;
   flex-shrink: 0;
   background-color: var(--u-bg-color-top);
-  background-image: radial-gradient(85% 120% at 100% 0%, var(--u-color-primary-a-8), transparent 60%);
+  background-image: radial-gradient(85% 120% at 100% 0%, rgba(var(--u-color-primary-rgb), 0.08), transparent 60%);
   background-repeat: no-repeat;
-  border-bottom: 1px solid var(--u-border-color-a-22, var(--u-border-color));
+  border-bottom: 1px solid rgba(var(--u-border-color-rgb), 0.22);
 }
 
 .app-heading {
@@ -357,20 +361,20 @@ async function handleLogout() {
 
 .app-kernel-chip[data-status='success'] {
   color: var(--u-color-success);
-  background: var(--u-color-success-a-10);
-  box-shadow: inset 0 0 0 1px var(--u-color-success-a-28);
+  background: rgba(var(--u-color-success-rgb), 0.1);
+  box-shadow: inset 0 0 0 1px rgba(var(--u-color-success-rgb), 0.28);
 }
 
 .app-kernel-chip[data-status='warning'] {
   color: var(--u-color-warning);
-  background: var(--u-color-warning-a-10);
-  box-shadow: inset 0 0 0 1px var(--u-color-warning-a-28);
+  background: rgba(var(--u-color-warning-rgb), 0.1);
+  box-shadow: inset 0 0 0 1px rgba(var(--u-color-warning-rgb), 0.28);
 }
 
 .app-kernel-chip[data-status='info'] {
   color: var(--u-color-info);
-  background: var(--u-color-info-a-10);
-  box-shadow: inset 0 0 0 1px var(--u-color-info-a-28);
+  background: rgba(var(--u-color-info-rgb), 0.1);
+  box-shadow: inset 0 0 0 1px rgba(var(--u-color-info-rgb), 0.28);
 }
 
 .app-kernel-dot {
@@ -388,11 +392,11 @@ async function handleLogout() {
 @keyframes app-dot-breathe {
   0%,
   100% {
-    box-shadow: 0 0 0 0 var(--u-color-success-a-40);
+    box-shadow: 0 0 0 0 rgba(var(--u-color-success-rgb), 0.4);
   }
 
   70% {
-    box-shadow: 0 0 0 5px var(--u-color-success-a-4);
+    box-shadow: 0 0 0 5px rgba(var(--u-color-success-rgb), 0.04);
   }
 }
 
@@ -412,7 +416,7 @@ async function handleLogout() {
   min-height: 0;
   overflow: auto;
   padding: 24px;
-  background-image: radial-gradient(70% 40% at 100% 0%, var(--u-color-primary-a-5), transparent 62%);
+  background-image: radial-gradient(70% 40% at 100% 0%, rgba(var(--u-color-primary-rgb), 0.05), transparent 62%);
   background-repeat: no-repeat;
   background-color: var(--u-bg-color-middle);
 }

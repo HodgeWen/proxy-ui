@@ -28,7 +28,7 @@
 
 .u-dialog .u-dialog__btn-close:hover {
   color: var(--u-color-danger);
-  background-color: var(--u-color-danger-a-8);
+  background-color: rgba(var(--u-color-danger-rgb), 0.08);
 }
 
 .u-dialog .u-dialog__btn-close > svg,

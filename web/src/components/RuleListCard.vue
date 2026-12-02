@@ -154,9 +154,9 @@ function openEdit(row: RuleRecord): void {
             <span
               class="match-text"
               :class="{ 'is-off': !rowData.enabled, 'is-ruleset': rowData.matchType === 'rule_set' }"
-              :title="matchText(rowData)"
+              :title="matchText(rowData as RuleRecord)"
             >
-              {{ matchText(rowData) }}
+              {{ matchText(rowData as RuleRecord) }}
             </span>
           </template>
           <template #column:outbound="{ rowData }">
@@ -166,16 +166,16 @@ function openEdit(row: RuleRecord): void {
             <!-- USwitch 没有 loading，用 disabled 在请求期间挡住重复点击 -->
             <u-switch
               size="small"
-              :model-value="rowEnabled(rowData)"
+              :model-value="rowEnabled(rowData as RuleRecord)"
               :disabled="togglingId === rowData.id"
-              @update:model-value="(v: boolean) => handleToggle(rowData, v)"
+              @update:model-value="(v: boolean) => handleToggle(rowData as RuleRecord, v)"
             />
           </template>
           <template #column:actions="{ rowData }">
             <!-- 删除用气泡确认，不在 run 里再叠 messageConfirm，保持一次确认 -->
             <u-action-group :max="2" :loading="deletingId === rowData.id">
-              <u-action @run="openEdit(rowData)">编辑</u-action>
-              <u-action type="danger" need-confirm @run="handleDelete(rowData)">删除</u-action>
+              <u-action @run="openEdit(rowData as RuleRecord)">编辑</u-action>
+              <u-action type="danger" need-confirm @run="handleDelete(rowData as RuleRecord)">删除</u-action>
             </u-action-group>
           </template>
         </u-table>
