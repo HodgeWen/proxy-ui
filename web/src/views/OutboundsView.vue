@@ -132,12 +132,15 @@ onMounted(refresh)
     </u-card-content>
   </u-card>
 
-  <!-- 标题不可交互故不走 UAlert 彩色标题，正文加粗引导；添加动作为次级 plain，主操作留给「新建自定义出站」 -->
-  <u-alert v-if="!hasDirect && !loading" class="direct-alert" type="info">
-    <div class="direct-row">
-      <span><strong>direct 出站：</strong>sing-box 内置直连出站，作为未命中规则的默认出口，通常保持添加即可。</span>
-      <u-button type="primary" plain :loading="addingDirect" @click="addDirect">添加 direct 出站</u-button>
-    </div>
+  <!-- 缺 direct 时给出添加入口；按钮 small + plain，主操作留给「新建自定义出站」 -->
+  <u-alert v-if="!hasDirect && !loading" class="direct-alert" type="info" show-icon>
+    <template #title>
+      <div class="direct-title">
+        <span>还没有 direct 出站</span>
+        <u-button size="small" type="primary" plain :loading="addingDirect" @click="addDirect">添加 direct 出站</u-button>
+      </div>
+    </template>
+    作为未命中规则的默认出口，建议添加并保持启用。
   </u-alert>
 
   <u-card>
@@ -198,10 +201,10 @@ onMounted(refresh)
   margin-bottom: 16px;
 }
 
-.direct-row {
+.direct-title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 </style>
