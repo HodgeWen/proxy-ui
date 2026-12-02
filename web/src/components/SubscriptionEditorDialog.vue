@@ -12,6 +12,7 @@ import {
   UNumberInput,
   USelect,
   USwitch,
+  UTimePicker,
 } from '@veltra/desktop'
 import type { FormExposed } from '@veltra/desktop'
 import { computed, nextTick, reactive, shallowRef, useTemplateRef, watch } from 'vue'
