@@ -162,6 +162,8 @@ async function handleLogout() {
 </template>
 
 <style scoped>
+/* 手写 -webkit-backdrop-filter 必须排在 backdrop-filter 之前：
+   lightningcss 压缩时会把顺序相反的无前缀声明丢掉，Chrome / Firefox 会失去毛玻璃。 */
 .app-shell {
   display: flex;
   height: 100vh;
@@ -180,8 +182,8 @@ async function handleLogout() {
   background-color: var(--u-nav-bg-surface);
   background-image: var(--u-nav-surface-overlay), var(--u-nav-bg-image);
   background-repeat: no-repeat;
-  backdrop-filter: var(--u-bg-filter);
   -webkit-backdrop-filter: var(--u-bg-filter);
+  backdrop-filter: var(--u-bg-filter);
   border-right: 1px solid var(--u-nav-surface-hairline);
 }
 
@@ -233,8 +235,8 @@ async function handleLogout() {
   border: none;
   border-radius: 0;
   box-shadow: none;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .app-aside-footer {
@@ -301,8 +303,8 @@ async function handleLogout() {
   background-color: var(--u-bg-surface-top);
   background-image: radial-gradient(85% 120% at 100% 0%, rgba(var(--u-color-primary-rgb), 0.08), transparent 60%);
   background-repeat: no-repeat;
-  backdrop-filter: var(--u-bg-filter);
   -webkit-backdrop-filter: var(--u-bg-filter);
+  backdrop-filter: var(--u-bg-filter);
   border-bottom: 1px solid rgba(var(--u-border-color-rgb), 0.22);
 }
 
@@ -416,28 +418,28 @@ async function handleLogout() {
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .app-aside {
     background-color: var(--u-nav-bg-color);
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   .app-header {
     background-color: var(--u-bg-color-top);
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .app-aside {
     background-color: var(--u-nav-bg-color);
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   .app-header {
     background-color: var(--u-bg-color-top);
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 </style>
