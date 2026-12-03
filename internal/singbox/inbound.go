@@ -135,6 +135,7 @@ func (t TransportConfig) stream(legacyPath string, vmessDefaultWS bool) Stream {
 
 // RelayConfig 订阅下发覆盖。不改变源站监听地址与端口。
 type RelayConfig struct {
+	CDN             bool   `json:"cdn,omitempty"`             // 是否经 Cloudflare CDN 边缘连接（仅影响订阅证书校验与表单警示）
 	OverrideAddress string `json:"overrideAddress,omitempty"` // 客户端连接地址，空则用订阅入口
 	OverridePort    int    `json:"overridePort,omitempty"`    // 客户端连接端口，0 则用入站监听端口
 }

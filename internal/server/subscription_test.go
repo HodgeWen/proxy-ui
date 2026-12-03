@@ -758,3 +758,118 @@ func TestSubscriptionIPv6Settings(t *testing.T) {
 		t.Errorf("清空 serverIpv6 后不应再下发 -ipv6 节点: %v", obsAfter)
 	}
 }
+
+// TestSubscriptionServerHostSettings 节点直连地址设置、校验拒绝、单字段局部更新不覆盖 IPv6、双格式下发与预览、清空回落。
+func TestSubscriptionServerHostSettings(t *testing.T) {
+	srv, _ := newTestServer(t)
+	client := setupAdmin(t, srv.URL)
+
+	// 默认值为空
+	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/subscription/settings", nil)
+	if code != http.StatusOK {
+		t.Fatalf("查询订阅设置失败: code=%d msg=%s", code, env.Msg)
+	}
+	var initSettings struct {
+		ServerHost string `json:"serverHost"`
+		ServerIPv6 string `json:"serverIpv6"`
+	}
+	decodeData(t, env, &initSettings)
+	if initSettings.ServerHost != "" {
+		t.Errorf("默认 serverHost 应为空, got %q", initSettings.ServerHost)
+	}
+
+	// 非法输入被 400 拒绝
+	for _, bad := range []string{"https://direct.example.com", "direct.example.com:8443", "203.0.113.10/24", "[2001:db8::1]:443", "bad host"} {
+		if code, _ := doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverHost": bad}); code != http.StatusBadRequest {
+			t.Errorf("非法 serverHost %q 应返回 400, got %d", bad, code)
+		}
+	}
+
+	// 先设置 serverIpv6，再仅更新 serverHost，验证局部更新互不覆盖
+	if code, _ := doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverIpv6": "2001:db8::1"}); code != http.StatusOK {
+		t.Fatalf("设置 serverIpv6 失败: code=%d", code)
+	}
+	code, env = doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverHost": "Direct.Example.COM"})
+	if code != http.StatusOK {
+		t.Fatalf("保存 serverHost 失败: code=%d msg=%s", code, env.Msg)
+	}
+	var saved struct {
+		ServerHost string `json:"serverHost"`
+		ServerIPv6 string `json:"serverIpv6"`
+	}
+	decodeData(t, env, &saved)
+	if saved.ServerHost != "direct.example.com" {
+		t.Errorf("serverHost 应规范化为 direct.example.com, got %q", saved.ServerHost)
+	}
+	if saved.ServerIPv6 != "2001:db8::1" {
+		t.Errorf("仅保存 serverHost 时不应清空 serverIpv6, got %q", saved.ServerIPv6)
+	}
+
+	inDirect := createInbound(t, client, srv.URL, map[string]any{"name": "vless-direct", "protocol": "vless", "listen": "::"})
+	inRelay := createInbound(t, client, srv.URL, map[string]any{
+		"name":     "trojan-relay",
+		"protocol": "trojan",
+		"listen":   "0.0.0.0",
+		"config": map[string]any{
+			"transport":       "ws",
+			"path":            "/ws",
+			"cdn":             true,
+			"overrideAddress": "104.16.0.1",
+			"overridePort":    443,
+			"tls":             map[string]any{"enabled": true, "serverName": "cdn.example.com"},
+		},
+	})
+	view := createToken(t, client, srv.URL, map[string]any{
+		"name": "u1", "nodeInbounds": []uint{inDirect.ID, inRelay.ID},
+	})
+
+	// sing-box 订阅：直连节点使用 serverHost，中转节点仍使用 overrideAddress，-ipv6 节点使用 serverIpv6
+	code, _, sbBody := getSub(t, srv.URL+"/sub/"+view.Token+"?format=singbox", "SFM")
+	if code != http.StatusOK {
+		t.Fatalf("sing-box 订阅失败: code=%d body=%s", code, sbBody)
+	}
+	obs := subOutbounds(t, sbBody)
+	if obs["vless-direct"]["server"] != "direct.example.com" {
+		t.Errorf("sing-box 直连节点 server = %v, want direct.example.com", obs["vless-direct"]["server"])
+	}
+	if obs["vless-direct-ipv6"]["server"] != "2001:db8::1" {
+		t.Errorf("sing-box IPv6 节点 server = %v, want 2001:db8::1", obs["vless-direct-ipv6"]["server"])
+	}
+	if obs["trojan-relay"]["server"] != "104.16.0.1" {
+		t.Errorf("sing-box 中转节点 server = %v, want 104.16.0.1", obs["trojan-relay"]["server"])
+	}
+
+	// clash 订阅与预览均生效
+	code, _, clashBody := getSub(t, srv.URL+"/sub/"+view.Token+"?format=clash", "clash-verge-rev")
+	if code != http.StatusOK {
+		t.Fatalf("clash 订阅失败: code=%d body=%s", code, clashBody)
+	}
+	if !strings.Contains(clashBody, "server: direct.example.com") || !strings.Contains(clashBody, "server: 104.16.0.1") {
+		t.Errorf("clash 订阅未正确应用 serverHost/overrideAddress:\n%s", clashBody)
+	}
+	code, env = doJSON(t, client, http.MethodGet, srv.URL+"/api/subscription/tokens/"+itoa(view.ID)+"/preview?format=sing-box", nil)
+	if code != http.StatusOK {
+		t.Fatalf("预览接口失败: code=%d msg=%s", code, env.Msg)
+	}
+	var preview struct {
+		Content string `json:"content"`
+	}
+	decodeData(t, env, &preview)
+	if !strings.Contains(preview.Content, `"server": "direct.example.com"`) {
+		t.Errorf("预览内容应使用 direct.example.com:\n%s", preview.Content)
+	}
+
+	// 清空 serverHost → 回落到请求 Host（127.0.0.1），且不清空 serverIpv6
+	code, env = doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverHost": ""})
+	if code != http.StatusOK {
+		t.Fatalf("清空 serverHost 失败: code=%d msg=%s", code, env.Msg)
+	}
+	decodeData(t, env, &saved)
+	if saved.ServerHost != "" || saved.ServerIPv6 != "2001:db8::1" {
+		t.Errorf("清空 serverHost 后设置异常: %+v", saved)
+	}
+	_, _, sbAfter := getSub(t, srv.URL+"/sub/"+view.Token+"?format=singbox", "SFM")
+	if obsAfter := subOutbounds(t, sbAfter); obsAfter["vless-direct"]["server"] != "127.0.0.1" {
+		t.Errorf("清空 serverHost 后应回落请求 Host 127.0.0.1, got %v", obsAfter["vless-direct"]["server"])
+	}
+}

@@ -13,6 +13,8 @@ export interface InboundStreamConfig {
   path?: string
   /** HTTP Host，空则订阅跟随 TLS 域名 */
   host?: string
+  /** 是否经 Cloudflare CDN 边缘连接，默认 false */
+  cdn?: boolean
   /** 订阅连接地址（优选 IP 或中转域名），空则用订阅入口 */
   overrideAddress?: string
   /** 订阅连接端口，空或 0 则用入站监听端口 */

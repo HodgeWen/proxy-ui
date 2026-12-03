@@ -272,6 +272,12 @@ export const TRANSPORT_FIELDS: FieldDef[] = [
 /** CDN / 中转覆盖：只影响订阅下发，不改源站监听 */
 export const CDN_FIELDS: FieldDef[] = [
   {
+    field: 'cdn',
+    label: '经 Cloudflare CDN',
+    type: 'switch',
+    description: '开启表示客户端经 Cloudflare 边缘连接，主节点将不再跳过 TLS 证书校验；端口转发类中转不要开',
+  },
+  {
     field: 'overrideAddress',
     label: '中转/优选地址',
     type: 'input',
@@ -286,7 +292,7 @@ export const CDN_FIELDS: FieldDef[] = [
     min: 1,
     max: 65535,
     placeholder: '留空使用监听端口',
-    description: '客户端连接端口。源站监听 8443、CDN 对外 443 时填 443。留空使用入站监听端口',
+    description: '客户端连接端口。Cloudflare 默认用同一端口回源，端口不一致时需在 CF 配 Origin Rules 改目标端口。留空使用入站监听端口',
   },
 ]
 
@@ -606,6 +612,9 @@ function isQuicProtocol(protocol: string): boolean {
     「0」单独合法；微秒的 µ（U+00B5）与 μ（U+03BC）内核均接受 */
 const DURATION_RE = /^0$|^([0-9]+(\.[0-9]+)?(ns|us|µs|μs|ms|s|m|h))+$/
 
+const CF_HTTPS_PORTS = new Set([443, 2053, 2083, 2087, 2096, 8443])
+const CF_HTTP_PORTS = new Set([80, 8080, 8880, 2052, 2082, 2086, 2095])
+
 /** 打开旧 VMess（无 transport，wsPath 缺失或空）时写成 transport=ws、path 为 / 或原 wsPath。
     新建空壳没有 tls / wsPath，仍写成 tcp；已显式 tcp 不改。 */
 export function normalizeTransportConfig(protocol: string, cfg: Record<string, unknown>): void {
@@ -622,6 +631,7 @@ export function normalizeTransportConfig(protocol: string, cfg: Record<string, u
   if (cfg.transport == null || cfg.transport === '') cfg.transport = 'tcp'
   if (typeof cfg.path !== 'string') cfg.path = ''
   if (typeof cfg.host !== 'string') cfg.host = ''
+  if (typeof cfg.cdn !== 'boolean') cfg.cdn = false
   if (typeof cfg.overrideAddress !== 'string') cfg.overrideAddress = ''
 }
 
@@ -645,6 +655,43 @@ function transportWarnings(
     if (alpn.length > 0 && !alpn.includes('http/1.1')) {
       warnings.push({ text: 'WebSocket / HTTPUpgrade 需要 ALPN 含 http/1.1，当前 ALPN 可能导致握手失败' })
     }
+  }
+  if (!cfg.cdn) return
+
+  if (kind === 'tcp') {
+    warnings.push({ text: '已开启「经 Cloudflare CDN」，但传输协议为 TCP：Cloudflare 只能转发 WebSocket / HTTPUpgrade' })
+  }
+  const listenPort = typeof cfg.listenPort === 'number' && cfg.listenPort > 0 ? cfg.listenPort : 0
+  const overridePort = typeof port === 'number' && port > 0 ? port : 0
+  const effectivePort = overridePort || listenPort
+  const tlsEnabled = protocol === 'trojan' || !!tls.enabled || (protocol === 'vless' && !!asRecord(cfg.reality).enabled)
+  if (effectivePort > 0 && effectivePort <= 65535) {
+    const allowed = tlsEnabled ? CF_HTTPS_PORTS : CF_HTTP_PORTS
+    if (!allowed.has(effectivePort)) {
+      const label = tlsEnabled
+        ? 'HTTPS 端口 443/2053/2083/2087/2096/8443'
+        : 'HTTP 端口 80/8080/8880/2052/2082/2086/2095'
+      warnings.push({ text: `Cloudflare 不代理该端口（${effectivePort}），请使用 CF 支持的 ${label}` })
+    }
+  }
+  if (overridePort > 0 && overridePort <= 65535 && listenPort > 0 && overridePort !== listenPort) {
+    warnings.push({
+      text: `中转端口（${overridePort}）与监听端口（${listenPort}）不一致，需在 Cloudflare 配置 Origin Rule 回源到监听端口 ${listenPort}`,
+    })
+  }
+  const host = typeof cfg.host === 'string' ? cfg.host.trim() : ''
+  const serverName = typeof tls.serverName === 'string' ? tls.serverName.trim() : ''
+  if (!host && (!serverName || serverName.includes('*'))) {
+    warnings.push({
+      text: '经 CDN 中转需填写具体域名（Host 或 TLS 域名），否则 SNI/Host 会回落到订阅入口地址',
+      jump: 'tls',
+    })
+  }
+  const overrideAddress = typeof cfg.overrideAddress === 'string' ? cfg.overrideAddress.trim() : ''
+  if (!overrideAddress) {
+    warnings.push({
+      text: '未填写中转/优选地址：客户端将连接节点直连地址，请确认该域名已开启 CF 代理（橙云），或填写优选 IP / CDN 域名',
+    })
   }
 }
 

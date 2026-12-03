@@ -104,18 +104,25 @@ export function previewSubscription(
   return request(`/api/subscription/tokens/${id}/preview?format=${format}`, { silent: true })
 }
 
-/** 订阅全局设置：附加 IPv6 入口与本机探测公网 IPv6 列表 */
+/** 订阅全局设置：节点直连地址、附加 IPv6 入口与本机探测公网 IPv6 列表 */
 export interface SubscriptionSettings {
+  serverHost: string
   serverIpv6: string
   detectedIpv6s: string[]
 }
 
-/** 查询订阅 IPv6 入口设置与本机公网 IPv6 探测结果 */
+/** 更新订阅全局设置请求（缺省字段保持原值） */
+export interface SubscriptionSettingsPayload {
+  serverHost?: string
+  serverIpv6?: string
+}
+
+/** 查询订阅节点直连地址、IPv6 入口设置与本机公网 IPv6 探测结果 */
 export function getSubscriptionSettings(): Promise<SubscriptionSettings> {
   return request('/api/subscription/settings')
 }
 
-/** 保存订阅 IPv6 入口（空串表示关闭；只影响订阅导出，不重建内核） */
-export function saveSubscriptionSettings(serverIpv6: string): Promise<SubscriptionSettings> {
-  return request('/api/subscription/settings', { method: 'PUT', body: { serverIpv6 } })
+/** 保存订阅节点直连地址或 IPv6 入口（空串表示关闭；只影响订阅导出，不重建内核） */
+export function saveSubscriptionSettings(payload: SubscriptionSettingsPayload): Promise<SubscriptionSettings> {
+  return request('/api/subscription/settings', { method: 'PUT', body: payload })
 }

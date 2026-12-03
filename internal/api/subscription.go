@@ -51,15 +51,17 @@ type previewResp struct {
 	Content string `json:"content"` // 渲染内容
 }
 
-// subscriptionSettingsView 订阅全局设置视图（附加 IPv6 入口与本机探测地址）。
+// subscriptionSettingsView 订阅全局设置视图（节点直连地址、附加 IPv6 入口与本机探测地址）。
 type subscriptionSettingsView struct {
+	ServerHost    string   `json:"serverHost"`    // 节点直连地址（空则沿用订阅请求 Host）
 	ServerIPv6    string   `json:"serverIpv6"`    // 订阅附加 IPv6 节点入口（空为关闭）
 	DetectedIPv6s []string `json:"detectedIpv6s"` // 本机网卡探测到的公网 IPv6 地址
 }
 
-// subscriptionSettingsReq 更新订阅全局设置请求。
+// subscriptionSettingsReq 更新订阅全局设置请求；指针字段缺省表示不修改。
 type subscriptionSettingsReq struct {
-	ServerIPv6 string `json:"serverIpv6"` // 订阅附加 IPv6 节点入口（空为关闭）
+	ServerHost *string `json:"serverHost"` // 节点直连地址（空串关闭，缺省不改）
+	ServerIPv6 *string `json:"serverIpv6"` // 订阅附加 IPv6 节点入口（空串关闭，缺省不改）
 }
 
 // tokenReq 创建/更新订阅用户请求；指针字段缺省表示不修改。
@@ -81,19 +83,19 @@ func (a *API) HandleSubscriptionGet(c *gin.Context) {
 	OK(c, views)
 }
 
-// HandleSubscriptionSettingsGet GET /api/subscription/settings 查询订阅附加 IPv6 入口设置与本机公网 IPv6 探测结果。
+// HandleSubscriptionSettingsGet GET /api/subscription/settings 查询订阅节点直连地址、附加 IPv6 入口设置与本机公网 IPv6 探测结果。
 func (a *API) HandleSubscriptionSettingsGet(c *gin.Context) {
 	OK(c, a.subscriptionSettings())
 }
 
-// HandleSubscriptionSettingsSet PUT /api/subscription/settings 保存订阅附加 IPv6 入口（只影响订阅导出，不重建内核）。
+// HandleSubscriptionSettingsSet PUT /api/subscription/settings 保存订阅节点直连地址或附加 IPv6 入口（只影响订阅导出，不重建内核）。
 func (a *API) HandleSubscriptionSettingsSet(c *gin.Context) {
 	var req subscriptionSettingsReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
-	view, err := a.saveSubscriptionSettings(req.ServerIPv6)
+	view, err := a.saveSubscriptionSettings(req)
 	if err != nil {
 		Fail(c, http.StatusBadRequest, err.Error())
 		return
@@ -585,27 +587,44 @@ func randToken() string {
 	return base64.RawURLEncoding.EncodeToString(buf)
 }
 
-// subscriptionSettings 读取当前订阅 IPv6 入口设置与本机公网 IPv6 探测地址。
+// subscriptionSettings 读取当前订阅节点直连地址、IPv6 入口设置与本机公网 IPv6 探测地址。
 func (a *API) subscriptionSettings() subscriptionSettingsView {
 	return subscriptionSettingsView{
+		ServerHost:    a.getSetting(db.SettingServerHost),
 		ServerIPv6:    a.getSetting(db.SettingServerIPv6),
 		DetectedIPv6s: detectPublicIPv6s(),
 	}
 }
 
-// saveSubscriptionSettings 校验并保存订阅 IPv6 入口设置（不触发内核重建）。
-func (a *API) saveSubscriptionSettings(raw string) (subscriptionSettingsView, error) {
-	normalized, err := subscription.NormalizeIPv6Host(raw)
-	if err != nil {
-		return subscriptionSettingsView{}, err
+// saveSubscriptionSettings 校验并保存订阅设置（不触发内核重建）；缺省字段保持原值。
+func (a *API) saveSubscriptionSettings(req subscriptionSettingsReq) (subscriptionSettingsView, error) {
+	var normalizedHost *string
+	if req.ServerHost != nil {
+		v, err := subscription.NormalizeServerHost(*req.ServerHost)
+		if err != nil {
+			return subscriptionSettingsView{}, err
+		}
+		normalizedHost = &v
 	}
-	if err := a.setSetting(db.SettingServerIPv6, normalized); err != nil {
-		return subscriptionSettingsView{}, fmt.Errorf("保存 IPv6 入口设置失败: %w", err)
+	var normalizedIPv6 *string
+	if req.ServerIPv6 != nil {
+		v, err := subscription.NormalizeIPv6Host(*req.ServerIPv6)
+		if err != nil {
+			return subscriptionSettingsView{}, err
+		}
+		normalizedIPv6 = &v
 	}
-	return subscriptionSettingsView{
-		ServerIPv6:    normalized,
-		DetectedIPv6s: detectPublicIPv6s(),
-	}, nil
+	if normalizedHost != nil {
+		if err := a.setSetting(db.SettingServerHost, *normalizedHost); err != nil {
+			return subscriptionSettingsView{}, fmt.Errorf("保存节点直连地址失败: %w", err)
+		}
+	}
+	if normalizedIPv6 != nil {
+		if err := a.setSetting(db.SettingServerIPv6, *normalizedIPv6); err != nil {
+			return subscriptionSettingsView{}, fmt.Errorf("保存 IPv6 入口设置失败: %w", err)
+		}
+	}
+	return a.subscriptionSettings(), nil
 }
 
 // detectPublicIPv6s 探测本机网卡上的全局单播公网 IPv6 地址（排除回环、链路本地、ULA 私网与 IPv4 映射）。
@@ -648,7 +667,7 @@ func detectPublicIPv6s() []string {
 func (a *API) registerTokenAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "get_subscription_settings",
-		Description: "查询订阅附加 IPv6 入口设置（serverIpv6）以及本机网卡探测到的公网 IPv6 地址列表（detectedIpv6s）",
+		Description: "查询订阅节点直连地址（serverHost）、附加 IPv6 入口设置（serverIpv6）以及本机网卡探测到的公网 IPv6 地址列表（detectedIpv6s）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
 			return a.subscriptionSettings(), nil
@@ -656,16 +675,17 @@ func (a *API) registerTokenAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "set_subscription_settings",
-		Description: "设置订阅附加 IPv6 节点入口（填公网 IPv6 地址或纯 AAAA 域名，空串关闭；保存后订阅自动为双栈入站追加 -ipv6 节点，无需重建内核）",
+		Description: "设置订阅节点直连地址（serverHost）或附加 IPv6 节点入口（serverIpv6），缺省字段保持原值，空串关闭（无需重建内核）",
 		Parameters: toolParams(map[string]any{
+			"serverHost": toolProp("string", "节点直连地址（域名或 IP，面板经 CDN 访问时必填；空串沿用请求 Host）"),
 			"serverIpv6": toolProp("string", "公网 IPv6 地址或纯 AAAA 域名，空串关闭"),
-		}, "serverIpv6"),
+		}),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
 			var req subscriptionSettingsReq
 			if err := decodeToolArgs(args, &req); err != nil {
 				return nil, err
 			}
-			return a.saveSubscriptionSettings(req.ServerIPv6)
+			return a.saveSubscriptionSettings(req)
 		},
 	})
 	a.ai.Register(ai.Tool{

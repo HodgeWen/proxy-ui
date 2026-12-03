@@ -33,7 +33,7 @@ async function load(): Promise<void> {
 async function handleSave(): Promise<void> {
   saving.value = true
   try {
-    const res = await saveSubscriptionSettings(serverIPv6.value)
+    const res = await saveSubscriptionSettings({ serverIpv6: serverIPv6.value })
     serverIPv6.value = res.serverIpv6
     savedIPv6.value = res.serverIpv6
     detectedIPv6s.value = res.detectedIpv6s ?? []

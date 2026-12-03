@@ -73,8 +73,12 @@ func Assemble(server string, nodes []NodeSpec, groups []singbox.GroupEntry, rule
 		if err != nil {
 			return Data{}, fmt.Errorf("节点 %s: %w", n.Tag, err)
 		}
+		insecure := n.Insecure
+		if !n.IPv6 && singbox.RelayOf(cfg).CDN {
+			insecure = false
+		}
 		d.Nodes = append(d.Nodes, Node{
-			Tag: n.Tag, Server: n.Server, IPv6: n.IPv6, Protocol: n.Protocol, Port: n.Port, Config: cfg, Cred: cred, Insecure: n.Insecure,
+			Tag: n.Tag, Server: n.Server, IPv6: n.IPv6, Protocol: n.Protocol, Port: n.Port, Config: cfg, Cred: cred, Insecure: insecure,
 		})
 		nodeTags = append(nodeTags, n.Tag)
 		if n.VariantOf != "" {

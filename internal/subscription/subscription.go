@@ -175,6 +175,9 @@ func (s *Service) Preview(id uint, requestHost string, format Format) ([]byte, e
 // assemble 组装订阅数据（节点、策略组、规则与 DNS），匿名下发与预览共用。
 func (s *Service) assemble(record db.SubscriptionToken, requestHost string) (Data, error) {
 	primaryHost := hostOnly(requestHost)
+	if directHost, _ := NormalizeServerHost(getSetting(s.db, db.SettingServerHost)); directHost != "" {
+		primaryHost = directHost
+	}
 	ipv6Host, _ := NormalizeIPv6Host(getSetting(s.db, db.SettingServerIPv6))
 	specs, err := s.nodes(record.ID, primaryHost, ipv6Host)
 	if err != nil {
@@ -501,6 +504,44 @@ func Render(d Data, format Format) ([]byte, error) {
 		}
 		return marshalJSON(cfg)
 	}
+}
+
+// NormalizeServerHost 校验并规范化节点直连地址（域名、IPv4 或纯 IPv6 地址，空串表示沿用请求 Host）。
+func NormalizeServerHost(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(v, " \t\r\n") || strings.Contains(v, "://") || strings.Contains(v, "/") {
+		return "", errors.New("节点直连地址只能填写域名或 IP，不能包含协议头、路径或空白")
+	}
+	if strings.HasPrefix(v, "[") {
+		if !strings.HasSuffix(v, "]") {
+			return "", errors.New("节点直连地址格式不合法（请勿附带端口）")
+		}
+		inner := v[1 : len(v)-1]
+		addr, err := netip.ParseAddr(inner)
+		if err != nil || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" {
+			return "", errors.New("节点直连地址方括号内须为合法的纯 IPv6 地址")
+		}
+		return addr.String(), nil
+	}
+	if addr, err := netip.ParseAddr(v); err == nil {
+		if addr.Is4In6() {
+			return "", errors.New("请直接填写 IPv4 地址，不要使用 IPv4 映射的 IPv6 格式")
+		}
+		if addr.Zone() != "" {
+			return "", errors.New("节点直连地址不能包含网卡作用域")
+		}
+		return addr.String(), nil
+	}
+	if strings.Contains(v, ":") {
+		return "", errors.New("节点直连地址格式不合法，或域名不能携带端口")
+	}
+	if !validDomainHost(v) {
+		return "", errors.New("节点直连地址域名格式不合法")
+	}
+	return strings.ToLower(v), nil
 }
 
 // NormalizeIPv6Host 校验并规范化订阅附加 IPv6 入口地址（纯 IPv6 字面量或纯 AAAA 域名，空串表示关闭）。
