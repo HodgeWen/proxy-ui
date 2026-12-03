@@ -85,11 +85,12 @@ var DNSPresets = []DNSPreset{
 	},
 	{
 		ID: DNSPresetAntiPoll, Name: "国内外分流（推荐）",
-		Description: "国内域名走阿里 DNS、其余走 Cloudflare DoH，兼顾速度与防污染",
+		Description: "国内域名走阿里/腾讯 DNS、其余走 Cloudflare DoH，兼顾速度、容灾与防污染",
 		Config: DNSConfig{
 			Strategy: StrategyPreferIPv4,
 			Servers: []DNSServer{
 				{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
+				{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
 				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
 			},
 			Rules: []DNSRule{
@@ -115,6 +116,7 @@ var DNSPresets = []DNSPreset{
 			Strategy: StrategyPreferIPv6,
 			Servers: []DNSServer{
 				{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
+				{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
 				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
 			},
 			Rules: []DNSRule{

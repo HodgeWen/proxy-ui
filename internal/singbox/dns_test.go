@@ -231,6 +231,22 @@ func TestDNSPresets(t *testing.T) {
 	if rendered := v6Cfg.JSON(); rendered == nil || rendered["strategy"] != StrategyPreferIPv6 {
 		t.Errorf("双栈 IPv6 优先预设 JSON 渲染不符: %v", rendered)
 	}
+	// 国内外分流与双栈 IPv6 优先预设须同时包含阿里与腾讯两个国内 DNS，避免单点 UDP 丢包卡死
+	for _, pid := range []string{DNSPresetAntiPoll, DNSPresetDualStackIPv6} {
+		var servers []string
+		for _, p := range DNSPresets {
+			if p.ID == pid {
+				for _, s := range p.Config.Servers {
+					servers = append(servers, s.Server)
+				}
+			}
+		}
+		for _, wantIP := range []string{"223.5.5.5", "119.29.29.29"} {
+			if !contains(servers, wantIP) {
+				t.Errorf("预设 %s 缺少国内 DNS %s: %v", pid, wantIP, servers)
+			}
+		}
+	}
 }
 
 // TestDNSJSONMarshal 渲染结果可序列化（含中文值不破坏 JSON）。
