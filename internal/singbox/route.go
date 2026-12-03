@@ -38,15 +38,17 @@ var SupportedGroupModes = []string{GroupModeFailover, GroupModeFixed, GroupModeA
 
 // 内置规则集 tag 与其 mihomo 侧默认行为。
 const (
-	AntiADTag        = "anti-ad"                                  // anti-AD 广告拦截
-	AntiADBuiltinURL = "https://anti-ad.net/anti-ad-sing-box.srs" // anti-AD sing-box 官方源
-	AntiADMihomoURL  = "https://anti-ad.net/clash.yaml"           // anti-AD mihomo 官方源（clash.yaml，domain 行为）
-	GeoCNTag         = "geosite-cn"                               // 国内域名
-	GeoCNMihomoURL   = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs"
-	GeoIPCNTag       = "geoip-cn" // 国内 IP
-	GeoIPCNMihomoURL = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs"
-	geositeURLFormat = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-%s.srs"
-	geoipURLFormat   = "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-%s.srs"
+	AntiADTag         = "anti-ad"                                  // anti-AD 广告拦截
+	AntiADBuiltinURL  = "https://anti-ad.net/anti-ad-sing-box.srs" // anti-AD sing-box 官方源
+	AntiADMihomoURL   = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.mrs"
+	GeoCNTag          = "geosite-cn" // 国内域名
+	GeoCNMihomoURL    = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs"
+	GeoNotCNTag       = "geosite-geolocation-!cn" // 海外常见域名
+	GeoNotCNMihomoURL = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs"
+	GeoIPCNTag        = "geoip-cn" // 国内 IP
+	GeoIPCNMihomoURL  = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs"
+	geositeURLFormat  = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-%s.srs"
+	geoipURLFormat    = "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-%s.srs"
 )
 
 // 内置规则集定义：名称、说明与 sing-box 源地址（mihomo 源地址见 BuiltinMihomoSource）。
@@ -55,8 +57,9 @@ var BuiltinRuleSets = []struct {
 	Description string
 	SingBoxURL  string
 }{
-	{AntiADTag, "anti-AD 广告拦截（sing-box 官方 .srs / mihomo 官方 clash.yaml）", AntiADBuiltinURL},
+	{AntiADTag, "anti-AD 广告拦截（sing-box 官方 .srs / mihomo category-ads-all .mrs）", AntiADBuiltinURL},
 	{GeoCNTag, "国内域名（sing-geosite / mihomo geosite 规则）", fmt.Sprintf(geositeURLFormat, "cn")},
+	{GeoNotCNTag, "海外常见域名（sing-geosite / mihomo geosite 规则）", fmt.Sprintf(geositeURLFormat, "geolocation-!cn")},
 	{GeoIPCNTag, "国内 IP 段（sing-geoip / mihomo geoip 规则）", fmt.Sprintf(geoipURLFormat, "cn")},
 }
 
@@ -67,6 +70,8 @@ func BuiltinMihomoSource(tag string) (url, behavior string, ok bool) {
 		return AntiADMihomoURL, "domain", true
 	case GeoCNTag:
 		return GeoCNMihomoURL, "domain", true
+	case GeoNotCNTag:
+		return GeoNotCNMihomoURL, "domain", true
 	case GeoIPCNTag:
 		return GeoIPCNMihomoURL, "ipcidr", true
 	}

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode"
 
 	"proxy-ui/internal/db"
+	"proxy-ui/internal/singbox"
 )
 
 // itoa 整数转字符串（测试路径拼接用）。
@@ -537,6 +539,84 @@ func TestSubscriptionWithRuleTemplate(t *testing.T) {
 	}
 	if strings.Contains(body, "proxies:\n  - DIRECT") {
 		t.Errorf("应用模板后 proxy 组不应仅剩 DIRECT:\n%s", body)
+	}
+	if !strings.Contains(body, "category-ads-all.mrs") {
+		t.Errorf("anti-ad mihomo 源应使用 .mrs:\n%s", body)
+	}
+	notCNIdx := strings.Index(body, "RULE-SET,geosite-geolocation-!cn,proxy")
+	geoIPIdx := strings.Index(body, "RULE-SET,geoip-cn,DIRECT")
+	if notCNIdx < 0 || geoIPIdx < 0 || notCNIdx >= geoIPIdx {
+		t.Errorf("geosite-geolocation-!cn 规则应排在 geoip-cn 之前:\n%s", body)
+	}
+}
+
+// TestStartupSyncLegacyAntiADForSubscription 老库重启升级：服务启动后未访问 /api/rule-sets，
+// 直接拉取 Clash 订阅即可下发升级后的 category-ads-all.mrs 源，并自动补齐缺失的内置规则集。
+func TestStartupSyncLegacyAntiADForSubscription(t *testing.T) {
+	srv1, dbPath := newTestServer(t)
+	client := setupAdmin(t, srv1.URL)
+	in := createInbound(t, client, srv1.URL, map[string]any{"name": "vless-legacy", "protocol": "vless"})
+	view := createToken(t, client, srv1.URL, map[string]any{
+		"name": "legacy-user", "nodeInbounds": []uint{in.ID},
+	})
+	if code, env := doJSON(t, client, http.MethodPost, srv1.URL+"/api/rule-templates/direct-adblock/apply", nil); code != http.StatusOK {
+		t.Fatalf("应用规则模板失败: code=%d msg=%s", code, env.Msg)
+	}
+	srv1.Close()
+
+	// 把库里的 anti-ad 回退为旧版 clash.yaml 并删掉新内置规则集，模拟老版本升级前数据库
+	g, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("打开测试库失败: %v", err)
+	}
+	sqlDB, err := g.DB()
+	if err != nil {
+		t.Fatalf("获取底层 DB 失败: %v", err)
+	}
+	var antiAD db.RuleSet
+	if err := g.Where("name = ?", singbox.AntiADTag).First(&antiAD).Error; err != nil {
+		t.Fatalf("查询 anti-ad 失败: %v", err)
+	}
+	if err := g.Model(&antiAD).Update("description", "anti-AD 广告拦截（sing-box 官方 .srs / mihomo 官方 clash.yaml）").Error; err != nil {
+		t.Fatalf("回退 anti-ad 说明失败: %v", err)
+	}
+	if err := g.Model(&db.RuleSetItem{}).Where("rule_set_id = ?", antiAD.ID).
+		Update("mihomo_url", "https://anti-ad.net/clash.yaml").Error; err != nil {
+		t.Fatalf("回退 anti-ad mihomo_url 失败: %v", err)
+	}
+	if err := g.Where("name = ?", singbox.GeoNotCNTag).Delete(&db.RuleSet{}).Error; err != nil {
+		t.Fatalf("删除 %s 失败: %v", singbox.GeoNotCNTag, err)
+	}
+	_ = sqlDB.Close()
+
+	// 重启新实例：不访问 /api/rule-sets，直接拉取 Clash 订阅即应生效
+	srv2 := httptest.NewServer(mustNewEngine(t.Context(), dbPath, t.TempDir()))
+	t.Cleanup(srv2.Close)
+
+	code, _, body := getSub(t, srv2.URL+"/sub/"+view.Token+"?format=clash", "clash-verge-rev")
+	if code != http.StatusOK {
+		t.Fatalf("重启后拉取 clash 订阅失败: code=%d body=%s", code, body)
+	}
+	if !strings.Contains(body, singbox.AntiADMihomoURL) {
+		t.Errorf("启动同步后订阅应下发新 anti-ad .mrs 源:\n%s", body)
+	}
+	if strings.Contains(body, "https://anti-ad.net/clash.yaml") {
+		t.Errorf("启动同步后订阅不应再包含旧 clash.yaml 源:\n%s", body)
+	}
+
+	// 新内置规则集也已在启动时补齐落库
+	g2, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("重新打开测试库失败: %v", err)
+	}
+	defer func() {
+		if s, err := g2.DB(); err == nil {
+			_ = s.Close()
+		}
+	}()
+	var notCN db.RuleSet
+	if err := g2.Where("name = ?", singbox.GeoNotCNTag).First(&notCN).Error; err != nil {
+		t.Fatalf("启动后应已补齐 %s: %v", singbox.GeoNotCNTag, err)
 	}
 }
 

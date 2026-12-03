@@ -266,15 +266,15 @@ func TestBuiltinRuleSets(t *testing.T) {
 	if len(BuiltinRuleSets) == 0 {
 		t.Fatal("内置规则集列表不应为空")
 	}
-	names := map[string]bool{}
+	byName := map[string]string{}
 	for _, def := range BuiltinRuleSets {
 		if def.Name == "" || def.SingBoxURL == "" || def.Description == "" {
 			t.Errorf("内置规则集定义不完整: %+v", def)
 		}
-		if names[def.Name] {
+		if _, dup := byName[def.Name]; dup {
 			t.Errorf("内置规则集名称重复: %s", def.Name)
 		}
-		names[def.Name] = true
+		byName[def.Name] = def.SingBoxURL
 		url, behavior, ok := BuiltinMihomoSource(def.Name)
 		if !ok || url == "" || behavior == "" {
 			t.Errorf("内置规则集 %s 缺少 mihomo 源: url=%q behavior=%q ok=%v", def.Name, url, behavior, ok)
@@ -283,8 +283,34 @@ func TestBuiltinRuleSets(t *testing.T) {
 	if _, _, ok := BuiltinMihomoSource("custom"); ok {
 		t.Error("非内置规则集不应有 mihomo 默认源")
 	}
-	if _, _, ok := BuiltinMihomoSource(AntiADTag); !ok || !names[AntiADTag] {
-		t.Error("anti-ad 应作为内置规则集存在")
+	wantBuiltins := []struct {
+		tag        string
+		singBoxURL string
+		mihomoURL  string
+		behavior   string
+	}{
+		{
+			tag:        AntiADTag,
+			singBoxURL: "https://anti-ad.net/anti-ad-sing-box.srs",
+			mihomoURL:  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.mrs",
+			behavior:   "domain",
+		},
+		{
+			tag:        GeoNotCNTag,
+			singBoxURL: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs",
+			mihomoURL:  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs",
+			behavior:   "domain",
+		},
+	}
+	for _, want := range wantBuiltins {
+		if got := byName[want.tag]; got != want.singBoxURL {
+			t.Errorf("内置规则集 %s sing-box 源 = %q, want %q", want.tag, got, want.singBoxURL)
+		}
+		gotURL, gotBehavior, ok := BuiltinMihomoSource(want.tag)
+		if !ok || gotURL != want.mihomoURL || gotBehavior != want.behavior {
+			t.Errorf("BuiltinMihomoSource(%s) = (%q, %q, %v), want (%q, %q, true)",
+				want.tag, gotURL, gotBehavior, ok, want.mihomoURL, want.behavior)
+		}
 	}
 }
 

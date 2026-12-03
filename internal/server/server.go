@@ -51,6 +51,10 @@ func New(opt Options) *gin.Engine {
 	go stats.Run(ctx) // 统计常驻采集（按用户累计流量），随生命周期退出
 	subs := subscription.New(opt.DB, opt.DataDir)
 	a := api.New(opt.DB, store, core, selfUpdates, stats, opt.DataDir)
+	// 启动时补齐内置规则集并同步旧库未改动的默认源，保证重启后直接拉取订阅即可生效
+	if err := a.EnsureBuiltinRuleSets(); err != nil {
+		slog.Warn("初始化内置规则集失败", "err", err)
+	}
 	// 内核随面板自动运行：库里有可用入站则按聚合配置启动，没有则以最小配置启动。
 	// 失败只告警，不阻塞 HTTP 服务——面板必须能打开，用户才能修改配置。
 	go a.StartKernel(ctx)

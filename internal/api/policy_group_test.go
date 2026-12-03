@@ -303,7 +303,7 @@ func TestTemplateApplyWithProxyNamedOutbound(t *testing.T) {
 	if _, err := a.createInbound(inboundReq{Name: "in-1", Protocol: singbox.ProtoVLESS}); err != nil {
 		t.Fatalf("创建入站失败: %v", err)
 	}
-	if err := a.ensureBuiltinRuleSets(); err != nil {
+	if err := a.EnsureBuiltinRuleSets(); err != nil {
 		t.Fatal(err)
 	}
 	members := a.proxyMembers()

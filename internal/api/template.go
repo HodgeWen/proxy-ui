@@ -24,7 +24,7 @@ const templateGroupName = "proxy"
 // ruleTemplates 预设模板列表；proxy 组成员取全部启用自定义出站（无则兜底 direct）。
 var ruleTemplates = []ruleTemplate{
 	{ID: "cn-direct-adblock", Name: "国内直连 + 海外代理 + 广告拦截",
-		Description: "国内域名与 IP 直连，anti-AD 拦截广告，其余流量走「proxy」策略组（自动选择）"},
+		Description: "anti-AD 拦截广告，国内域名与 IP 直连，海外常见域名与其余兜底流量走「proxy」策略组（自动选择）"},
 	{ID: "global-proxy-adblock", Name: "全局代理 + 广告拦截",
 		Description: "anti-AD 拦截广告，其余全部流量走「proxy」策略组（自动选择）"},
 	{ID: "direct-adblock", Name: "全局直连 + 广告拦截",
@@ -51,12 +51,12 @@ func (a *API) HandleRuleTemplateApply(c *gin.Context) {
 		Fail(c, http.StatusNotFound, "模板不存在")
 		return
 	}
-	if err := a.ensureBuiltinRuleSets(); err != nil {
+	if err := a.EnsureBuiltinRuleSets(); err != nil {
 		Fail(c, http.StatusInternalServerError, "初始化内置规则集失败: "+err.Error())
 		return
 	}
 	// 模板引用的规则集按名称解析为 ID
-	setIDs, err := a.ruleSetIDsByName(singbox.AntiADTag, singbox.GeoCNTag, singbox.GeoIPCNTag)
+	setIDs, err := a.ruleSetIDsByName(singbox.AntiADTag, singbox.GeoCNTag, singbox.GeoNotCNTag, singbox.GeoIPCNTag)
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "查询规则集失败: "+err.Error())
 		return
@@ -74,9 +74,12 @@ func (a *API) HandleRuleTemplateApply(c *gin.Context) {
 			Outbound: singbox.OutboundBlock, Enabled: true,
 		})
 		if tpl.ID == "cn-direct-adblock" {
+			// 海外常见域名排在 geoip-cn 之前：域名阶段直接命中代理，避免落到 geoip-cn 触发多余的本地 DNS 解析
 			rules = append(rules,
 				db.Rule{MatchType: db.RuleMatchRuleSet, RuleSetID: setIDs[singbox.GeoCNTag],
 					Outbound: "direct", Enabled: true},
+				db.Rule{MatchType: db.RuleMatchRuleSet, RuleSetID: setIDs[singbox.GeoNotCNTag],
+					Outbound: templateGroupName, Enabled: true},
 				db.Rule{MatchType: db.RuleMatchRuleSet, RuleSetID: setIDs[singbox.GeoIPCNTag],
 					Outbound: "direct", Enabled: true},
 			)

@@ -1,0 +1,290 @@
+ipv6: true
+dns:
+  enable: true
+  ipv6: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-range6: fc00::/18
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "*.localhost"
+    - "*.arpa"
+    - time.*.com
+    - ntp.*.com
+    - +.pool.ntp.org
+    - localhost.ptlogin2.qq.com
+    - "*.msftconnecttest.com"
+    - "*.msftncsi.com"
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  direct-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  fallback:
+    - "https://1.1.1.1/dns-query#auto-select"
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+  nameserver-policy:
+    +.cn:
+      - 223.5.5.5
+      - 119.29.29.29
+    +.qq.com:
+      - 223.5.5.5
+      - 119.29.29.29
+    +.baidu.com:
+      - 223.5.5.5
+      - 119.29.29.29
+    +.taobao.com:
+      - 223.5.5.5
+      - 119.29.29.29
+    +.jd.com:
+      - 223.5.5.5
+      - 119.29.29.29
+    +.bilibili.com:
+      - 223.5.5.5
+      - 119.29.29.29
+    rule-set:geosite-cn:
+      - 223.5.5.5
+      - 119.29.29.29
+proxies:
+  - name: vless-reality
+    type: vless
+    server: panel.example.com
+    port: 14401
+    uuid: 11111111-1111-1111-1111-111111111111
+    flow: xtls-rprx-vision
+    udp: true
+    tls: true
+    servername: www.microsoft.com
+    reality-opts:
+      public-key: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+      short-id: 1a2b3c4d
+    client-fingerprint: chrome
+  - name: vless-reality-ipv6
+    type: vless
+    server: 2001:db8::1
+    port: 14401
+    uuid: 11111111-1111-1111-1111-111111111111
+    flow: xtls-rprx-vision
+    udp: true
+    tls: true
+    servername: www.microsoft.com
+    reality-opts:
+      public-key: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+      short-id: 1a2b3c4d
+    client-fingerprint: chrome
+  - name: vless-ws-relay
+    type: vless
+    server: 104.16.0.1
+    port: 443
+    uuid: 22222222-2222-2222-2222-222222222222
+    udp: true
+    tls: true
+    skip-cert-verify: true
+    servername: ws.example.com
+    alpn:
+      - http/1.1
+    network: ws
+    ws-opts:
+      path: /ws
+      headers:
+        Host: ws.example.com
+  - name: vless-ws-relay-ipv6
+    type: vless
+    server: 2001:db8::1
+    port: 18443
+    uuid: 22222222-2222-2222-2222-222222222222
+    udp: true
+    tls: true
+    skip-cert-verify: true
+    servername: ws.example.com
+    alpn:
+      - http/1.1
+    network: ws
+    ws-opts:
+      path: /ws
+      headers:
+        Host: ws.example.com
+  - name: vless-hu
+    type: vless
+    server: panel.example.com
+    port: 18444
+    uuid: 33333333-3333-3333-3333-333333333333
+    udp: true
+    tls: true
+    skip-cert-verify: true
+    servername: hu.example.com
+    network: ws
+    ws-opts:
+      path: /up
+      headers:
+        Host: edge.example.com
+      v2ray-http-upgrade: true
+  - name: hy2-main
+    type: hysteria2
+    server: panel.example.com
+    port: 18445
+    password: hy2-fixed-password
+    udp: true
+    skip-cert-verify: true
+    sni: hy2.example.com
+    alpn:
+      - h3
+    obfs: salamander
+    obfs-password: obfs-fixed-password
+    up: 50 Mbps
+    down: 200 Mbps
+  - name: hy2-main-ipv6
+    type: hysteria2
+    server: 2001:db8::1
+    port: 18445
+    password: hy2-fixed-password
+    udp: true
+    skip-cert-verify: true
+    sni: hy2.example.com
+    alpn:
+      - h3
+    obfs: salamander
+    obfs-password: obfs-fixed-password
+    up: 50 Mbps
+    down: 200 Mbps
+  - name: tuic-main
+    type: tuic
+    server: panel.example.com
+    port: 18446
+    uuid: 44444444-4444-4444-4444-444444444444
+    password: tuic-fixed-password
+    udp: true
+    skip-cert-verify: true
+    sni: tuic.example.com
+    alpn:
+      - h3
+    congestion-controller: bbr
+  - name: anytls-main
+    type: anytls
+    server: panel.example.com
+    port: 18447
+    password: anytls-fixed-password
+    udp: true
+    sni: anytls.example.com
+  - name: anytls-main-ipv6
+    type: anytls
+    server: 2001:db8::1
+    port: 18447
+    password: anytls-fixed-password
+    udp: true
+    sni: anytls.example.com
+  - name: trojan-ws
+    type: trojan
+    server: relay.example.com
+    port: 18448
+    password: trojan-fixed-password
+    udp: true
+    skip-cert-verify: true
+    sni: trojan.example.com
+    alpn:
+      - http/1.1
+    network: ws
+    ws-opts:
+      path: /tr
+      headers:
+        Host: trojan.example.com
+  - name: trojan-ws-ipv6
+    type: trojan
+    server: 2001:db8::1
+    port: 18448
+    password: trojan-fixed-password
+    udp: true
+    skip-cert-verify: true
+    sni: trojan.example.com
+    alpn:
+      - http/1.1
+    network: ws
+    ws-opts:
+      path: /tr
+      headers:
+        Host: trojan.example.com
+  - name: vmess-ws
+    type: vmess
+    server: panel.example.com
+    port: 18449
+    uuid: 55555555-5555-5555-5555-555555555555
+    alterId: 0
+    udp: true
+    tls: true
+    servername: vmess.example.com
+    alpn:
+      - http/1.1
+    cipher: auto
+    network: ws
+    ws-opts:
+      path: /vm
+      headers:
+        Host: vmess.example.com
+  - name: ss-2022
+    type: ss
+    server: panel.example.com
+    port: 18450
+    password: MDEyMzQ1Njc4OWFiY2RlZg==:ZmVkY2JhOTg3NjU0MzIxMA==
+    udp: true
+    cipher: 2022-blake3-aes-128-gcm
+  - name: ss-2022-ipv6
+    type: ss
+    server: 2001:db8::1
+    port: 18450
+    password: MDEyMzQ1Njc4OWFiY2RlZg==:ZmVkY2JhOTg3NjU0MzIxMA==
+    udp: true
+    cipher: 2022-blake3-aes-128-gcm
+proxy-groups:
+  - name: auto-select
+    type: url-test
+    proxies:
+      - vless-reality
+      - vless-reality-ipv6
+      - hy2-main
+      - hy2-main-ipv6
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+  - name: proxy
+    type: select
+    proxies:
+      - auto-select
+      - vless-ws-relay
+      - vless-ws-relay-ipv6
+      - trojan-ws
+      - trojan-ws-ipv6
+      - DIRECT
+rule-providers:
+  geosite-cn:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.com/geosite-cn.mrs
+    path: ./ruleset/geosite-cn.mrs
+    interval: 86400
+    proxy: auto-select
+rules:
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,224.0.0.0/4,DIRECT,no-resolve
+  - IP-CIDR6,::1/128,DIRECT,no-resolve
+  - IP-CIDR6,fd00::/8,DIRECT,no-resolve
+  - IP-CIDR6,fe80::/10,DIRECT,no-resolve
+  - IP-CIDR6,ff00::/8,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,example.org,proxy
+  - IP-CIDR,1.1.1.0/24,REJECT,no-resolve
+  - RULE-SET,geosite-cn,DIRECT
+  - MATCH,auto-select

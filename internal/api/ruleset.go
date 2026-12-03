@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -63,7 +64,7 @@ func (a *API) HandleRuleSetsList(c *gin.Context) {
 
 // ruleSetViews 查询全部规则集并组装视图。
 func (a *API) ruleSetViews() ([]ruleSetView, error) {
-	if err := a.ensureBuiltinRuleSets(); err != nil {
+	if err := a.EnsureBuiltinRuleSets(); err != nil {
 		return nil, err
 	}
 	var sets []db.RuleSet
@@ -115,24 +116,38 @@ func (a *API) ruleSetUsage() (map[uint]int, error) {
 	return used, nil
 }
 
-// ensureBuiltinRuleSets 补齐内置规则集及其默认内容项（幂等，只在缺失时写入）。
-func (a *API) ensureBuiltinRuleSets() error {
+const (
+	// builtinDefaultItemRemark 内置规则集默认内容项备注（与用户自建内容项区分）。
+	builtinDefaultItemRemark = "内置默认源"
+	// legacyAntiADMihomoURL 旧版 anti-ad 的 mihomo 默认源，升级时仅同步未改动的默认内容项。
+	legacyAntiADMihomoURL = "https://anti-ad.net/clash.yaml"
+	// legacyAntiADDescription 旧版 anti-ad 的默认说明，升级时仅同步未改动的说明。
+	legacyAntiADDescription = "anti-AD 广告拦截（sing-box 官方 .srs / mihomo 官方 clash.yaml）"
+)
+
+// EnsureBuiltinRuleSets 补齐内置规则集及其默认内容项，并同步旧库中未改动的默认内置源（幂等）。
+func (a *API) EnsureBuiltinRuleSets() error {
 	for _, def := range singbox.BuiltinRuleSets {
+		mihomoURL, behavior, _ := singbox.BuiltinMihomoSource(def.Name)
 		var set db.RuleSet
 		err := a.db.Where("name = ?", def.Name).First(&set).Error
 		if err == nil {
+			if set.Builtin && def.Name == singbox.AntiADTag {
+				if err := a.syncLegacyAntiAD(&set, def.Description, mihomoURL, behavior); err != nil {
+					return err
+				}
+			}
 			continue
 		}
-		if err != gorm.ErrRecordNotFound {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		mihomoURL, behavior, _ := singbox.BuiltinMihomoSource(def.Name)
 		set = db.RuleSet{Name: def.Name, Description: def.Description, Builtin: true}
 		if err := a.db.Create(&set).Error; err != nil {
 			return err
 		}
 		item := db.RuleSetItem{
-			RuleSetID: set.ID, Remark: "内置默认源", SingBoxURL: def.SingBoxURL,
+			RuleSetID: set.ID, Remark: builtinDefaultItemRemark, SingBoxURL: def.SingBoxURL,
 			MihomoURL: mihomoURL, MihomoBehavior: behavior, Enabled: true,
 		}
 		if err := a.db.Create(&item).Error; err != nil {
@@ -140,6 +155,19 @@ func (a *API) ensureBuiltinRuleSets() error {
 		}
 	}
 	return nil
+}
+
+// syncLegacyAntiAD 把旧库中未改动的 anti-ad 默认说明与 clash.yaml 源同步为新版 .mrs 默认源，
+// 用户手动改过的说明或自定义内容项保持不变。
+func (a *API) syncLegacyAntiAD(set *db.RuleSet, description, mihomoURL, behavior string) error {
+	if set.Description == legacyAntiADDescription {
+		if err := a.db.Model(set).Update("description", description).Error; err != nil {
+			return err
+		}
+	}
+	return a.db.Model(&db.RuleSetItem{}).
+		Where("rule_set_id = ? AND remark = ? AND mihomo_url = ?", set.ID, builtinDefaultItemRemark, legacyAntiADMihomoURL).
+		Updates(map[string]any{"mihomo_url": mihomoURL, "mihomo_behavior": behavior}).Error
 }
 
 // HandleRuleSetCreate POST /api/rule-sets 新建规则集。
@@ -174,12 +202,12 @@ func (a *API) createRuleSet(req ruleSetReq) (db.RuleSet, error) {
 	if name == "" {
 		return db.RuleSet{}, fmt.Errorf("规则集名称不能为空")
 	}
-	if !validTag(name) {
-		return db.RuleSet{}, fmt.Errorf("名称只能包含字母、数字、下划线、点与短横线: %s", name)
-	}
-	// 内置规则集按需写入，未落库时同名判断会放过，这里显式挡住内置名称
+	// 内置规则集按需写入，未落库时同名判断会放过；先于字符校验挡住内置名称（含带感叹号的 geosite-geolocation-!cn）
 	if isBuiltinRuleSetName(name) {
 		return db.RuleSet{}, fmt.Errorf("规则集 %s 为内置名称，不可使用", name)
+	}
+	if !validTag(name) {
+		return db.RuleSet{}, fmt.Errorf("名称只能包含字母、数字、下划线、点与短横线: %s", name)
 	}
 	var dup int64
 	a.db.Model(&db.RuleSet{}).Where("name = ?", name).Count(&dup)
@@ -211,13 +239,13 @@ func (a *API) HandleRuleSetUpdate(c *gin.Context) {
 	}
 	updates := map[string]any{"description": strings.TrimSpace(req.Description)}
 	if name := strings.TrimSpace(req.Name); name != "" && name != set.Name {
-		if !validTag(name) {
-			Fail(c, http.StatusBadRequest, "名称只能包含字母、数字、下划线、点与短横线: "+name)
-			return
-		}
-		// 与创建同口径挡住内置名：内置默认源按名字补齐，被冒名后该内置规则集永远补不回来
+		// 与创建同口径先挡住内置名：内置默认源按名字补齐，被冒名后该内置规则集永远补不回来
 		if isBuiltinRuleSetName(name) {
 			Fail(c, http.StatusBadRequest, "规则集 "+name+" 为内置名称，不可使用")
+			return
+		}
+		if !validTag(name) {
+			Fail(c, http.StatusBadRequest, "名称只能包含字母、数字、下划线、点与短横线: "+name)
 			return
 		}
 		var dup int64

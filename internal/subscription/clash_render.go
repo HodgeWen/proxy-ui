@@ -3,6 +3,7 @@ package subscription
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,8 +12,27 @@ import (
 	"proxy-ui/internal/singbox"
 )
 
-// mihomo 规则集缓存目录（客户端本地相对路径）。
-const mihomoRuleSetDir = "./ruleset/"
+const (
+	// mihomoRuleSetDir mihomo 规则集缓存目录（客户端本地相对路径）。
+	mihomoRuleSetDir = "./ruleset/"
+)
+
+// clashPrivateRules 局域网与私网直连规则（与 RenderSingBox 的 ip_is_private 对齐），
+// 全部带 no-resolve 避免在 fake-ip 模式下触发无意义的域名解析。
+// IPv6 ULA 使用 fd00::/8 而非 fc00::/7，刻意避开 fake-ip-range6（fc00::/18）避免 CIDR 重叠。
+var clashPrivateRules = []string{
+	"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+	"IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
+	"IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+	"IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
+	"IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+	"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+	"IP-CIDR,224.0.0.0/4,DIRECT,no-resolve",
+	"IP-CIDR6,::1/128,DIRECT,no-resolve",
+	"IP-CIDR6,fd00::/8,DIRECT,no-resolve",
+	"IP-CIDR6,fe80::/10,DIRECT,no-resolve",
+	"IP-CIDR6,ff00::/8,DIRECT,no-resolve",
+}
 
 // RenderClash 渲染 mihomo(clash.meta) 客户端配置（YAML）：ipv6、dns、proxies、proxy-groups、
 // rule-providers 与 rules（标准 2 空格序列缩进）。
@@ -50,7 +70,14 @@ func RenderClash(d Data) ([]byte, error) {
 	}
 	providers := map[string]singbox.RuleSetSource{}
 	var providerOrder []string
+	var dnsHints clashDNSRouteHints
 	clientTags := clientOutboundTags(d)
+	// 先插入私网/局域网直连规则（与 RenderSingBox 的 ip_is_private 对齐），再接用户规则并跳过完全重复行
+	cfg.Rules = append(cfg.Rules, clashPrivateRules...)
+	privateSet := make(map[string]bool, len(clashPrivateRules))
+	for _, line := range clashPrivateRules {
+		privateSet[line] = true
+	}
 	for _, r := range d.Rules {
 		lines, provider := clashRulesOf(r)
 		if provider != nil {
@@ -58,8 +85,30 @@ func RenderClash(d Data) ([]byte, error) {
 				providerOrder = append(providerOrder, provider.Tag)
 			}
 			providers[provider.Tag] = *provider
+			switch provider.Tag {
+			case singbox.GeoCNTag:
+				if r.Outbound == directTag {
+					dnsHints.cnDirect = true
+					if provider.MihomoBehavior != "ipcidr" {
+						dnsHints.hasGeoSiteCN = true
+					}
+				}
+			case singbox.GeoIPCNTag:
+				if r.Outbound == directTag {
+					dnsHints.cnDirect = true
+				}
+			case singbox.GeoNotCNTag:
+				if r.Outbound != directTag && r.Outbound != singbox.OutboundBlock && provider.MihomoBehavior != "ipcidr" {
+					dnsHints.hasGeoSiteNotCN = true
+				}
+			}
 		}
-		cfg.Rules = append(cfg.Rules, lines...)
+		for _, line := range lines {
+			if privateSet[line] {
+				continue
+			}
+			cfg.Rules = append(cfg.Rules, line)
+		}
 	}
 	cfg.Rules = append(cfg.Rules, "MATCH,"+clashOutbound(d.Final))
 	// rule-providers 必须是映射（tag -> 定义）；用 MapSlice 并保持规则出现顺序
@@ -75,7 +124,7 @@ func RenderClash(d Data) ([]byte, error) {
 		}
 		cfg.RuleProviders = append(cfg.RuleProviders, yaml.MapItem{Key: tag, Value: entry})
 	}
-	if dns := clashDNSOf(d.DNS, proxyGroup, clientTags, hasIPv6DomainNode); dns != nil {
+	if dns := clashDNSOf(d.DNS, proxyGroup, clientTags, hasIPv6DomainNode, dnsHints); dns != nil {
 		cfg.DNS = dns
 	}
 	out, err := yaml.MarshalWithOptions(cfg, yaml.Indent(2), yaml.IndentSequence(true))
@@ -136,24 +185,40 @@ var clashDefaultFakeIPFilter = []string{
 	"*.msftncsi.com",
 }
 
+// clashFallbackFilter mihomo fallback-filter 配置：按 GeoIP 判断是否采用 fallback 响应。
+type clashFallbackFilter struct {
+	GeoIP     bool   `yaml:"geoip"`
+	GeoIPCode string `yaml:"geoip-code"`
+}
+
+// clashDNSRouteHints 路由规则对 DNS 分流渲染的影响（由规则集引用推导出）。
+type clashDNSRouteHints struct {
+	cnDirect        bool // 存在 geosite-cn 或 geoip-cn 直连分流规则
+	hasGeoSiteCN    bool // rule-providers 含 geosite-cn
+	hasGeoSiteNotCN bool // rule-providers 含 geosite-geolocation-!cn
+}
+
 // clashDNS mihomo dns 配置。
 type clashDNS struct {
-	Enable             bool          `yaml:"enable"`
-	IPv6               bool          `yaml:"ipv6"`
-	EnhancedMode       string        `yaml:"enhanced-mode"`
-	FakeIPRange        string        `yaml:"fake-ip-range"`
-	FakeIPRange6       string        `yaml:"fake-ip-range6,omitempty"`
-	FakeIPFilter       []string      `yaml:"fake-ip-filter"`
-	DefaultNameser     []string      `yaml:"default-nameserver"`
-	ProxyServerNameser []string      `yaml:"proxy-server-nameserver"`
-	DirectNameser      []string      `yaml:"direct-nameserver"`
-	Nameserver         []string      `yaml:"nameserver"`
-	NameserverPol      yaml.MapSlice `yaml:"nameserver-policy,omitempty"`
+	Enable             bool                 `yaml:"enable"`
+	IPv6               bool                 `yaml:"ipv6"`
+	EnhancedMode       string               `yaml:"enhanced-mode"`
+	FakeIPRange        string               `yaml:"fake-ip-range"`
+	FakeIPRange6       string               `yaml:"fake-ip-range6,omitempty"`
+	FakeIPFilter       []string             `yaml:"fake-ip-filter"`
+	DefaultNameser     []string             `yaml:"default-nameserver"`
+	ProxyServerNameser []string             `yaml:"proxy-server-nameserver"`
+	DirectNameser      []string             `yaml:"direct-nameserver"`
+	Nameserver         []string             `yaml:"nameserver"`
+	Fallback           []string             `yaml:"fallback,omitempty"`
+	FallbackFilter     *clashFallbackFilter `yaml:"fallback-filter,omitempty"`
+	NameserverPol      yaml.MapSlice        `yaml:"nameserver-policy,omitempty"`
 }
 
 // clashDNSOf 把面板 DNS 配置映射为 mihomo dns 段；未启用返回 nil。
-// clientTags 为客户端配置里实际存在的出站 tag（节点、策略组与 DIRECT），用于判定 detour 是否可用。
-func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]bool, forceIPv6 bool) *clashDNS {
+// clientTags 为客户端配置里实际存在的出站 tag（节点、策略组与 DIRECT），用于判定 detour 是否可用；
+// hints 为路由规则集分流信号，存在国内直连分流且同时有直连与远程加密 DNS 时启用 nameserver + fallback 分流。
+func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]bool, forceIPv6 bool, hints clashDNSRouteHints) *clashDNS {
 	if d == nil || !d.Enabled || len(d.Servers) == 0 {
 		return nil
 	}
@@ -175,31 +240,80 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 	if enableIPv6 {
 		out.FakeIPRange6 = "fc00::/18"
 	}
-	// default-nameserver 必须是 IP 型明文解析器，用于解析 DoH 域名本身
+	// default-nameserver 仅收纯 IP 的明文 UDP/TCP（解析 DoH 域名用）；
+	// direct-nameserver 与 proxy-server-nameserver 在此基础上也接纳显式 detour: direct 的加密 DNS。
+	// 公网直连与私网直连分层收集：存在公网源时优先仅用公网源，避免企业内网 DNS 混入并发池。
+	var defaultNS, publicDefaultNS []string
+	var directPool, publicDirectPool []string
+	var domesticNS, publicDomesticNS, remoteNS []string
+	addDomestic := func(s singbox.DNSServer, addr string, allowPublic bool) {
+		domesticNS = appendUnique(domesticNS, addr)
+		if allowPublic && !isPrivateDNSAddr(s.Server) {
+			publicDomesticNS = appendUnique(publicDomesticNS, addr)
+		}
+	}
 	for _, s := range d.Servers {
 		byTag[s.Tag] = s
-		if (s.Type == singbox.DNSTypeUDP || s.Type == singbox.DNSTypeTCP) &&
-			net.ParseIP(strings.Trim(s.Server, "[]")) != nil {
-			out.DefaultNameser = append(out.DefaultNameser, clashDNSServer(s))
+		switch {
+		case isPlainIPDNS(s):
+			plain := clashDNSServer(s)
+			defaultNS = appendUnique(defaultNS, plain)
+			directPool = appendUnique(directPool, plain)
+			if !isPrivateDNSAddr(s.Server) {
+				publicDefaultNS = appendUnique(publicDefaultNS, plain)
+				publicDirectPool = appendUnique(publicDirectPool, plain)
+			}
+			addDomestic(s, clashDNSServerAddr(s, proxyGroup, false, clientTags), true)
+		case isDirectEncryptedDNS(s):
+			plain := clashDNSServer(s)
+			directPool = appendUnique(directPool, plain)
+			if !isPrivateDNSAddr(s.Server) {
+				publicDirectPool = appendUnique(publicDirectPool, plain)
+			}
+			addDomestic(s, clashDNSServerAddr(s, proxyGroup, false, clientTags), true)
+		case isEncryptedDNS(s.Type):
+			if s.Detour != "" || s.Tag == d.Final || !ruleTargets[s.Tag] {
+				remoteNS = appendUnique(remoteNS, clashDNSServerAddr(s, proxyGroup, true, clientTags))
+			}
+		case s.Type == singbox.DNSTypeLocal:
+			// system 仅作无公网直连 DNS 时的回退，不混入公网并发列表
+			addDomestic(s, clashDNSServerAddr(s, proxyGroup, false, clientTags), false)
+		case (s.Type == singbox.DNSTypeUDP || s.Type == singbox.DNSTypeTCP) && isDirectDetour(s.Detour):
+			addDomestic(s, clashDNSServerAddr(s, proxyGroup, false, clientTags), true)
 		}
 	}
-	if len(out.DefaultNameser) == 0 {
-		out.DefaultNameser = []string{"223.5.5.5", "119.29.29.29"}
+	pickedDefault := pickPreferred(publicDefaultNS, defaultNS)
+	if len(pickedDefault) == 0 {
+		pickedDefault = []string{"223.5.5.5", "119.29.29.29"}
 	}
-	// 代理服务器域名与直连出站域名同用直连明文 DNS，防止解析节点地址死锁与国内流量误用远程 DNS
-	out.ProxyServerNameser = append([]string(nil), out.DefaultNameser...)
-	out.DirectNameser = append([]string(nil), out.DefaultNameser...)
+	pickedDirect := pickPreferred(publicDirectPool, directPool)
+	if len(pickedDirect) == 0 {
+		pickedDirect = pickedDefault
+	}
+	out.DefaultNameser = append([]string(nil), pickedDefault...)
+	// 代理服务器域名与直连出站域名同用直连 DNS，防止解析节点地址死锁与国内流量误用远程 DNS
+	out.ProxyServerNameser = append([]string(nil), pickedDirect...)
+	out.DirectNameser = append([]string(nil), pickedDirect...)
 
-	if d.Final != "" {
-		if srv, ok := byTag[d.Final]; ok {
-			out.Nameserver = []string{clashDNSServerAddr(srv, proxyGroup, true, clientTags)}
+	splitDomestic := pickPreferred(publicDomesticNS, domesticNS)
+	useSplitDNS := hints.cnDirect && len(splitDomestic) > 0 && len(remoteNS) > 0
+	if useSplitDNS {
+		out.Nameserver = append([]string(nil), splitDomestic...)
+		out.Fallback = append([]string(nil), remoteNS...)
+		out.FallbackFilter = &clashFallbackFilter{GeoIP: true, GeoIPCode: "CN"}
+	} else {
+		if d.Final != "" {
+			if srv, ok := byTag[d.Final]; ok {
+				out.Nameserver = []string{clashDNSServerAddr(srv, proxyGroup, true, clientTags)}
+			}
+		}
+		if len(out.Nameserver) == 0 {
+			for _, s := range d.Servers {
+				out.Nameserver = append(out.Nameserver, clashDNSServerAddr(s, proxyGroup, !ruleTargets[s.Tag], clientTags))
+			}
 		}
 	}
-	if len(out.Nameserver) == 0 {
-		for _, s := range d.Servers {
-			out.Nameserver = append(out.Nameserver, clashDNSServerAddr(s, proxyGroup, !ruleTargets[s.Tag], clientTags))
-		}
-	}
+
 	// nameserver-policy 必须是 YAML mapping（域名模式 -> 服务器列表），保持先到优先并去重
 	seenPolicy := make(map[string]bool)
 	for _, r := range d.Rules {
@@ -208,15 +322,75 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 			continue
 		}
 		serverAddr := clashDNSServerAddr(srv, proxyGroup, false, clientTags)
+		targets := []string{serverAddr}
+		// 国内分流模式下，指向公共直连 DNS 的规则也展开多源并发，避免高频国内域名单点丢包卡死
+		if useSplitDNS && len(publicDomesticNS) > 1 && slices.Contains(publicDomesticNS, serverAddr) {
+			for _, peer := range publicDomesticNS {
+				targets = appendUnique(targets, peer)
+			}
+		}
 		for _, domain := range clashDomainPatterns(r) {
 			if seenPolicy[domain] {
 				continue
 			}
 			seenPolicy[domain] = true
-			out.NameserverPol = append(out.NameserverPol, yaml.MapItem{Key: domain, Value: []string{serverAddr}})
+			out.NameserverPol = append(out.NameserverPol, yaml.MapItem{Key: domain, Value: append([]string(nil), targets...)})
+		}
+	}
+	if useSplitDNS {
+		if hints.hasGeoSiteCN {
+			key := "rule-set:" + singbox.GeoCNTag
+			if !seenPolicy[key] {
+				seenPolicy[key] = true
+				out.NameserverPol = append(out.NameserverPol, yaml.MapItem{Key: key, Value: append([]string(nil), splitDomestic...)})
+			}
+		}
+		if hints.hasGeoSiteNotCN {
+			key := "rule-set:" + singbox.GeoNotCNTag
+			if !seenPolicy[key] {
+				seenPolicy[key] = true
+				out.NameserverPol = append(out.NameserverPol, yaml.MapItem{Key: key, Value: append([]string(nil), remoteNS...)})
+			}
 		}
 	}
 	return out
+}
+
+func isEncryptedDNS(t string) bool {
+	return t == singbox.DNSTypeHTTPS || t == singbox.DNSTypeH3 || t == singbox.DNSTypeTLS
+}
+
+func isDirectDetour(detour string) bool {
+	return detour == "" || detour == directTag
+}
+
+func isPlainIPDNS(s singbox.DNSServer) bool {
+	return (s.Type == singbox.DNSTypeUDP || s.Type == singbox.DNSTypeTCP) &&
+		isDirectDetour(s.Detour) &&
+		net.ParseIP(strings.Trim(s.Server, "[]")) != nil
+}
+
+func isDirectEncryptedDNS(s singbox.DNSServer) bool {
+	return isEncryptedDNS(s.Type) && s.Detour == directTag
+}
+
+func isPrivateDNSAddr(server string) bool {
+	ip := net.ParseIP(strings.Trim(server, "[]"))
+	return ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
+}
+
+func appendUnique(list []string, v string) []string {
+	if slices.Contains(list, v) {
+		return list
+	}
+	return append(list, v)
+}
+
+func pickPreferred(preferred, fallback []string) []string {
+	if len(preferred) > 0 {
+		return preferred
+	}
+	return fallback
 }
 
 // clashDNSServerAddr 生成带出站路由标记的 mihomo DNS 服务器地址串；
@@ -241,8 +415,7 @@ func clashDNSServerAddr(s singbox.DNSServer, proxyGroup string, routeRemoteViaPr
 		}
 		return base
 	}
-	if routeRemoteViaProxy && proxyGroup != "" && !strings.ContainsAny(proxyGroup, "#&") &&
-		(s.Type == singbox.DNSTypeHTTPS || s.Type == singbox.DNSTypeH3 || s.Type == singbox.DNSTypeTLS) {
+	if routeRemoteViaProxy && proxyGroup != "" && !strings.ContainsAny(proxyGroup, "#&") && isEncryptedDNS(s.Type) {
 		return base + "#" + proxyGroup
 	}
 	return base

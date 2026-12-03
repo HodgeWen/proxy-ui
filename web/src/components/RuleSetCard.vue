@@ -132,7 +132,7 @@ async function handleDelete(row: RuleSet): Promise<void> {
             <EmptyState
               v-if="!loading"
               title="暂无规则集"
-              description="内置的 anti-ad / geosite-cn / geoip-cn 会在服务启动时自动补齐；也可以自建规则集，先建空集再添加内容项来源"
+              description="内置的 anti-ad / geosite-cn / geosite-geolocation-!cn / geoip-cn 会在服务启动时自动补齐；也可以自建规则集，先建空集再添加内容项来源"
               cta-text="新建规则集"
               @cta="openCreate"
             />

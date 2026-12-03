@@ -454,12 +454,33 @@ func TestRuleTemplateApply(t *testing.T) {
 		t.Errorf("兜底出站 = %q, want proxy", result.Final)
 	}
 
-	// 规则与策略组确实落库
+	// 规则与策略组确实落库，且顺序为 anti-ad → geosite-cn → geosite-geolocation-!cn → geoip-cn
 	code, env = doJSON(t, client, http.MethodGet, srv.URL+"/api/rules", nil)
-	var rules []map[string]any
+	var rules []struct {
+		MatchType   string `json:"matchType"`
+		RuleSetName string `json:"ruleSetName"`
+		Outbound    string `json:"outbound"`
+	}
 	decodeData(t, env, &rules)
 	if code != http.StatusOK || len(rules) != result.Rules {
 		t.Errorf("规则数量不符: got %d, want %d", len(rules), result.Rules)
+	}
+	wantOrder := []struct {
+		ruleSet  string
+		outbound string
+	}{
+		{"anti-ad", "block"},
+		{"geosite-cn", "direct"},
+		{"geosite-geolocation-!cn", "proxy"},
+		{"geoip-cn", "direct"},
+	}
+	if len(rules) != len(wantOrder) {
+		t.Fatalf("cn-direct-adblock 应生成 %d 条规则, got %d: %+v", len(wantOrder), len(rules), rules)
+	}
+	for i, want := range wantOrder {
+		if rules[i].MatchType != "rule_set" || rules[i].RuleSetName != want.ruleSet || rules[i].Outbound != want.outbound {
+			t.Errorf("第 %d 条规则 = %+v, want rule_set/%s -> %s", i+1, rules[i], want.ruleSet, want.outbound)
+		}
 	}
 	code, env = doJSON(t, client, http.MethodGet, srv.URL+"/api/policy-groups", nil)
 	var groups []map[string]any

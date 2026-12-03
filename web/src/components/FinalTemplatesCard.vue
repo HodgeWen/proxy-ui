@@ -34,6 +34,7 @@ const finalSaving = shallowRef(false)
 /** 模板固定引用的内置规则集 tag（服务启动时自动补齐） */
 const ANTI_AD = 'anti-ad'
 const GEO_CN = 'geosite-cn'
+const GEO_NOT_CN = 'geosite-geolocation-!cn'
 const GEO_IP_CN = 'geoip-cn'
 
 /** 规则签名：匹配对象|匹配方式|规则集 ID|匹配值|出站；任一字段变化即视为偏离模板 */
@@ -67,6 +68,7 @@ const appliedTemplate = computed<string | null>(() => {
   const cnDirect = ruleSetSignature([
     [ANTI_AD, 'block'],
     [GEO_CN, 'direct'],
+    [GEO_NOT_CN, 'proxy'],
     [GEO_IP_CN, 'direct'],
   ])
   if (seq === cnDirect && proxyOnly && finalOutbound.value === 'proxy') return 'cn-direct-adblock'
