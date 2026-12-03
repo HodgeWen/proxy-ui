@@ -226,21 +226,28 @@ func (a *API) HandleTokenRevoke(c *gin.Context) {
 		Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
-	var record db.SubscriptionToken
-	if err := a.db.First(&record, id).Error; err != nil {
-		Fail(c, http.StatusNotFound, "订阅用户不存在")
-		return
-	}
-	if err := a.db.Model(&record).Update("revoked", req.Enabled).Error; err != nil {
-		Fail(c, http.StatusInternalServerError, "更新订阅用户失败: "+err.Error())
-		return
-	}
-	view, err := a.tokenReconciledView(id)
+	view, err := a.setTokenRevoked(id, req.Enabled)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			Fail(c, http.StatusNotFound, "订阅用户不存在")
+			return
+		}
 		Fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	a.applyThenOK(c, view)
+}
+
+// setTokenRevoked 停用或启用订阅用户（同步对账并返回视图）。
+func (a *API) setTokenRevoked(id uint, revoked bool) (tokenView, error) {
+	var record db.SubscriptionToken
+	if err := a.db.First(&record, id).Error; err != nil {
+		return tokenView{}, fmt.Errorf("订阅用户不存在: %w", err)
+	}
+	if err := a.db.Model(&record).Update("revoked", revoked).Error; err != nil {
+		return tokenView{}, fmt.Errorf("更新订阅用户失败: %w", err)
+	}
+	return a.tokenReconciledView(id)
 }
 
 // HandleTokenReset POST /api/subscription/tokens/:id/reset 重置订阅链接（换新令牌并恢复可用）。
@@ -674,11 +681,13 @@ func (a *API) registerTokenAITools() {
 		},
 	})
 	a.ai.Register(ai.Tool{
-		Name:        "set_subscription_settings",
-		Description: "设置订阅节点直连地址（serverHost）或附加 IPv6 节点入口（serverIpv6），缺省字段保持原值，空串关闭（无需重建内核）",
+		Name: "set_subscription_settings",
+		Description: "设置订阅节点直连地址（serverHost）或附加 IPv6 节点入口（serverIpv6），缺省字段保持原值，空串关闭（只影响订阅导出，无需重建内核）。" +
+			"坑点提醒：面板本身套了 Cloudflare 橙云时，serverHost 必须填未开橙云（灰云）的直连域名或源站 IP，否则直连节点不可用；" +
+			"serverIpv6 只为监听 :: 的双栈入站生成 -ipv6 节点（中转/CDN 覆盖不会套到 -ipv6 节点），配合设置页 DNS 的 ipv4_only 可实现客户端走 IPv6 连服务器、服务端出站保持纯 IPv4 防风控",
 		Parameters: toolParams(map[string]any{
-			"serverHost": toolProp("string", "节点直连地址（域名或 IP，面板经 CDN 访问时必填；空串沿用请求 Host）"),
-			"serverIpv6": toolProp("string", "公网 IPv6 地址或纯 AAAA 域名，空串关闭"),
+			"serverHost": toolProp("string", "节点直连地址（未开橙云的域名或服务器 IP，面板经 CDN 访问时必填；空串沿用请求 Host）"),
+			"serverIpv6": toolProp("string", "公网 IPv6 地址（推荐裸 IPv6）或纯 AAAA 域名，空串关闭"),
 		}),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
 			var req subscriptionSettingsReq
@@ -769,6 +778,24 @@ func (a *API) registerTokenAITools() {
 				return nil, err
 			}
 			return a.updateToken(arg.ID, req)
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:        "set_subscription_token_revoked",
+		Description: "停用（revoked=true）或恢复启用（revoked=false）指定订阅用户；停用后该用户各入站节点从内核移除且订阅返回 404/失效，保存后立即热应用",
+		Parameters: toolParams(map[string]any{
+			"id":      toolProp("integer", "订阅用户 ID"),
+			"revoked": toolProp("boolean", "true 停用，false 恢复启用"),
+		}, "id", "revoked"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var arg struct {
+				ID      uint `json:"id"`
+				Revoked bool `json:"revoked"`
+			}
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			return a.setTokenRevoked(arg.ID, arg.Revoked)
 		},
 	})
 	a.registerModify(ai.Tool{

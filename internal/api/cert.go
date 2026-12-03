@@ -185,26 +185,46 @@ func (a *API) HandleCertDelete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var cert db.Certificate
-	if err := a.db.First(&cert, id).Error; err != nil {
-		Fail(c, http.StatusNotFound, "证书不存在")
+	if err := a.deleteCert(id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			Fail(c, http.StatusNotFound, "证书不存在")
+			return
+		}
+		if inUse, ok := errors.AsType[*certInUseError](err); ok {
+			Fail(c, http.StatusConflict, inUse.Error())
+			return
+		}
+		Fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	a.applyThenOK(c, deletedResp{Deleted: id})
+}
+
+// certInUseError 证书仍被入站引用的冲突错误（映射 HTTP 409）。
+type certInUseError struct{ refs []string }
+
+func (e *certInUseError) Error() string {
+	return fmt.Sprintf("证书已被入站 %s 引用（TLS 证书或 ECH 密钥），请先在对应入站中解除引用", strings.Join(e.refs, "、"))
+}
+
+// deleteCert 校验无入站引用后删除证书（managed 模式顺带清理托管文件）。
+func (a *API) deleteCert(id uint) error {
+	var cert db.Certificate
+	if err := a.db.First(&cert, id).Error; err != nil {
+		return fmt.Errorf("证书不存在: %w", err)
+	}
 	if refs := a.certReferencedBy(cert); len(refs) > 0 {
-		Fail(c, http.StatusConflict, fmt.Sprintf(
-			"证书已被入站 %s 引用（TLS 证书或 ECH 密钥），请先在对应入站中解除引用", strings.Join(refs, "、")))
-		return
+		return &certInUseError{refs: refs}
 	}
 	// 先删库记录再删文件：DB 删除失败时文件仍在，重试可走通；反之文件已失、记录残留，
 	// 列表会永久 CertError。文件删除失败只记警告，孤儿文件可接受。
 	if err := a.db.Delete(&db.Certificate{}, id).Error; err != nil {
-		Fail(c, http.StatusInternalServerError, "删除证书失败: "+err.Error())
-		return
+		return fmt.Errorf("删除证书失败: %w", err)
 	}
 	if cert.Mode == singbox.CertModeManaged {
 		a.removeCertFiles(cert.CertPath, cert.KeyPath)
 	}
-	a.applyThenOK(c, deletedResp{Deleted: id})
+	return nil
 }
 
 // ---------- 供 REST handler 与 AI 工具共用的写操作 ----------
@@ -621,6 +641,66 @@ func (a *API) registerCertAITools() {
 				return nil, err
 			}
 			return a.createSelfSigned(req)
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name: "create_cert",
+		Description: "录入 TLS 证书（managed 粘贴 PEM 内容，适合 Cloudflare Origin CA 证书或外部签发证书；path 引用服务器本地路径，适合 acme.sh/certbot 续期文件）；" +
+			"保存后可在入站 TLS 按 certId 引用",
+		Parameters: toolParams(map[string]any{
+			"name":     toolProp("string", "证书名称备注（唯一）"),
+			"mode":     toolProp("string", "引用方式：managed（粘贴 PEM）/ path（服务器路径）", singbox.CertModeManaged, singbox.CertModePath),
+			"certPem":  toolProp("string", "managed 必填：证书 PEM 文本"),
+			"keyPem":   toolProp("string", "managed 必填：私钥 PEM 文本"),
+			"certPath": toolProp("string", "path 必填：服务器上证书文件绝对路径"),
+			"keyPath":  toolProp("string", "path 必填：服务器上私钥文件绝对路径"),
+		}, "name", "mode"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var req certReq
+			if err := decodeToolArgs(args, &req); err != nil {
+				return nil, err
+			}
+			return a.createCert(req)
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:        "update_cert",
+		Description: "按 ID 更新 TLS 证书（替换 PEM 内容或更换路径，引用该证书的入站会随热应用生效）",
+		Parameters: toolParams(map[string]any{
+			"id":       toolProp("integer", "证书 ID"),
+			"name":     toolProp("string", "证书名称备注"),
+			"mode":     toolProp("string", "引用方式：managed / path", singbox.CertModeManaged, singbox.CertModePath),
+			"certPem":  toolProp("string", "managed 模式：证书 PEM 文本"),
+			"keyPem":   toolProp("string", "managed 模式：私钥 PEM 文本"),
+			"certPath": toolProp("string", "path 模式：服务器上证书文件绝对路径"),
+			"keyPath":  toolProp("string", "path 模式：服务器上私钥文件绝对路径"),
+		}, "id"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var req certReq
+			var arg idArg
+			if err := decodeToolArgs(args, &req); err != nil {
+				return nil, err
+			}
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			return a.updateCert(arg.ID, req)
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:         "delete_cert",
+		Description:  "按 ID 删除 TLS 证书（若仍被入站 TLS 或 ECH 密钥引用将被拒绝，请先在对应入站解除引用）",
+		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "证书 ID")}, "id"),
+		NeedsConfirm: true,
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var arg idArg
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			if err := a.deleteCert(arg.ID); err != nil {
+				return nil, err
+			}
+			return deletedResp{Deleted: arg.ID}, nil
 		},
 	})
 }

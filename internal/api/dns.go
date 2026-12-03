@@ -62,21 +62,49 @@ func (a *API) HandleDNSSet(c *gin.Context) {
 func (a *API) registerDNSAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "get_dns_config",
-		Description: "查询面板 DNS 配置（服务器列表、分流规则、默认域名策略与是否启用）",
+		Description: "查询面板 DNS 配置（与设置页一致：含当前 config、支持的服务器类型 types、解析策略 strategies 及内置预设 presets）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
-			return a.buildDNS()
+			cfg, err := a.buildDNS()
+			if err != nil {
+				return nil, err
+			}
+			return dnsView{
+				Config: *cfg, Types: singbox.SupportedDNSTypes,
+				Strats: singbox.SupportedDNSStrategies, Presets: singbox.DNSPresets,
+			}, nil
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name:        "set_dns_config",
-		Description: "保存面板 DNS 配置（含服务器列表与分流规则），保存后内核立即按新配置重建。服务器 type 可选 udp/tcp/tls/https/h3/local",
+		Name: "set_dns_config",
+		Description: "保存面板 DNS 配置（双端生效：同时写入服务端 sing-box 与下发给客户端订阅；local 类型不填地址端口；" +
+			"可先调用 get_dns_config 查看内置预设 presets 后微调保存），保存后内核立即按新配置重建",
 		Parameters: toolParams(map[string]any{
 			"enabled":  toolProp("boolean", "是否启用自定义 DNS"),
-			"strategy": toolProp("string", "默认域名解析策略", singbox.SupportedDNSStrategies...),
-			"servers":  map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "DNS 服务器列表：{tag,type,server,serverPort,path,detour}"},
-			"rules":    map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "分流规则：{domain,domainSuffix,domainKeyword,server}"},
-			"final":    toolProp("string", "默认 DNS 服务器 tag"),
+			"strategy": toolProp("string", "默认域名解析策略（空串表示不指定；ipv4_only 可实现裸 IPv6 连入 + 纯 IPv4 出站）", append([]string{""}, singbox.SupportedDNSStrategies...)...),
+			"servers": map[string]any{
+				"type":        "array",
+				"description": "DNS 服务器列表（启用 DNS 时至少一条，tag 唯一且非空）",
+				"items": toolParams(map[string]any{
+					"tag":        toolProp("string", "服务器 tag（规则与 final 引用）"),
+					"type":       toolProp("string", "服务器类型（local 为系统本地解析）", singbox.SupportedDNSTypes...),
+					"server":     toolProp("string", "服务器地址（local 类型留空）"),
+					"serverPort": toolProp("integer", "端口（留空按类型默认 53/853/443）"),
+					"path":       toolProp("string", "DoH/DoH3 路径（默认 /dns-query）"),
+					"detour":     toolProp("string", "经由此出站 tag 发起查询（留空直连）"),
+				}, "tag", "type"),
+			},
+			"rules": map[string]any{
+				"type":        "array",
+				"description": "按域名分流规则（自上而下匹配，多个值英文逗号分隔）",
+				"items": toolParams(map[string]any{
+					"domain":        toolProp("string", "精确域名（逗号分隔）"),
+					"domainSuffix":  toolProp("string", "域名后缀（逗号分隔）"),
+					"domainKeyword": toolProp("string", "域名关键字（逗号分隔）"),
+					"server":        toolProp("string", "目标 DNS 服务器 tag"),
+				}, "server"),
+			},
+			"final": toolProp("string", "默认 DNS 服务器 tag（留空取 servers 首项）"),
 		}),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
 			var cfg singbox.DNSConfig

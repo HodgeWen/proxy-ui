@@ -122,19 +122,23 @@ func (a *API) HandleRulesOrder(c *gin.Context) {
 		Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
-	err := a.db.Transaction(func(tx *gorm.DB) error {
-		for i, id := range req.IDs {
+	if err := a.reorderRules(req.IDs); err != nil {
+		Fail(c, http.StatusInternalServerError, "调整规则排序失败: "+err.Error())
+		return
+	}
+	a.applyThenOK(c, gin.H{"ordered": len(req.IDs)})
+}
+
+// reorderRules 按给定 ID 顺序重排规则（1..N）。
+func (a *API) reorderRules(ids []uint) error {
+	return a.db.Transaction(func(tx *gorm.DB) error {
+		for i, id := range ids {
 			if err := tx.Model(&db.Rule{}).Where("id = ?", id).Update("`order`", i+1).Error; err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		Fail(c, http.StatusInternalServerError, "调整规则排序失败: "+err.Error())
-		return
-	}
-	a.applyThenOK(c, gin.H{"ordered": len(req.IDs)})
 }
 
 // HandleRuleSetEnabled PATCH /api/rules/:id/enabled 启停规则。
@@ -400,13 +404,15 @@ func (a *API) registerRuleAITools() {
 	a.registerModify(ai.Tool{
 		Name: "create_rule",
 		Description: "创建全局路由规则（追加到规则末尾）。matchType 为匹配对象：domain 域名 / ip IP / rule_set 规则集；" +
-			"域名需给出 matchMethod（exact/suffix/keyword/regex）与 value；IP 固定 cidr + value；规则集只给 ruleSetId",
+			"域名需给出 matchMethod（exact/suffix/keyword/regex）与 value；IP 固定 cidr + value；规则集只给 ruleSetId。" +
+			"注意：规则自上而下匹配，海外域名规则应排在 geoip-cn 之前（可用 reorder_rules 调整顺序）",
 		Parameters: toolParams(map[string]any{
 			"matchType":   toolProp("string", "匹配对象", db.RuleMatchDomain, db.RuleMatchIP, db.RuleMatchRuleSet),
 			"matchMethod": toolProp("string", "匹配方式（域名规则必填，IP 固定 cidr）", db.RuleMethodExact, db.RuleMethodSuffix, db.RuleMethodKeyword, db.RuleMethodRegex, db.RuleMethodCIDR),
 			"value":       toolProp("string", "匹配值（多值逗号分隔；规则集留空）"),
 			"ruleSetId":   toolProp("integer", "规则集 ID（matchType=rule_set 时必填，可先用 list_rule_sets 查询）"),
 			"outbound":    toolProp("string", "动作出站 tag：direct、block、策略组或自定义出站"),
+			"enabled":     toolProp("boolean", "是否启用，缺省 true"),
 		}, "matchType", "outbound"),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
 			var req ruleReq
@@ -414,6 +420,23 @@ func (a *API) registerRuleAITools() {
 				return nil, err
 			}
 			return a.createRule(req)
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:        "reorder_rules",
+		Description: "按给定规则 ID 列表重排全局路由规则生效顺序（建议先 list_rules 获取全量规则 ID；注意海外域名规则应排在 geoip-cn 之前避免触发多余本地 DNS 解析）",
+		Parameters: toolParams(map[string]any{
+			"ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "按期望生效顺序排列的规则 ID 列表"},
+		}, "ids"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var req orderReq
+			if err := decodeToolArgs(args, &req); err != nil {
+				return nil, err
+			}
+			if err := a.reorderRules(req.IDs); err != nil {
+				return nil, fmt.Errorf("调整规则排序失败: %w", err)
+			}
+			return gin.H{"ordered": len(req.IDs)}, nil
 		},
 	})
 	a.registerModify(ai.Tool{

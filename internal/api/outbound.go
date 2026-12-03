@@ -313,13 +313,14 @@ func (a *API) registerOutboundAITools() {
 	a.registerModify(ai.Tool{
 		Name: "create_outbound",
 		Description: "创建出站（type 为 sing-box 出站类型，如 direct、socks、http、shadowsocks、vmess、trojan、vless、hysteria2、wireguard 等）；" +
-			"config 为该类型出站的字段对象（如 server、server_port、密码等）",
+			"selector/urltest 类型保留给策略组不可在此创建；direct/block 为保留名称；config 为该类型出站的字段对象（如 server、server_port、密码等）",
 		Parameters: toolParams(map[string]any{
 			"type": toolProp("string", "出站类型"),
-			"name": toolProp("string", "出站 tag，direct 类型缺省 direct"),
+			"name": toolProp("string", "出站 tag，direct 类型缺省 direct（不可为 block，非 direct 类型不可为 direct）"),
 			"config": map[string]any{
 				"type": "object", "description": "出站字段对象（server/server_port/密码等），direct 无需提供",
 			},
+			"enabled": toolProp("boolean", "是否启用，缺省 true"),
 		}, "type"),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
 			var req outboundReq
@@ -331,7 +332,7 @@ func (a *API) registerOutboundAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "update_outbound",
-		Description: "按 ID 更新出站；仅更新给出的字段",
+		Description: "按 ID 更新出站；仅更新给出的字段（改名会自动级联更新规则、策略组成员、兜底出站与 DNS detour 引用；内置 direct 不可改名）",
 		Parameters: toolParams(map[string]any{
 			"id":      toolProp("integer", "出站 ID"),
 			"name":    toolProp("string", "出站 tag"),

@@ -10,7 +10,7 @@ proxy-ui/
 ├── embed.go              # //go:embed all:web/dist 嵌入前端构建产物
 ├── internal/
 │   ├── server/           # Gin 路由装配、会话中间件与统一守卫、SPA 静态资源回退；构造内置内核管理器与统计采集注入 api，注册匿名订阅端点 /sub/:token
-│   ├── api/              # REST handlers：鉴权（一次性设置码/登录限流/改密吊销会话）；内核只读状态与日志 + 热应用编排（applyKernelConfig / applyThenOK，所有写 handler 复用；失败置 pendingChanges 供状态接口带出）；面板自更新；实时速率与按用户累计流量；入站 CRUD（随机端口分配，视图只带用户数；用户统一由订阅勾选生成；协议默认值 template 端点）；订阅用户（配额/到期/勾选入站/重置链接/清零流量/双格式配置预览）；出站/证书；规则集与规则（两层模型）/策略组/兜底出站/预设模板（tag 引用一致性：出站与策略组改名级联规则 / 组成员 / 兜底 / DNS detour，删除或停用被引用项拒绝，成员与循环引用在保存处校验）；DNS；AI（工具与 REST 共用各资源 createXxx/updateXxx/deleteXxx 编排）
+│   ├── api/              # REST handlers：鉴权（一次性设置码/登录限流/改密吊销会话）；内核只读状态与日志 + 热应用编排（applyKernelConfig / applyThenOK，所有写 handler 复用；失败置 pendingChanges 供状态接口带出）；面板自更新；实时速率与按用户累计流量；入站 CRUD（随机端口分配，视图只带用户数；用户统一由订阅勾选生成；协议默认值 template 端点）；订阅用户（配额/到期/勾选入站/重置链接/清零流量/双格式配置预览）；出站/证书；规则集与规则（两层模型）/策略组/兜底出站/预设模板（tag 引用一致性：出站与策略组改名级联规则 / 组成员 / 兜底 / DNS detour，删除或停用被引用项拒绝，成员与循环引用在保存处校验）；DNS；AI（工具与 REST 共用各资源 createXxx/updateXxx/deleteXxx 编排，覆盖全部面板配置、配置指南 get_config_guide 与实时体检 diagnose_config）
 │   ├── db/               # SQLite（glebarez+GORM）连接、全量模型、启动自动迁移与旧 schema 检测重建（PRAGMA user_version 不符则整库重建为空库）
 │   ├── singbox/          # 内置内核：连接层配置模型与协议映射、多用户凭据生成与 users 渲染、路由规则与规则集、DNS 模型与预设、配置聚合（BuildConfig）、进程内实例生命周期（manager.go：Start 失败回滚 lastGood、Apply 配置未变则跳过重建、统计端口按实例动态分配）、v2ray 统计采集（差分内存聚合、5 秒单事务批量落库、失败重试不丢数，stats.go / statsclient.go）
 │   ├── subscription/     # 订阅导出：按 token 取用户在各入站的身份→客户端节点（支持节点直连地址 `server_host` 回落请求 Host、可选 IPv6 入口双栈派生节点、中转覆盖与 Cloudflare CDN 开关处理）、策略组/规则映射、sing-box 与 mihomo 双格式渲染（含 DNS 段、IPv6 支持与 rule-providers）、配额/到期拒绝、匿名端点、面板内预览（按订阅用户 ID，跳过校验）

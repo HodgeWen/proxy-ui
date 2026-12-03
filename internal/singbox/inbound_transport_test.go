@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -261,6 +262,118 @@ func TestValidateInboundStream(t *testing.T) {
 	}
 	if err := ValidateInboundStream(&VMessConfig{}); err != nil {
 		t.Fatalf("旧 VMess 应通过校验: %v", err)
+	}
+}
+
+func TestInboundWarningsCloudflareCDN(t *testing.T) {
+	baseTLS := TLSConfig{
+		Enabled: true, ServerName: "cdn.example.com", ALPN: []string{"http/1.1"},
+		CertMode: CertModeManaged, CertID: 1,
+	}
+	cases := []struct {
+		name       string
+		protocol   string
+		cfg        any
+		listenPort int
+		wantSub    string
+	}{
+		{
+			name:     "合法 CF CDN 配置无警示",
+			protocol: ProtoTrojan,
+			cfg: &TrojanConfig{
+				TLS:             baseTLS,
+				TransportConfig: TransportConfig{Type: TransportWS, Path: "/ws"},
+				RelayConfig:     RelayConfig{CDN: true, OverrideAddress: "104.16.0.1", OverridePort: 443},
+			},
+			listenPort: 443,
+			wantSub:    "",
+		},
+		{
+			name:     "开启 CDN 但传输协议为 TCP",
+			protocol: ProtoTrojan,
+			cfg: &TrojanConfig{
+				TLS:             baseTLS,
+				TransportConfig: TransportConfig{Type: TransportTCP},
+				RelayConfig:     RelayConfig{CDN: true, OverrideAddress: "104.16.0.1"},
+			},
+			listenPort: 443,
+			wantSub:    "只能转发 WebSocket / HTTPUpgrade",
+		},
+		{
+			name:     "CF 不代理的 HTTPS 端口",
+			protocol: ProtoTrojan,
+			cfg: &TrojanConfig{
+				TLS:             baseTLS,
+				TransportConfig: TransportConfig{Type: TransportWS, Path: "/ws"},
+				RelayConfig:     RelayConfig{CDN: true, OverrideAddress: "104.16.0.1"},
+			},
+			listenPort: 10443,
+			wantSub:    "Cloudflare 不代理该端口（10443）",
+		},
+		{
+			name:     "CF 不代理的 HTTP 明文端口",
+			protocol: ProtoVMess,
+			cfg: &VMessConfig{
+				TLS:             TLSConfig{Enabled: false},
+				TransportConfig: TransportConfig{Type: TransportWS, Path: "/ws", Host: "cdn.example.com"},
+				RelayConfig:     RelayConfig{CDN: true, OverrideAddress: "104.16.0.1"},
+			},
+			listenPort: 443,
+			wantSub:    "HTTP 端口 80/8080/8880/2052/2082/2086/2095",
+		},
+		{
+			name:     "中转端口与监听端口不一致提示 Origin Rule",
+			protocol: ProtoTrojan,
+			cfg: &TrojanConfig{
+				TLS:             baseTLS,
+				TransportConfig: TransportConfig{Type: TransportHTTPUpgrade, Path: "/up"},
+				RelayConfig:     RelayConfig{CDN: true, OverrideAddress: "104.16.0.1", OverridePort: 443},
+			},
+			listenPort: 20443,
+			wantSub:    "Origin Rule 回源到监听端口 20443",
+		},
+		{
+			name:     "未填具体域名（空 Host 且通配符 SNI）",
+			protocol: ProtoVLESS,
+			cfg: &VLESSConfig{
+				TLS: TLSConfig{
+					Enabled: true, ServerName: "*.example.com", ALPN: []string{"http/1.1"},
+					CertMode: CertModeManaged, CertID: 1,
+				},
+				TransportConfig: TransportConfig{Type: TransportWS, Path: "/ws"},
+				RelayConfig:     RelayConfig{CDN: true, OverrideAddress: "104.16.0.1", OverridePort: 8443},
+			},
+			listenPort: 8443,
+			wantSub:    "经 CDN 中转需填写具体域名",
+		},
+		{
+			name:     "未填写中转优选地址",
+			protocol: ProtoTrojan,
+			cfg: &TrojanConfig{
+				TLS:             baseTLS,
+				TransportConfig: TransportConfig{Type: TransportWS, Path: "/ws"},
+				RelayConfig:     RelayConfig{CDN: true},
+			},
+			listenPort: 443,
+			wantSub:    "未填写中转/优选地址",
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			warnings := InboundWarnings(tt.protocol, tt.cfg, tt.listenPort)
+			if tt.wantSub == "" {
+				if len(warnings) != 0 {
+					t.Errorf("不应有警示，got %v", warnings)
+				}
+				return
+			}
+			for _, w := range warnings {
+				if strings.Contains(w, tt.wantSub) {
+					return
+				}
+			}
+			t.Errorf("警示应包含 %q，got %v", tt.wantSub, warnings)
+		})
 	}
 }
 

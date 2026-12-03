@@ -1,11 +1,17 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"proxy-ui/internal/ai"
+	"proxy-ui/internal/singbox"
 )
 
 // versionReq 面板更新的目标版本请求。
@@ -49,4 +55,31 @@ func (a *API) restartPanel() {
 	if err := a.selfUpdates.Restart(); err != nil {
 		slog.Error("面板重启失败，请手动重启（二进制已替换为新版本）", "err", err)
 	}
+}
+
+// ---------- 面板版本 AI 工具 ----------
+
+// registerPanelAITools 注册面板版本信息只读 AI 工具。
+func (a *API) registerPanelAITools() {
+	a.ai.Register(ai.Tool{
+		Name:        "get_panel_versions",
+		Description: "查询面板当前版本（含内置 sing-box 版本）及 GitHub Releases 可用版本列表",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+		Exec: func(ctx context.Context, _ json.RawMessage) (any, error) {
+			if a.selfUpdates == nil {
+				return nil, errors.New("面板更新服务未启用")
+			}
+			fetchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			versions, err := a.selfUpdates.ListVersions(fetchCtx)
+			if err != nil {
+				return nil, err
+			}
+			return gin.H{
+				"currentVersion": a.selfUpdates.CurrentVersion(),
+				"singBoxVersion": singbox.EmbeddedVersion,
+				"versions":       versions,
+			}, nil
+		},
+	})
 }

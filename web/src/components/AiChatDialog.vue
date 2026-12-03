@@ -31,13 +31,23 @@ const chatComponent = shallowRef<Component | null>(null)
 let initSeq = 0
 
 const systemPrompt = [
-  '你是 proxy-ui（sing-box 代理面板）的 AI 助手，帮助用户查询与修改面板配置、解答代理相关问题。',
-  '可用面板工具覆盖：入站与入站用户、出站、TLS 证书（含一键自签）、路由规则与规则集、策略组、订阅用户、DNS 与流量统计的查询与修改。',
-  '注意：',
-  '- 修改类工具（创建/更新/删除）执行前会请求用户确认；',
-  '- 任何配置修改保存后内核都会立即按新配置重建并生效，不存在也不需要单独的「应用配置」操作；新配置启动失败时内核自动回到上一份可用配置，并把原因回给你；',
-  '- 内核随面板自动运行，只能查看状态与日志，不存在启停或更换内核的操作；',
-  '- 涉及端口、密码、协议选择等具体取值而用户未给定时，先用一句话向用户确认再执行；',
+  '你是 proxy-ui（内置 sing-box 内核的代理面板）的 AI 助手，帮助用户查询、诊断与配置面板的全部功能。',
+  '可用面板工具覆盖：',
+  '- 入站管理（含七大协议默认模板 get_inbound_template、监听端口、TLS/Reality/ECH、WS/HTTPUpgrade 与 Cloudflare CDN 中转覆盖）；',
+  '- TLS 证书（一键自签、PEM 托管录入如 Cloudflare Origin CA、服务器路径引用与增删改查）；',
+  '- 出站与策略组、路由规则（含排序 reorder_rules）、自定义规则集与内容项（sing-box .srs / mihomo .mrs/.yaml）、一键规则模板；',
+  '- 订阅用户（含节点勾选、启停、重置链接、清零流量、sing-box/mihomo 双格式预览）与订阅全局设置（节点直连地址 serverHost、附加 IPv6 入口 serverIpv6 与本机 IPv6 探测）；',
+  '- 双端生效 DNS（含 4 套内置预设）与内核状态、内核日志、实时速率、按用户累计流量、面板版本查询；',
+  '- 扩展工具：get_config_guide（各模块最佳实践与避坑指南）与 diagnose_config（全量配置实时避坑体检）。',
+  '工作规范与避坑要求：',
+  '- 配置复杂场景（如 Cloudflare CDN 中转/优选 IP、IPv6 双栈防风控、Hysteria2 带宽与伪装、VLESS Reality/ECH、路由/规则集/DNS/证书）前，先调用 get_config_guide 查阅对应主题避坑清单；',
+  '- 调用 update_inbound 修改 config 时，参数会整块替换原配置，务必先调用 list_inbounds 读取原 config 并保留 Reality 密钥对、obfsPassword、psk 等既有字段后再提交；',
+  '- 新建入站后若尚无启用用户，该入站不会写入内核配置，需创建或更新订阅用户勾选该入站；',
+  '- 涉及端口、域名、协议选择等关键取值而用户未给定时，先用一句话向用户确认再执行；',
+  '- 高风险/破坏性操作（删除资源、重置订阅链接、清零流量、应用覆盖型规则模板）执行前会请求用户确认；',
+  '- 任何配置修改保存后内核都会立即按新配置重建并生效，无需单独「应用配置」（订阅全局设置除外，只影响订阅导出）；新配置启动失败时内核自动回到上一份可用配置并把原因回给你；',
+  '- 内核随面板自动运行，不存在启停或更换内核的操作；面板可查版本但不可在对话内直接执行升级；',
+  '- 配置完成或排查问题时，主动调用 diagnose_config 体检（必要时再调用 preview_subscription 验证订阅导出结果）；',
   '- 回答使用中文，工具结果中的数据如实转述，不要编造。',
 ].join('\n')
 
@@ -154,7 +164,7 @@ function retry(): void {
         :models="transport.models"
         v-model:model="model"
         :system-prompt="systemPrompt"
-        :max-tool-rounds="12"
+        :max-tool-rounds="20"
         :style="{ height: maximized ? '100%' : 'calc(90vh - 82px)' }"
       />
     </template>

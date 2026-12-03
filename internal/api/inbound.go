@@ -470,7 +470,7 @@ func (a *API) inboundToView(in db.Inbound, userCount int64) inboundView {
 		return view
 	}
 	view.Config = raw
-	view.Warnings = singbox.InboundWarnings(in.Protocol, cfg)
+	view.Warnings = singbox.InboundWarnings(in.Protocol, cfg, in.ListenPort)
 	return view
 }
 
@@ -594,6 +594,35 @@ func (a *API) registerInboundAITools() {
 		},
 	})
 	a.ai.Register(ai.Tool{
+		Name:        "get_inbound_template",
+		Description: "按协议返回入站默认连接层配置模板（VLESS 含预生成 Reality 密钥对、Shadowsocks 含随机 PSK）及协议能力标记，新建或改协议前建议先获取",
+		Parameters: toolParams(map[string]any{
+			"protocol": toolProp("string", "入站协议", singbox.SupportedProtocols...),
+		}, "protocol"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var arg struct {
+				Protocol string `json:"protocol"`
+			}
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			if !supportedProtocol(arg.Protocol) {
+				return nil, fmt.Errorf("不支持的入站协议: %s", arg.Protocol)
+			}
+			cfg, err := singbox.NewTemplateConfig(arg.Protocol)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{
+				"protocol":                  arg.Protocol,
+				"config":                    cfg,
+				"supportsTransportAndRelay": arg.Protocol == singbox.ProtoVLESS || arg.Protocol == singbox.ProtoTrojan || arg.Protocol == singbox.ProtoVMess,
+				"supportsMultiplex":         singbox.MultiplexSupported(arg.Protocol),
+				"quic":                      singbox.QUICProtocol(arg.Protocol),
+			}, nil
+		},
+	})
+	a.ai.Register(ai.Tool{
 		Name:        "list_inbound_users",
 		Description: "列出全部入站用户（订阅用户勾选入站生成的认证身份，含所属入站、用户名、启用/暂停状态）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
@@ -603,18 +632,23 @@ func (a *API) registerInboundAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name: "create_inbound",
-		Description: "创建入站（真实监听）。入站只配连接层参数（TLS/证书/Reality/ECH/混淆/masquerade/带宽/拥塞算法），" +
-			"用户凭据在入站内单独创建；listenPort 省略时自动分配随机空闲端口；保存后内核立即按新配置重建",
+		Description: "创建入站（真实监听）。入站只配连接层参数，用户凭据通过订阅用户勾选入站创建；" +
+			"listenPort 省略或 0 时自动分配随机空闲端口（Cloudflare CDN 回源常用 443/2053/2083/2087/2096/8443 等）；" +
+			"注意新入站在无启用用户时不会写入内核配置，需再创建或更新订阅用户勾选该入站；保存后内核立即按新配置重建",
 		Parameters: toolParams(map[string]any{
-			"protocol": toolProp("string", "入站协议", singbox.SupportedProtocols...),
-			"name":     toolProp("string", "入站名称，缺省按 协议-序号 生成"),
-			"listen":   toolProp("string", "监听地址：:: 双栈 / 0.0.0.0 仅 IPv4 / 127.0.0.1 走反代，缺省 ::"),
-			"config": map[string]any{"type": "object", "description": "协议连接层配置对象，缺省按协议填默认值。" +
-				"通用：tls{enabled,serverName,alpn,minVersion,maxVersion,ech{enabled,key,keyPath},certMode,certId,certPath,keyPath}、" +
-				"tcpFastOpen、multiplex{enabled,padding}（VLESS/Trojan/VMess/Shadowsocks）；" +
-				"VLESS Reality：reality{enabled,handshakeServer,handshakePort}，密钥材料留空由面板自动生成、不要编造；" +
-				"Hysteria2：obfsEnabled/obfsPassword、upMbps/downMbps、bbrProfile、masquerade{type,directory,proxyUrl,statusCode,content}；" +
-				"TUIC：congestionControl（默认 bbr）、zeroRttHandshake、heartbeat；Shadowsocks：network（空为 TCP+UDP）"},
+			"protocol":   toolProp("string", "入站协议", singbox.SupportedProtocols...),
+			"name":       toolProp("string", "入站名称，缺省按 协议-序号 生成"),
+			"listen":     toolProp("string", "监听地址：:: 双栈（默认） / 0.0.0.0 仅 IPv4 / 127.0.0.1 仅本机反代"),
+			"listenPort": toolProp("integer", "监听端口（1-65535），省略或 0 时自动分配 10000-60000 随机空闲端口"),
+			"config": map[string]any{"type": "object", "description": "协议连接层配置对象，缺省按协议填默认值（可先调 get_inbound_template 查看完整字段）：" +
+				"通用 TLS：tls{enabled,serverName,alpn,minVersion,maxVersion,ech{enabled,key,keyPath},certMode(managed/path),certId,certPath,keyPath}；" +
+				"通用监听：tcpFastOpen（QUIC 无效）、multiplex{enabled,padding}（仅 VLESS/Trojan/VMess/Shadowsocks 生效）；" +
+				"传输层与 Cloudflare CDN 中转（仅 VLESS/Trojan/VMess）：transport(tcp/ws/httpupgrade)、path(默认 /)、host(HTTP Host，空则跟随 TLS 域名)、" +
+				"cdn(boolean，经 Cloudflare 边缘连接时开启，主节点强制校验 TLS 证书，端口转发类中转勿开)、overrideAddress(优选 IP 或中转域名)、overridePort(中转端口，0 沿用监听端口，与监听端口不同需配 CF Origin Rule)；" +
+				"VLESS：flow(xtls-rprx-vision 或空；ws/httpupgrade 不下发)、reality{enabled,privateKey,publicKey,shortId,handshakeServer,handshakePort}（密钥留空自动生成，走 CDN 时须关闭 Reality 改用普通 TLS）；" +
+				"Hysteria2：obfsEnabled/obfsPassword、upMbps/downMbps(客户端视角；仅填 upMbps 不启 Brutal)、ignoreClientBandwidth、bbrProfile(standard/conservative/aggressive)、masquerade{type(file/proxy/string),directory,proxyUrl,statusCode,content}；" +
+				"TUIC：congestionControl(bbr/cubic/new_reno)、zeroRttHandshake、heartbeat(如 10s)；" +
+				"Shadowsocks：method(2022-blake3-aes-128-gcm / 2022-blake3-aes-256-gcm)、psk(留空自动生成)、network(空=TCP+UDP / tcp / udp)"},
 			"enabled": toolProp("boolean", "是否启用，缺省 true"),
 		}, "protocol"),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
@@ -627,14 +661,17 @@ func (a *API) registerInboundAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name:        "update_inbound",
-		Description: "按 ID 更新入站；仅更新给出的字段，config 为完整协议配置对象（变更协议时必须提供）",
+		Name: "update_inbound",
+		Description: "按 ID 更新入站；仅更新给出的顶层字段。注意：config 若提供则为整块替换（不会局部合并），" +
+			"修改 config 前必须先调用 list_inbounds 读取原 config，保留 Reality 密钥对、obfsPassword、psk 等既有字段后再整体传入；变更 protocol 时必须提供完整 config",
 		Parameters: toolParams(map[string]any{
-			"id":      toolProp("integer", "入站 ID"),
-			"name":    toolProp("string", "名称"),
-			"listen":  toolProp("string", "监听地址"),
-			"config":  map[string]any{"type": "object", "description": "完整协议配置对象"},
-			"enabled": toolProp("boolean", "是否启用"),
+			"id":         toolProp("integer", "入站 ID"),
+			"name":       toolProp("string", "入站名称"),
+			"protocol":   toolProp("string", "入站协议（变更协议时必须同时提供完整 config）", singbox.SupportedProtocols...),
+			"listen":     toolProp("string", "监听地址：:: / 0.0.0.0 / 127.0.0.1"),
+			"listenPort": toolProp("integer", "监听端口（1-65535）"),
+			"config":     map[string]any{"type": "object", "description": "完整协议连接层配置对象（整块替换，请先通过 list_inbounds 读取原配置并保留密钥字段）"},
+			"enabled":    toolProp("boolean", "是否启用"),
 		}, "id"),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
 			var req inboundReq

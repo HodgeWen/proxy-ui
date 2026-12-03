@@ -555,8 +555,8 @@ func QUICProtocol(protocol string) bool {
 	return protocol == ProtoHysteria2 || protocol == ProtoTUIC
 }
 
-// InboundWarnings 弱配置判定：不阻断保存，但以明确警示返回（明文传输、缺证书、ALPN 缺 h3 等）。
-func InboundWarnings(protocol string, cfg any) []string {
+// InboundWarnings 弱配置判定：不阻断保存，但以明确警示返回（明文传输、缺证书、ALPN 缺 h3、Cloudflare CDN 中转坑点等）。
+func InboundWarnings(protocol string, cfg any, listenPort int) []string {
 	var warnings []string
 	add := func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
 	switch c := cfg.(type) {
@@ -573,8 +573,9 @@ func InboundWarnings(protocol string, cfg any) []string {
 		if c.Reality.Enabled && c.TLS.ECH.Enabled {
 			add("Reality 已启用，ECH 不会写入内核配置（内核不允许两者并存），如需 ECH 请关闭 Reality")
 		}
-		warnStream(c.Stream(""), c.TLS, add)
-		if c.Stream("").Kind != TransportTCP {
+		stream := c.Stream("")
+		warnStream(stream, c.TLS, add)
+		if stream.Kind != TransportTCP {
 			if c.Flow != "" {
 				add("WebSocket / HTTPUpgrade 不支持 VLESS 流控，将不下发 flow")
 			}
@@ -583,6 +584,7 @@ func InboundWarnings(protocol string, cfg any) []string {
 			}
 		}
 		warnRelay(c.RelayConfig, add)
+		warnCDN(protocol, stream, c.TLS, c.Reality.Enabled, c.RelayConfig, listenPort, add)
 		c.TLS.advancedWarnings(add)
 		c.ConnectConfig.warnings(protocol, add)
 	case *Hysteria2Config:
@@ -633,8 +635,10 @@ func InboundWarnings(protocol string, cfg any) []string {
 		} else {
 			c.TLS.certWarnings(add)
 		}
-		warnStream(c.Stream(""), c.TLS, add)
+		stream := c.Stream("")
+		warnStream(stream, c.TLS, add)
 		warnRelay(c.RelayConfig, add)
+		warnCDN(protocol, stream, c.TLS, false, c.RelayConfig, listenPort, add)
 		c.TLS.advancedWarnings(add)
 		c.ConnectConfig.warnings(protocol, add)
 	case *VMessConfig:
@@ -643,8 +647,10 @@ func InboundWarnings(protocol string, cfg any) []string {
 		} else {
 			c.TLS.certWarnings(add)
 		}
-		warnStream(c.vmessStream(), c.TLS, add)
+		stream := c.vmessStream()
+		warnStream(stream, c.TLS, add)
 		warnRelay(c.RelayConfig, add)
+		warnCDN(protocol, stream, c.TLS, false, c.RelayConfig, listenPort, add)
 		c.TLS.advancedWarnings(add)
 		c.ConnectConfig.warnings(protocol, add)
 	case *ShadowsocksConfig:
@@ -657,6 +663,47 @@ func InboundWarnings(protocol string, cfg any) []string {
 		c.ConnectConfig.warnings(protocol, add)
 	}
 	return warnings
+}
+
+var (
+	// Cloudflare 代理支持的 HTTPS 与 HTTP 端口集合（与 web/src/inbound-schema.ts 保持一致）。
+	cfHTTPSPorts = []int{443, 2053, 2083, 2087, 2096, 8443}
+	cfHTTPPorts  = []int{80, 8080, 8880, 2052, 2082, 2086, 2095}
+)
+
+// warnCDN Cloudflare CDN 中转常见误配提示，与前端 transportWarnings 保持同一口径。
+func warnCDN(protocol string, stream Stream, tls TLSConfig, realityEnabled bool, relay RelayConfig, listenPort int, add func(string, ...any)) {
+	if !relay.CDN {
+		return
+	}
+	if stream.Kind == TransportTCP {
+		add("已开启「经 Cloudflare CDN」，但传输协议为 TCP：Cloudflare 只能转发 WebSocket / HTTPUpgrade")
+	}
+	effectivePort := relay.OverridePort
+	if effectivePort <= 0 {
+		effectivePort = listenPort
+	}
+	tlsEnabled := protocol == ProtoTrojan || tls.Enabled || (protocol == ProtoVLESS && realityEnabled)
+	if effectivePort > 0 && effectivePort <= 65535 {
+		allowed, label := cfHTTPPorts, "HTTP 端口 80/8080/8880/2052/2082/2086/2095"
+		if tlsEnabled {
+			allowed, label = cfHTTPSPorts, "HTTPS 端口 443/2053/2083/2087/2096/8443"
+		}
+		if !slices.Contains(allowed, effectivePort) {
+			add("Cloudflare 不代理该端口（%d），请使用 CF 支持的 %s", effectivePort, label)
+		}
+	}
+	if relay.OverridePort > 0 && relay.OverridePort <= 65535 && listenPort > 0 && relay.OverridePort != listenPort {
+		add("中转端口（%d）与监听端口（%d）不一致，需在 Cloudflare 配置 Origin Rule 回源到监听端口 %d", relay.OverridePort, listenPort, listenPort)
+	}
+	host := strings.TrimSpace(stream.Host)
+	serverName := strings.TrimSpace(tls.ServerName)
+	if host == "" && (serverName == "" || strings.Contains(serverName, "*")) {
+		add("经 CDN 中转需填写具体域名（Host 或 TLS 域名），否则 SNI/Host 会回落到订阅入口地址")
+	}
+	if strings.TrimSpace(relay.OverrideAddress) == "" {
+		add("未填写中转/优选地址：客户端将连接节点直连地址，请确认该域名已开启 CF 代理（橙云），或填写优选 IP / CDN 域名")
+	}
 }
 
 // warnStream 传输层弱配置。

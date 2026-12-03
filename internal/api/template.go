@@ -1,15 +1,29 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"proxy-ui/internal/ai"
 	"proxy-ui/internal/db"
 	"proxy-ui/internal/singbox"
 )
+
+var errTemplateNotFound = errors.New("模板不存在")
+
+// ruleTemplateApplyResp 应用规则模板响应。
+type ruleTemplateApplyResp struct {
+	Template string `json:"template"` // 模板 ID
+	Rules    int    `json:"rules"`    // 生成的规则数
+	Groups   int    `json:"groups"`   // 生成的策略组数
+	Final    string `json:"final"`    // 兜底出站
+}
 
 // ruleTemplate 预设规则模板定义。
 type ruleTemplate struct {
@@ -39,7 +53,20 @@ func (a *API) HandleRuleTemplates(c *gin.Context) {
 // HandleRuleTemplateApply POST /api/rule-templates/:id/apply 一键应用模板：
 // 覆盖现有全部规则与策略组并设置兜底出站（前端应用前确认）。
 func (a *API) HandleRuleTemplateApply(c *gin.Context) {
-	id := c.Param("id")
+	res, err := a.applyRuleTemplate(c.Param("id"))
+	if err != nil {
+		if errors.Is(err, errTemplateNotFound) {
+			Fail(c, http.StatusNotFound, err.Error())
+			return
+		}
+		Fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	a.applyThenOK(c, res)
+}
+
+// applyRuleTemplate 一键应用预设规则模板（覆盖全部规则、策略组并设置兜底出站）。
+func (a *API) applyRuleTemplate(id string) (ruleTemplateApplyResp, error) {
 	var tpl *ruleTemplate
 	for i := range ruleTemplates {
 		if ruleTemplates[i].ID == id {
@@ -48,18 +75,15 @@ func (a *API) HandleRuleTemplateApply(c *gin.Context) {
 		}
 	}
 	if tpl == nil {
-		Fail(c, http.StatusNotFound, "模板不存在")
-		return
+		return ruleTemplateApplyResp{}, errTemplateNotFound
 	}
 	if err := a.EnsureBuiltinRuleSets(); err != nil {
-		Fail(c, http.StatusInternalServerError, "初始化内置规则集失败: "+err.Error())
-		return
+		return ruleTemplateApplyResp{}, fmt.Errorf("初始化内置规则集失败: %w", err)
 	}
 	// 模板引用的规则集按名称解析为 ID
 	setIDs, err := a.ruleSetIDsByName(singbox.AntiADTag, singbox.GeoCNTag, singbox.GeoNotCNTag, singbox.GeoIPCNTag)
 	if err != nil {
-		Fail(c, http.StatusInternalServerError, "查询规则集失败: "+err.Error())
-		return
+		return ruleTemplateApplyResp{}, fmt.Errorf("查询规则集失败: %w", err)
 	}
 	members := a.proxyMembers()
 	var rules []db.Rule
@@ -123,10 +147,9 @@ func (a *API) HandleRuleTemplateApply(c *gin.Context) {
 		return tx.Save(&db.Setting{Key: db.SettingRouteFinal, Value: final}).Error
 	})
 	if err != nil {
-		Fail(c, http.StatusInternalServerError, "应用模板失败: "+err.Error())
-		return
+		return ruleTemplateApplyResp{}, fmt.Errorf("应用模板失败: %w", err)
 	}
-	a.applyThenOK(c, gin.H{"template": tpl.ID, "rules": len(rules), "groups": len(groups), "final": final})
+	return ruleTemplateApplyResp{Template: tpl.ID, Rules: len(rules), Groups: len(groups), Final: final}, nil
 }
 
 // ruleSetIDsByName 按名称批量查规则集 ID。
@@ -167,4 +190,36 @@ func (a *API) proxyMembers() []string {
 		members = []string{"direct"}
 	}
 	return members
+}
+
+// ---------- 预设模板 AI 工具 ----------
+
+// registerTemplateAITools 注册预设路由模板相关的查询与覆盖应用 AI 工具。
+func (a *API) registerTemplateAITools() {
+	a.ai.Register(ai.Tool{
+		Name:        "list_rule_templates",
+		Description: "列出面板内置的预设路由规则模板（cn-direct-adblock / global-proxy-adblock / direct-adblock）",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
+			return ruleTemplates, nil
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name: "apply_rule_template",
+		Description: "一键应用预设路由规则模板。警告：会覆盖现有全部路由规则与策略组，并重置兜底出站！" +
+			"注意如果面板中已存在名为 proxy 的自定义出站，模板生成同名策略组会失败",
+		Parameters: toolParams(map[string]any{
+			"id": toolProp("string", "预设模板 ID", "cn-direct-adblock", "global-proxy-adblock", "direct-adblock"),
+		}, "id"),
+		NeedsConfirm: true,
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var arg struct {
+				ID string `json:"id"`
+			}
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			return a.applyRuleTemplate(arg.ID)
+		},
+	})
 }

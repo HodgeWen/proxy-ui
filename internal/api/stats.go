@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -90,7 +91,7 @@ func (a *API) trafficRows() ([]trafficRow, error) {
 func (a *API) registerStatsAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "get_kernel_status",
-		Description: "查询 sing-box 内核运行状态（内置内核、是否运行、版本、运行时长）",
+		Description: "查询 sing-box 内核运行状态（内置内核、是否运行、版本、运行时长，以及 pendingChanges 是否有已保存配置未生效而内核跑在回滚配置上）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
 			return a.kernelStatusOf(), nil
@@ -117,19 +118,22 @@ func (a *API) registerStatsAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "get_realtime_stats",
-		Description: "查询实时统计：当前上传/下载速率、内存占用、连接总数与累计流量",
+		Description: "查询实时流量速率：当前上行/下行速率（字节/秒）与采样时间",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
+			if a.stats == nil {
+				return nil, errors.New("统计服务未启用")
+			}
 			rates, at := a.stats.Rates()
 			return realtimeStatsResp{Up: rates.Up, Down: rates.Down, At: at}, nil
 		},
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "get_user_traffic",
-		Description: "查询按用户名/入站持久化累计的上下行流量（面板重启不丢失）",
+		Description: "查询按入站用户统计的持久化上下行累计流量（含所属订阅用户、入站名、协议及零流量用户，面板重启不丢失）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
-			return a.trafficByTag()
+			return a.trafficRows()
 		},
 	})
 }

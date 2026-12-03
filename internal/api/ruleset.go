@@ -221,6 +221,22 @@ func (a *API) createRuleSet(req ruleSetReq) (db.RuleSet, error) {
 	return set, nil
 }
 
+// ruleSetErr 带 HTTP 状态码的业务错误，供 REST handler 精确映射 404/400/500，同时给 AI 工具返回可读文案。
+type ruleSetErr struct {
+	status int
+	msg    string
+}
+
+func (e *ruleSetErr) Error() string { return e.msg }
+
+func failRuleSetErr(c *gin.Context, err error) {
+	if se, ok := errors.AsType[*ruleSetErr](err); ok {
+		Fail(c, se.status, se.msg)
+		return
+	}
+	Fail(c, http.StatusInternalServerError, err.Error())
+}
+
 // HandleRuleSetUpdate PUT /api/rule-sets/:id 更新规则集名称/说明（重命名同步改引用无需处理，引用按 ID）。
 func (a *API) HandleRuleSetUpdate(c *gin.Context) {
 	id, ok := idParam(c)
@@ -232,36 +248,40 @@ func (a *API) HandleRuleSetUpdate(c *gin.Context) {
 		Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
+	if err := a.updateRuleSet(id, req); err != nil {
+		failRuleSetErr(c, err)
+		return
+	}
+	// 规则集名称是内核规则集 tag，被规则引用时必须重建
+	a.applyThenOK(c, gin.H{"updated": id})
+}
+
+// updateRuleSet 按 ID 更新规则集名称与说明。
+func (a *API) updateRuleSet(id uint, req ruleSetReq) error {
 	var set db.RuleSet
 	if err := a.db.First(&set, id).Error; err != nil {
-		Fail(c, http.StatusNotFound, "规则集不存在")
-		return
+		return &ruleSetErr{http.StatusNotFound, "规则集不存在"}
 	}
 	updates := map[string]any{"description": strings.TrimSpace(req.Description)}
 	if name := strings.TrimSpace(req.Name); name != "" && name != set.Name {
 		// 与创建同口径先挡住内置名：内置默认源按名字补齐，被冒名后该内置规则集永远补不回来
 		if isBuiltinRuleSetName(name) {
-			Fail(c, http.StatusBadRequest, "规则集 "+name+" 为内置名称，不可使用")
-			return
+			return &ruleSetErr{http.StatusBadRequest, "规则集 " + name + " 为内置名称，不可使用"}
 		}
 		if !validTag(name) {
-			Fail(c, http.StatusBadRequest, "名称只能包含字母、数字、下划线、点与短横线: "+name)
-			return
+			return &ruleSetErr{http.StatusBadRequest, "名称只能包含字母、数字、下划线、点与短横线: " + name}
 		}
 		var dup int64
 		a.db.Model(&db.RuleSet{}).Where("name = ? AND id <> ?", name, id).Count(&dup)
 		if dup > 0 {
-			Fail(c, http.StatusBadRequest, "规则集 "+name+" 已存在")
-			return
+			return &ruleSetErr{http.StatusBadRequest, "规则集 " + name + " 已存在"}
 		}
 		updates["name"] = name
 	}
 	if err := a.db.Model(&set).Updates(updates).Error; err != nil {
-		Fail(c, http.StatusInternalServerError, "保存规则集失败: "+err.Error())
-		return
+		return &ruleSetErr{http.StatusInternalServerError, "保存规则集失败: " + err.Error()}
 	}
-	// 规则集名称是内核规则集 tag，被规则引用时必须重建
-	a.applyThenOK(c, gin.H{"updated": id})
+	return nil
 }
 
 // HandleRuleSetDelete DELETE /api/rule-sets/:id 删除规则集（内置或有规则引用时拒绝）。
@@ -270,23 +290,28 @@ func (a *API) HandleRuleSetDelete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var set db.RuleSet
-	if err := a.db.First(&set, id).Error; err != nil {
-		Fail(c, http.StatusNotFound, "规则集不存在")
+	if err := a.deleteRuleSet(id); err != nil {
+		failRuleSetErr(c, err)
 		return
 	}
+	a.applyThenOK(c, deletedResp{Deleted: id})
+}
+
+// deleteRuleSet 按 ID 删除规则集（内置或仍被规则引用时拒绝）。
+func (a *API) deleteRuleSet(id uint) error {
+	var set db.RuleSet
+	if err := a.db.First(&set, id).Error; err != nil {
+		return &ruleSetErr{http.StatusNotFound, "规则集不存在"}
+	}
 	if set.Builtin {
-		Fail(c, http.StatusBadRequest, "内置规则集不可删除，可切换其内容项来源")
-		return
+		return &ruleSetErr{http.StatusBadRequest, "内置规则集不可删除，可切换其内容项来源"}
 	}
 	used, err := a.ruleSetUsage()
 	if err != nil {
-		Fail(c, http.StatusInternalServerError, "查询引用失败: "+err.Error())
-		return
+		return &ruleSetErr{http.StatusInternalServerError, "查询引用失败: " + err.Error()}
 	}
 	if used[id] > 0 {
-		Fail(c, http.StatusBadRequest, fmt.Sprintf("该规则集被 %d 条规则引用，请先修改或删除这些规则", used[id]))
-		return
+		return &ruleSetErr{http.StatusBadRequest, fmt.Sprintf("该规则集被 %d 条规则引用，请先修改或删除这些规则", used[id])}
 	}
 	if err := a.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("rule_set_id = ?", id).Delete(&db.RuleSetItem{}).Error; err != nil {
@@ -294,10 +319,9 @@ func (a *API) HandleRuleSetDelete(c *gin.Context) {
 		}
 		return tx.Delete(&db.RuleSet{}, id).Error
 	}); err != nil {
-		Fail(c, http.StatusInternalServerError, "删除规则集失败: "+err.Error())
-		return
+		return &ruleSetErr{http.StatusInternalServerError, "删除规则集失败: " + err.Error()}
 	}
-	a.applyThenOK(c, deletedResp{Deleted: id})
+	return nil
 }
 
 // HandleRuleSetItemsList GET /api/rule-sets/:id/items 规则集内容项列表。
@@ -338,19 +362,27 @@ func (a *API) HandleRuleSetItemCreate(c *gin.Context) {
 		Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
-	var set db.RuleSet
-	if err := a.db.First(&set, id).Error; err != nil {
-		Fail(c, http.StatusNotFound, "规则集不存在")
+	view, err := a.createRuleSetItem(id, req)
+	if err != nil {
+		failRuleSetErr(c, err)
 		return
 	}
-	item := db.RuleSetItem{RuleSetID: id}
+	a.applyThenOK(c, view)
+}
+
+// createRuleSetItem 为规则集新增内容项；Enabled 为 true 时同事务停用同规则集其它内容项。
+func (a *API) createRuleSetItem(setID uint, req ruleSetItemReq) (ruleSetItemView, error) {
+	var set db.RuleSet
+	if err := a.db.First(&set, setID).Error; err != nil {
+		return ruleSetItemView{}, &ruleSetErr{http.StatusNotFound, "规则集不存在"}
+	}
+	item := db.RuleSetItem{RuleSetID: setID}
 	if err := a.applyRuleSetItem(&item, req); err != nil {
-		Fail(c, http.StatusBadRequest, err.Error())
-		return
+		return ruleSetItemView{}, &ruleSetErr{http.StatusBadRequest, err.Error()}
 	}
 	err := a.db.Transaction(func(tx *gorm.DB) error {
 		if item.Enabled {
-			if err := tx.Model(&db.RuleSetItem{}).Where("rule_set_id = ?", id).
+			if err := tx.Model(&db.RuleSetItem{}).Where("rule_set_id = ?", setID).
 				Update("enabled", false).Error; err != nil {
 				return err
 			}
@@ -358,10 +390,9 @@ func (a *API) HandleRuleSetItemCreate(c *gin.Context) {
 		return tx.Create(&item).Error
 	})
 	if err != nil {
-		Fail(c, http.StatusInternalServerError, "创建内容项失败: "+err.Error())
-		return
+		return ruleSetItemView{}, &ruleSetErr{http.StatusInternalServerError, "创建内容项失败: " + err.Error()}
 	}
-	a.applyThenOK(c, ruleSetItemViewOf(item))
+	return ruleSetItemViewOf(item), nil
 }
 
 // HandleRuleSetItemUpdate PUT /api/rule-sets/items/:itemId 更新内容项（含切换启用）。
@@ -375,14 +406,22 @@ func (a *API) HandleRuleSetItemUpdate(c *gin.Context) {
 		Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
-	var item db.RuleSetItem
-	if err := a.db.First(&item, itemID).Error; err != nil {
-		Fail(c, http.StatusNotFound, "内容项不存在")
+	view, err := a.updateRuleSetItem(itemID, req)
+	if err != nil {
+		failRuleSetErr(c, err)
 		return
 	}
+	a.applyThenOK(c, view)
+}
+
+// updateRuleSetItem 按 ID 更新内容项；Enabled 为 true 时同事务停用同规则集其它内容项。
+func (a *API) updateRuleSetItem(itemID uint, req ruleSetItemReq) (ruleSetItemView, error) {
+	var item db.RuleSetItem
+	if err := a.db.First(&item, itemID).Error; err != nil {
+		return ruleSetItemView{}, &ruleSetErr{http.StatusNotFound, "内容项不存在"}
+	}
 	if err := a.applyRuleSetItem(&item, req); err != nil {
-		Fail(c, http.StatusBadRequest, err.Error())
-		return
+		return ruleSetItemView{}, &ruleSetErr{http.StatusBadRequest, err.Error()}
 	}
 	err := a.db.Transaction(func(tx *gorm.DB) error {
 		if item.Enabled {
@@ -395,10 +434,9 @@ func (a *API) HandleRuleSetItemUpdate(c *gin.Context) {
 		return tx.Save(&item).Error
 	})
 	if err != nil {
-		Fail(c, http.StatusInternalServerError, "保存内容项失败: "+err.Error())
-		return
+		return ruleSetItemView{}, &ruleSetErr{http.StatusInternalServerError, "保存内容项失败: " + err.Error()}
 	}
-	a.applyThenOK(c, ruleSetItemViewOf(item))
+	return ruleSetItemViewOf(item), nil
 }
 
 // HandleRuleSetItemDelete DELETE /api/rule-sets/items/:itemId 删除内容项（至少保留一条）。
@@ -407,20 +445,26 @@ func (a *API) HandleRuleSetItemDelete(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if err := a.deleteRuleSetItem(itemID); err != nil {
+		failRuleSetErr(c, err)
+		return
+	}
+	a.applyThenOK(c, deletedResp{Deleted: itemID})
+}
+
+// deleteRuleSetItem 按 ID 删除内容项（至少保留一条，删掉启用项时补启最早含 singBoxUrl 的项）。
+func (a *API) deleteRuleSetItem(itemID uint) error {
 	var item db.RuleSetItem
 	if err := a.db.First(&item, itemID).Error; err != nil {
-		Fail(c, http.StatusNotFound, "内容项不存在")
-		return
+		return &ruleSetErr{http.StatusNotFound, "内容项不存在"}
 	}
 	var total int64
 	a.db.Model(&db.RuleSetItem{}).Where("rule_set_id = ?", item.RuleSetID).Count(&total)
 	if total <= 1 {
-		Fail(c, http.StatusBadRequest, "每个规则集至少保留一条内容项")
-		return
+		return &ruleSetErr{http.StatusBadRequest, "每个规则集至少保留一条内容项"}
 	}
 	if err := a.db.Delete(&db.RuleSetItem{}, itemID).Error; err != nil {
-		Fail(c, http.StatusInternalServerError, "删除内容项失败: "+err.Error())
-		return
+		return &ruleSetErr{http.StatusInternalServerError, "删除内容项失败: " + err.Error()}
 	}
 	// 删掉的是启用项时，把最早的一条补为启用；必须挑有 sing-box 源的那条，
 	// 否则会被提升出一条服务端无法加载的规则集（空 URL 直接让内核起不来）
@@ -428,18 +472,16 @@ func (a *API) HandleRuleSetItemDelete(c *gin.Context) {
 		var candidates []db.RuleSetItem
 		if err := a.db.Where("rule_set_id = ? AND sing_box_url <> ?", item.RuleSetID, "").
 			Order("id").Find(&candidates).Error; err != nil {
-			Fail(c, http.StatusInternalServerError, "查询内容项失败: "+err.Error())
-			return
+			return &ruleSetErr{http.StatusInternalServerError, "查询内容项失败: " + err.Error()}
 		}
 		if len(candidates) > 0 {
 			if err := a.db.Model(&db.RuleSetItem{}).Where("id = ?", candidates[0].ID).
 				Update("enabled", true).Error; err != nil {
-				Fail(c, http.StatusInternalServerError, "切换启用内容项失败: "+err.Error())
-				return
+				return &ruleSetErr{http.StatusInternalServerError, "切换启用内容项失败: " + err.Error()}
 			}
 		}
 	}
-	a.applyThenOK(c, deletedResp{Deleted: itemID})
+	return nil
 }
 
 // applyRuleSetItem 把请求字段应用到内容项并校验地址与行为。
@@ -496,7 +538,7 @@ func (a *API) ruleSetSourceOf(setID uint) (*singbox.RuleSetSource, error) {
 
 // ---------- 规则集 AI 工具 ----------
 
-// registerRuleSetAITools 注册规则集相关的查询 AI 工具。
+// registerRuleSetAITools 注册规则集与内容项相关的查询与写操作 AI 工具。
 func (a *API) registerRuleSetAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_rule_sets",
@@ -504,6 +546,129 @@ func (a *API) registerRuleSetAITools() {
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
 			return a.ruleSetViews()
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:        "create_rule_set",
+		Description: "创建自定义规则集（不能与内置规则集同名；创建后需调用 create_rule_set_item 添加至少一条源地址内容项）",
+		Parameters: toolParams(map[string]any{
+			"name":        toolProp("string", "规则集 tag（字母/数字/下划线/点/短横线）"),
+			"description": toolProp("string", "规则集说明"),
+		}, "name"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var req ruleSetReq
+			if err := decodeToolArgs(args, &req); err != nil {
+				return nil, err
+			}
+			set, err := a.createRuleSet(req)
+			if err != nil {
+				return nil, err
+			}
+			return ruleSetView{RuleSet: set, Items: []ruleSetItemView{}}, nil
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:        "update_rule_set",
+		Description: "按 ID 更新规则集名称与说明（不可重命名为内置规则集名称；名称即内核规则集 tag，保存后立即热应用）",
+		Parameters: toolParams(map[string]any{
+			"id":          toolProp("integer", "规则集 ID"),
+			"name":        toolProp("string", "规则集 tag"),
+			"description": toolProp("string", "规则集说明"),
+		}, "id"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var req ruleSetReq
+			var arg idArg
+			if err := decodeToolArgs(args, &req); err != nil {
+				return nil, err
+			}
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			if err := a.updateRuleSet(arg.ID, req); err != nil {
+				return nil, err
+			}
+			return gin.H{"updated": arg.ID}, nil
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:         "delete_rule_set",
+		Description:  "按 ID 删除自定义规则集（内置规则集或仍被路由规则引用的规则集不可删除）",
+		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "规则集 ID")}, "id"),
+		NeedsConfirm: true,
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var arg idArg
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			if err := a.deleteRuleSet(arg.ID); err != nil {
+				return nil, err
+			}
+			return deletedResp{Deleted: arg.ID}, nil
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:        "create_rule_set_item",
+		Description: "为规则集新增内容项（一个规则集只启用一条内容项；enabled=true 时会自动停用同规则集其它项，且启用项必须填写 singBoxUrl(.srs) 以供服务端内核加载）",
+		Parameters: toolParams(map[string]any{
+			"ruleSetId":      toolProp("integer", "规则集 ID"),
+			"remark":         toolProp("string", "备注（如镜像源名称）"),
+			"singBoxUrl":     toolProp("string", "sing-box 规则集源 URL（.srs，启用项必填）"),
+			"mihomoUrl":      toolProp("string", "mihomo 规则集源 URL（.mrs / .yaml）"),
+			"mihomoBehavior": toolProp("string", "mihomo 行为（缺省 domain）", mihomoBehaviors...),
+			"enabled":        toolProp("boolean", "是否立即启用该内容项"),
+		}, "ruleSetId"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var arg struct {
+				RuleSetID uint `json:"ruleSetId"`
+			}
+			var req ruleSetItemReq
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			if err := decodeToolArgs(args, &req); err != nil {
+				return nil, err
+			}
+			return a.createRuleSetItem(arg.RuleSetID, req)
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name: "update_rule_set_item",
+		Description: "按内容项 ID 更新规则集内容项（整块替换：修改前请先调用 list_rule_sets 保留原 remark、singBoxUrl、mihomoUrl、mihomoBehavior 与 enabled；" +
+			"enabled=true 时自动停用同规则集其它项，且启用项必须含 singBoxUrl）",
+		Parameters: toolParams(map[string]any{
+			"id":             toolProp("integer", "内容项 ID"),
+			"remark":         toolProp("string", "备注"),
+			"singBoxUrl":     toolProp("string", "sing-box 规则集源 URL"),
+			"mihomoUrl":      toolProp("string", "mihomo 规则集源 URL"),
+			"mihomoBehavior": toolProp("string", "mihomo 行为", mihomoBehaviors...),
+			"enabled":        toolProp("boolean", "是否启用该内容项"),
+		}, "id"),
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var arg idArg
+			var req ruleSetItemReq
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			if err := decodeToolArgs(args, &req); err != nil {
+				return nil, err
+			}
+			return a.updateRuleSetItem(arg.ID, req)
+		},
+	})
+	a.registerModify(ai.Tool{
+		Name:         "delete_rule_set_item",
+		Description:  "按内容项 ID 删除规则集内容项（每个规则集至少保留一条；删掉启用项时会自动补启最早含 singBoxUrl 的项）",
+		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "内容项 ID")}, "id"),
+		NeedsConfirm: true,
+		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
+			var arg idArg
+			if err := decodeToolArgs(args, &arg); err != nil {
+				return nil, err
+			}
+			if err := a.deleteRuleSetItem(arg.ID); err != nil {
+				return nil, err
+			}
+			return deletedResp{Deleted: arg.ID}, nil
 		},
 	})
 }

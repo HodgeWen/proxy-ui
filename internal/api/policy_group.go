@@ -422,12 +422,14 @@ func (a *API) registerGroupAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name:        "create_policy_group",
-		Description: "创建策略组（生成 sing-box selector/urltest 出站）；members 为成员出站 tag 按顺序生效",
+		Name: "create_policy_group",
+		Description: "创建策略组（生成 sing-box selector/urltest 出站）；members 为成员出站 tag 按顺序生效。" +
+			"注意：auto/failover 模式不要混入 direct（直连延迟最低会夺走整组）；无自定义出站时服务端成员可写 [\"direct\"]（订阅下发会自动替换为该用户的节点）；组名不可与出站同名，组间不可循环引用",
 		Parameters: toolParams(map[string]any{
 			"name":    toolProp("string", "策略组名称（供规则与兜底出站引用）"),
 			"mode":    toolProp("string", "模式：failover 故障转移 / fixed 固定代理 / auto 自动选择", singbox.SupportedGroupModes...),
 			"members": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "成员出站 tag 列表"},
+			"enabled": toolProp("boolean", "是否启用，缺省 true"),
 		}, "name", "mode"),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
 			var req groupReq

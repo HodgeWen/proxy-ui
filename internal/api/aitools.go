@@ -85,10 +85,13 @@ func (a *API) registerAITools() {
 	a.registerOutboundAITools()
 	a.registerRuleSetAITools()
 	a.registerRuleAITools()
+	a.registerTemplateAITools()
 	a.registerGroupAITools()
 	a.registerTokenAITools()
 	a.registerDNSAITools()
 	a.registerStatsAITools()
+	a.registerPanelAITools()
+	a.registerGuideAITools()
 }
 
 // registerModify 注册写操作工具：执行成功后立即热应用内核（保存即生效）。

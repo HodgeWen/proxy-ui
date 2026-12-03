@@ -565,7 +565,7 @@ func TestHysteria2Bandwidth(t *testing.T) {
 				t.Errorf("ignore_client_bandwidth 写入 %v, want %v", ignored, tt.cfg.IgnoreClientBandwidth)
 			}
 
-			warnings := InboundWarnings(ProtoHysteria2, tt.cfg)
+			warnings := InboundWarnings(ProtoHysteria2, tt.cfg, 0)
 			if tt.wantWarn == "" {
 				if len(warnings) != 0 {
 					t.Errorf("不应有警示: %v", warnings)
@@ -580,25 +580,25 @@ func TestHysteria2Bandwidth(t *testing.T) {
 // TestInboundWarnings 弱配置警示（不阻断保存）。
 func TestInboundWarnings(t *testing.T) {
 	// 明文 VLESS
-	if list := InboundWarnings(ProtoVLESS, &VLESSConfig{}); len(list) == 0 {
+	if list := InboundWarnings(ProtoVLESS, &VLESSConfig{}, 0); len(list) == 0 {
 		t.Error("未启用 Reality/TLS 的 VLESS 应给出警示")
 	}
 	// Reality + TLS 均启用时无警示
 	ok := &VLESSConfig{Reality: RealityConfig{Enabled: true}, TLS: TLSConfig{Enabled: true}}
-	if list := InboundWarnings(ProtoVLESS, ok); len(list) != 0 {
+	if list := InboundWarnings(ProtoVLESS, ok, 0); len(list) != 0 {
 		t.Errorf("Reality 与 TLS 均启用不应有警示: %v", list)
 	}
 	// Reality 启用但 TLS 关闭：提示实际会强制启用 TLS，且不得报缺少证书
-	if list := InboundWarnings(ProtoVLESS, &VLESSConfig{Reality: RealityConfig{Enabled: true}}); !containsSubstring(list, "强制启用 TLS") {
+	if list := InboundWarnings(ProtoVLESS, &VLESSConfig{Reality: RealityConfig{Enabled: true}}, 0); !containsSubstring(list, "强制启用 TLS") {
 		t.Errorf("Reality 启用而 TLS 关闭应提示强制启用 TLS: %v", list)
 	}
 	// QUIC 协议 ALPN 不含 h3
 	hy2 := &Hysteria2Config{TLS: TLSConfig{Enabled: true, CertMode: CertModeManaged, CertID: 1, ALPN: []string{"h2"}}}
-	if list := InboundWarnings(ProtoHysteria2, hy2); !containsSubstring(list, "h3") {
+	if list := InboundWarnings(ProtoHysteria2, hy2, 0); !containsSubstring(list, "h3") {
 		t.Errorf("ALPN 不含 h3 应给出警示: %v", list)
 	}
 	// TLS 开启但未配置证书
-	found := containsSubstring(InboundWarnings(ProtoTUIC, &TUICConfig{TLS: TLSConfig{Enabled: true}}), "证书")
+	found := containsSubstring(InboundWarnings(ProtoTUIC, &TUICConfig{TLS: TLSConfig{Enabled: true}}, 0), "证书")
 	if !found {
 		t.Error("TLS 已启用但缺证书应给出警示")
 	}
@@ -918,16 +918,16 @@ func TestParseInboundConfigPreservesStored(t *testing.T) {
 func TestInboundWarningsAdvanced(t *testing.T) {
 	// ECH 启用但无密钥
 	ech := &TrojanConfig{TLS: TLSConfig{Enabled: true, CertMode: CertModeManaged, CertID: 1, ECH: ECHConfig{Enabled: true}}}
-	if list := InboundWarnings(ProtoTrojan, ech); !containsSubstring(list, "ECH") {
+	if list := InboundWarnings(ProtoTrojan, ech, 0); !containsSubstring(list, "ECH") {
 		t.Errorf("ECH 缺密钥应给出警示: %v", list)
 	}
 	// TLS 版本非法 / 倒挂
 	bad := &TrojanConfig{TLS: TLSConfig{Enabled: true, CertMode: CertModeManaged, CertID: 1, MinVersion: "1.3", MaxVersion: "1.2"}}
-	if list := InboundWarnings(ProtoTrojan, bad); !containsSubstring(list, "最低版本高于最高版本") {
+	if list := InboundWarnings(ProtoTrojan, bad, 0); !containsSubstring(list, "最低版本高于最高版本") {
 		t.Errorf("TLS 版本倒挂应给出警示: %v", list)
 	}
 	invalid := &TrojanConfig{TLS: TLSConfig{Enabled: true, CertMode: CertModeManaged, CertID: 1, MinVersion: "2.0"}}
-	if list := InboundWarnings(ProtoTrojan, invalid); !containsSubstring(list, "合法值") {
+	if list := InboundWarnings(ProtoTrojan, invalid, 0); !containsSubstring(list, "合法值") {
 		t.Errorf("非法 TLS 版本应给出警示: %v", list)
 	}
 	// 协议不支持多路复用却开启了
@@ -935,7 +935,7 @@ func TestInboundWarningsAdvanced(t *testing.T) {
 		TLS:           TLSConfig{Enabled: true, CertMode: CertModeManaged, CertID: 1},
 		ConnectConfig: ConnectConfig{Multiplex: MultiplexConfig{Enabled: true}},
 	}
-	if list := InboundWarnings(ProtoAnyTLS, unsupported); !containsSubstring(list, "多路复用") {
+	if list := InboundWarnings(ProtoAnyTLS, unsupported, 0); !containsSubstring(list, "多路复用") {
 		t.Errorf("不支持多路复用的协议开启多路复用应给出警示: %v", list)
 	}
 	// 支持多路复用的协议不警示
@@ -943,7 +943,7 @@ func TestInboundWarningsAdvanced(t *testing.T) {
 		TLS:           TLSConfig{Enabled: true, CertMode: CertModeManaged, CertID: 1},
 		ConnectConfig: ConnectConfig{Multiplex: MultiplexConfig{Enabled: true}},
 	}
-	if list := InboundWarnings(ProtoTrojan, supported); len(list) != 0 {
+	if list := InboundWarnings(ProtoTrojan, supported, 0); len(list) != 0 {
 		t.Errorf("支持多路复用的协议不应警示: %v", list)
 	}
 	// masquerade 目录不存在
@@ -951,16 +951,16 @@ func TestInboundWarningsAdvanced(t *testing.T) {
 		Masquerade: MasqueradeConfig{Type: MasqueradeFile, Directory: "/nonexistent-masquerade-dir"},
 		TLS:        TLSConfig{Enabled: true, CertMode: CertModeManaged, CertID: 1, ALPN: []string{"h3"}},
 	}
-	if list := InboundWarnings(ProtoHysteria2, hy2); !containsSubstring(list, "masquerade 目录") {
+	if list := InboundWarnings(ProtoHysteria2, hy2, 0); !containsSubstring(list, "masquerade 目录") {
 		t.Errorf("masquerade 目录不存在应给出警示: %v", list)
 	}
 	hy2.Masquerade = MasqueradeConfig{Type: MasqueradeProxy, ProxyURL: "ftp://example.com"}
-	if list := InboundWarnings(ProtoHysteria2, hy2); !containsSubstring(list, "http") {
+	if list := InboundWarnings(ProtoHysteria2, hy2, 0); !containsSubstring(list, "http") {
 		t.Errorf("masquerade 反代 URL scheme 非法应给出警示: %v", list)
 	}
 	// Shadowsocks network 非法
 	ss := &ShadowsocksConfig{Method: "2022-blake3-aes-128-gcm", Network: "tcp,udp"}
-	if list := InboundWarnings(ProtoShadowsocks, ss); !containsSubstring(list, "network") && !containsSubstring(list, "网络") {
+	if list := InboundWarnings(ProtoShadowsocks, ss, 0); !containsSubstring(list, "network") && !containsSubstring(list, "网络") {
 		t.Errorf("非法 network 应给出警示: %v", list)
 	}
 	// TUIC 心跳间隔非法
@@ -968,7 +968,7 @@ func TestInboundWarningsAdvanced(t *testing.T) {
 		Heartbeat: "10 秒",
 		TLS:       TLSConfig{Enabled: true, CertMode: CertModeManaged, CertID: 1, ALPN: []string{"h3"}},
 	}
-	if list := InboundWarnings(ProtoTUIC, tuicBeat); !containsSubstring(list, "心跳间隔") {
+	if list := InboundWarnings(ProtoTUIC, tuicBeat, 0); !containsSubstring(list, "心跳间隔") {
 		t.Errorf("非法心跳间隔应给出警示: %v", list)
 	}
 }
@@ -994,7 +994,7 @@ func TestVLESSRealityECH(t *testing.T) {
 		t.Errorf("Reality 段应存在: %v", tls)
 	}
 	// Reality + ECH 并存时以 Reality 优先
-	if list := InboundWarnings(ProtoVLESS, cfg); !containsSubstring(list, "ECH") {
+	if list := InboundWarnings(ProtoVLESS, cfg, 0); !containsSubstring(list, "ECH") {
 		t.Errorf("Reality + ECH 应给出警示: %v", list)
 	}
 }
