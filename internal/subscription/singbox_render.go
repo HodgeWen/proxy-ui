@@ -2,8 +2,6 @@ package subscription
 
 import (
 	"fmt"
-	"net"
-	"strings"
 
 	"proxy-ui/internal/singbox"
 )
@@ -115,28 +113,8 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 			ruleTargets[r.Server] = true
 		}
 	}
-	usedTags := make(map[string]bool, len(d.Servers))
-	directTag := ""
-	for _, s := range d.Servers {
-		usedTags[s.Tag] = true
-		if directTag != "" || s.Detour != "" {
-			continue
-		}
-		// 直连默认解析器必须能无需自身再做域名解析：local 或纯 IP 地址的 udp/tcp
-		if s.Type == singbox.DNSTypeLocal ||
-			((s.Type == singbox.DNSTypeUDP || s.Type == singbox.DNSTypeTCP) &&
-				net.ParseIP(strings.Trim(s.Server, "[]")) != nil) {
-			directTag = s.Tag
-		}
-	}
+	directTag, needSyntheticLocal := d.DirectResolver()
 	rawServers, _ := base["servers"].([]map[string]any)
-	needSyntheticLocal := directTag == ""
-	if needSyntheticLocal {
-		directTag = "dns-local"
-		for usedTags[directTag] {
-			directTag += "-fallback"
-		}
-	}
 	for i, s := range d.Servers {
 		if i >= len(rawServers) {
 			break
@@ -152,7 +130,7 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 			entry["detour"] = proxyGroup
 		}
 		if s.Tag != directTag && s.Type != singbox.DNSTypeLocal && s.Server != "" &&
-			net.ParseIP(strings.Trim(s.Server, "[]")) == nil {
+			!singbox.IsIPAddr(s.Server) {
 			entry["domain_resolver"] = directTag
 		}
 	}

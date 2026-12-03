@@ -1,6 +1,10 @@
 package singbox
 
-import "slices"
+import (
+	"net/netip"
+	"slices"
+	"strings"
+)
 
 // DNS 配置：面板侧（服务端 route/dns 段）与客户端订阅共用同一份结构。
 //
@@ -174,15 +178,79 @@ func (d *DNSConfig) Validate() error {
 	return nil
 }
 
-// ResolverTag 返回用于默认域名解析的服务器 tag（final 优先，否则首个服务器）；未启用返回空。
-func (d *DNSConfig) ResolverTag() string {
+// DirectResolver 返回可用于 route.default_domain_resolver 与域名型 DNS 解析的直连服务器 tag：
+// 优先选取无 detour 的 local 或纯 IP 明文 UDP/TCP 服务器；均不满足时返回不与现有服务器冲突的
+// 合成 local tag（synthetic=true，调用方需在 dns.servers 末尾追加该 local 服务器）。
+// 未启用 DNS 或无服务器时返回空串。
+func (d *DNSConfig) DirectResolver() (tag string, synthetic bool) {
 	if d == nil || !d.Enabled || len(d.Servers) == 0 {
-		return ""
+		return "", false
 	}
-	if d.Final != "" {
-		return d.Final
+	usedTags := make(map[string]bool, len(d.Servers))
+	for _, s := range d.Servers {
+		usedTags[s.Tag] = true
+		if tag != "" || s.Detour != "" {
+			continue
+		}
+		// 直连默认解析器必须能无需自身再做域名解析：local 或纯 IP 地址的 udp/tcp
+		if s.Type == DNSTypeLocal ||
+			((s.Type == DNSTypeUDP || s.Type == DNSTypeTCP) && IsIPAddr(s.Server)) {
+			tag = s.Tag
+		}
 	}
-	return d.Servers[0].Tag
+	if tag != "" {
+		return tag, false
+	}
+	tag = "dns-local"
+	for usedTags[tag] {
+		tag += "-fallback"
+	}
+	return tag, true
+}
+
+// serverJSON 渲染服务端内核使用的 dns 段，同时返回直连默认解析器 tag 与是否需要借助
+// 路由 action: resolve 让直连出站目标走 dns.rules / dns.final。
+//
+// sing-box 1.14 的远程 DNS transport 强制 DirectResolver，无 detour 的域名型 DNS 服务器必须显式
+// 补齐 domain_resolver，否则内核启动会报 missing domain resolver；带 detour 的域名型 DNS 则交由
+// detour 指向的上游代理远端解析。
+func (d *DNSConfig) serverJSON() (dns map[string]any, directTag string, needRouteResolve bool) {
+	base := d.JSON()
+	if base == nil {
+		return nil, "", false
+	}
+	directTag, synthetic := d.DirectResolver()
+	rawServers, _ := base["servers"].([]map[string]any)
+	for i, s := range d.Servers {
+		if i >= len(rawServers) {
+			break
+		}
+		if s.Tag != directTag && s.Type != DNSTypeLocal && s.Server != "" &&
+			s.Detour == "" && !IsIPAddr(s.Server) {
+			rawServers[i]["domain_resolver"] = directTag
+		}
+	}
+	if synthetic {
+		rawServers = append(rawServers, map[string]any{"type": DNSTypeLocal, "tag": directTag})
+	}
+	base["servers"] = rawServers
+
+	effectiveFinal := d.Final
+	if effectiveFinal == "" {
+		effectiveFinal = d.Servers[0].Tag
+	}
+	rawRules, _ := base["rules"].([]map[string]any)
+	needRouteResolve = len(rawRules) > 0 || effectiveFinal != directTag
+	return base, directTag, needRouteResolve
+}
+
+// IsIPAddr 判断地址串（允许单层 IPv6 方括号包裹）是否为纯 IP 字面量。
+func IsIPAddr(server string) bool {
+	if strings.HasPrefix(server, "[") && strings.HasSuffix(server, "]") {
+		server = server[1 : len(server)-1]
+	}
+	_, err := netip.ParseAddr(server)
+	return err == nil
 }
 
 // JSON 渲染为内核 dns 段（未启用返回 nil）。

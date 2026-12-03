@@ -154,26 +154,71 @@ func TestDNSJSON(t *testing.T) {
 	}
 }
 
-// TestDNSResolverTag 默认解析器 tag 取值规则。
-func TestDNSResolverTag(t *testing.T) {
-	if got := (*DNSConfig)(nil).ResolverTag(); got != "" {
-		t.Errorf("nil 配置的 ResolverTag 应为空, got %q", got)
+// TestDNSDirectResolver 直连默认解析器选取规则：优先无 detour 的 local 或纯 IP UDP/TCP，
+// 否则合成不冲突的 dns-local。
+func TestDNSDirectResolver(t *testing.T) {
+	tests := []struct {
+		name          string
+		cfg           *DNSConfig
+		wantTag       string
+		wantSynthetic bool
+	}{
+		{name: "nil 配置", cfg: nil},
+		{name: "未启用", cfg: &DNSConfig{Enabled: false, Servers: []DNSServer{{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5"}}}},
+		{name: "无服务器", cfg: &DNSConfig{Enabled: true}},
+		{
+			name:    "国内外分流选纯 IP UDP 而非 final DoH",
+			cfg:     DefaultDNSConfig(),
+			wantTag: "ali",
+		},
+		{
+			name: "跳过带 detour 的服务器",
+			cfg: &DNSConfig{
+				Enabled: true,
+				Servers: []DNSServer{
+					{Tag: "proxy-udp", Type: DNSTypeUDP, Server: "8.8.8.8", Detour: "hk"},
+					{Tag: "local-dns", Type: DNSTypeLocal},
+				},
+				Final: "proxy-udp",
+			},
+			wantTag: "local-dns",
+		},
+		{
+			name: "纯 DoH 合成 dns-local",
+			cfg: &DNSConfig{
+				Enabled: true,
+				Servers: []DNSServer{{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1"}},
+				Final:   "cf-doh",
+			},
+			wantTag:       "dns-local",
+			wantSynthetic: true,
+		},
+		{
+			name: "域名型 UDP 不自选为直连解析器",
+			cfg: &DNSConfig{
+				Enabled: true,
+				Servers: []DNSServer{{Tag: "dns-local", Type: DNSTypeUDP, Server: "dns.alidns.com"}},
+				Final:   "dns-local",
+			},
+			wantTag:       "dns-local-fallback",
+			wantSynthetic: true,
+		},
+		{
+			name: "纯 IPv6 字面量 TCP 可作为直连解析器",
+			cfg: &DNSConfig{
+				Enabled: true,
+				Servers: []DNSServer{{Tag: "v6-tcp", Type: DNSTypeTCP, Server: "[2400:3200::1]"}},
+			},
+			wantTag: "v6-tcp",
+		},
 	}
-	if got := (&DNSConfig{Enabled: false, Servers: []DNSServer{{Tag: "ali"}}, Final: "ali"}).ResolverTag(); got != "" {
-		t.Errorf("未启用时 ResolverTag 应为空, got %q", got)
-	}
-	if got := (&DNSConfig{Enabled: true}).ResolverTag(); got != "" {
-		t.Errorf("无服务器时 ResolverTag 应为空, got %q", got)
-	}
-	// 未指定 final 取首个服务器
-	cfg := &DNSConfig{Enabled: true, Servers: []DNSServer{{Tag: "first"}, {Tag: "second"}}}
-	if got := cfg.ResolverTag(); got != "first" {
-		t.Errorf("未指定 final 时应取首个服务器, got %q", got)
-	}
-	// 指定 final 优先
-	cfg.Final = "second"
-	if got := cfg.ResolverTag(); got != "second" {
-		t.Errorf("final 应优先, got %q", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotTag, gotSynth := tt.cfg.DirectResolver()
+			if gotTag != tt.wantTag || gotSynth != tt.wantSynthetic {
+				t.Errorf("DirectResolver() = (%q, %v), want (%q, %v)", gotTag, gotSynth, tt.wantTag, tt.wantSynthetic)
+			}
+		})
 	}
 }
 
@@ -186,8 +231,8 @@ func TestDefaultDNSConfig(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Errorf("默认 DNS 配置应通过校验: %v", err)
 	}
-	if cfg.ResolverTag() == "" {
-		t.Error("默认 DNS 配置应有解析器 tag")
+	if tag, synth := cfg.DirectResolver(); tag != "ali" || synth {
+		t.Errorf("默认 DNS 配置直连解析器 = (%q, %v), want (ali, false)", tag, synth)
 	}
 	if cfg.JSON() == nil {
 		t.Error("默认 DNS 配置应能渲染 dns 段")

@@ -38,7 +38,9 @@ type OutboundEntry struct {
 func BuildConfig(inbounds []InboundEntry, outbounds []OutboundEntry, routing *Routing, dns *DNSConfig) (Config, error) {
 	cfg := MinConfig()
 	cfg.Outbounds = nil // 出站全部由条目聚合，无 direct 出站时末尾补兜底
-	cfg.DNS = dns.JSON()
+	var directResolver string
+	var needRouteResolve bool
+	cfg.DNS, directResolver, needRouteResolve = dns.serverJSON()
 	// 统计服务只统计真正生效的入站与用户（与配置一致，避免读到残留计数器）
 	var statsInbounds, statsUsers []string
 	for _, e := range inbounds {
@@ -60,6 +62,7 @@ func BuildConfig(inbounds []InboundEntry, outbounds []OutboundEntry, routing *Ro
 	cfg.Experimental.V2RayAPI.Stats.Users = statsUsers
 
 	hasDirect := false
+	directOutbounds := map[string]bool{}
 	for _, e := range outbounds {
 		ob, err := outboundJSON(e)
 		if err != nil {
@@ -68,10 +71,16 @@ func BuildConfig(inbounds []InboundEntry, outbounds []OutboundEntry, routing *Ro
 		if e.Tag == "direct" {
 			hasDirect = true
 		}
+		if e.Type == "direct" {
+			directOutbounds[e.Tag] = true
+		}
 		cfg.Outbounds = append(cfg.Outbounds, ob)
 	}
+	if !hasDirect {
+		directOutbounds["direct"] = true
+	}
 	if routing != nil {
-		if err := applyRouting(&cfg, routing); err != nil {
+		if err := applyRouting(&cfg, routing, directOutbounds, needRouteResolve); err != nil {
 			return Config{}, err
 		}
 	}
@@ -79,18 +88,23 @@ func BuildConfig(inbounds []InboundEntry, outbounds []OutboundEntry, routing *Ro
 		// direct 兜底出站：无任何 direct 出站时补齐，供路由规则引用
 		cfg.Outbounds = append(cfg.Outbounds, map[string]any{"type": "direct", "tag": "direct"})
 	}
-	// 启用 DNS 时给 route.default_domain_resolver 兜底（sing-box 1.14 起出站域名解析依赖它）
-	if resolverTag := dns.ResolverTag(); resolverTag != "" {
+	// 启用 DNS 时将 route.default_domain_resolver 指向直连解析器（防止解析上游出站域名死锁），
+	// 若存在 DNS 分流规则或 dns.final 不同于默认直连解析器，再对走 direct 兜底的流量补 action: resolve，
+	// 避免 direct 出站跳过 dns.rules / dns.final 直接落回固定 transport。
+	if directResolver != "" {
 		if cfg.Route == nil {
 			cfg.Route = &RouteConfig{}
 		}
-		cfg.Route.DefaultDomainResolver = resolverTag
+		cfg.Route.DefaultDomainResolver = directResolver
+		if needRouteResolve && finalIsDirect(&cfg, directOutbounds) {
+			cfg.Route.Rules = append(cfg.Route.Rules, map[string]any{"action": "resolve"})
+		}
 	}
 	return cfg, nil
 }
 
 // applyRouting 把策略组出站与路由规则写入配置，校验出站引用与策略组循环引用。
-func applyRouting(cfg *Config, routing *Routing) error {
+func applyRouting(cfg *Config, routing *Routing, directOutbounds map[string]bool, needRouteResolve bool) error {
 	tags := map[string]bool{"direct": true} // direct 兜底视为始终可用
 	for _, ob := range cfg.Outbounds {
 		if tag, _ := ob["tag"].(string); tag != "" {
@@ -135,6 +149,9 @@ func applyRouting(cfg *Config, routing *Routing) error {
 		if err != nil {
 			return err
 		}
+		if needRouteResolve && directOutbounds[r.Outbound] && shouldPreResolve(r) {
+			route.Rules = append(route.Rules, resolveRuleFor(rule))
+		}
 		route.Rules = append(route.Rules, rule)
 		if refSet != nil && !seen[refSet.Tag] {
 			seen[refSet.Tag] = true
@@ -152,6 +169,42 @@ func applyRouting(cfg *Config, routing *Routing) error {
 		cfg.Route = route
 	}
 	return nil
+}
+
+// shouldPreResolve 判断直连路由规则是否需要在进入 direct 出站前触发 action: resolve：
+// IP 规则与纯 ipcidr 规则集在域名未解析前不会命中，无需重复前置 resolve。
+func shouldPreResolve(r RuleEntry) bool {
+	if r.MatchType == MatchIP {
+		return false
+	}
+	if r.MatchType == MatchRuleSet && r.RuleSet != nil && r.RuleSet.MihomoBehavior == "ipcidr" {
+		return false
+	}
+	return true
+}
+
+// resolveRuleFor 复制一条路由规则的匹配条件并改写动作为 resolve（走 dns.rules 与 dns.final）。
+func resolveRuleFor(rule map[string]any) map[string]any {
+	resolved := make(map[string]any, len(rule))
+	for k, v := range rule {
+		if k != "outbound" && k != "action" {
+			resolved[k] = v
+		}
+	}
+	resolved["action"] = "resolve"
+	return resolved
+}
+
+// finalIsDirect 判断未命中任何路由规则的兜底出站是否为 direct 类型出站。
+func finalIsDirect(cfg *Config, directOutbounds map[string]bool) bool {
+	if cfg.Route != nil && cfg.Route.Final != "" {
+		return directOutbounds[cfg.Route.Final]
+	}
+	if len(cfg.Outbounds) == 0 {
+		return false
+	}
+	firstTag, _ := cfg.Outbounds[0]["tag"].(string)
+	return directOutbounds[firstTag]
 }
 
 // FindGroupCycle 返回第一条策略组循环引用链（组名按引用顺序排列，末尾重复环上起点以闭合）；

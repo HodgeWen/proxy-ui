@@ -97,10 +97,24 @@ func TestBuildConfigNoRouteWithoutRules(t *testing.T) {
 	}
 }
 
-// TestBuildConfigDefaultDomainResolver 启用 DNS 时写入 route.default_domain_resolver。
+// mustBuildBox 离线调用 sing-box 1.14.4 box.New 做完整构建期校验（不启动、不监听端口、不下载远程规则集），
+// 可覆盖 missing domain resolver、route.rules 合法性与 default_domain_resolver 引用校验。
+// 清空 Experimental（含 V2RayAPI）保证无 with_v2ray_api 标签的 `go test ./...` 也能跑通 DNS/路由/出站校验。
+func mustBuildBox(t *testing.T, cfg Config) {
+	t.Helper()
+	cfg.Experimental = nil
+	inst, err := New(t.TempDir()).build(cfg)
+	if err != nil {
+		t.Fatalf("sing-box 内核构建校验失败: %v", err)
+	}
+	_ = inst.Close()
+}
+
+// TestBuildConfigDefaultDomainResolver 启用 DNS 时 route.default_domain_resolver 始终选直连解析器，
+// 域名型 DNS 补 domain_resolver，并按需对直连流量插入 action: resolve 使 dns.rules / dns.final 生效。
 func TestBuildConfigDefaultDomainResolver(t *testing.T) {
+	// 默认「国内外分流」：default_domain_resolver 选直连 ali（非 final cf-doh），无自定义出站时末尾补 resolve
 	dns := DefaultDNSConfig()
-	dns.Final = "cf-doh"
 	cfg, err := BuildConfig(nil, nil, nil, dns)
 	if err != nil {
 		t.Fatalf("聚合配置失败: %v", err)
@@ -111,22 +125,61 @@ func TestBuildConfigDefaultDomainResolver(t *testing.T) {
 	if cfg.Route == nil {
 		t.Fatal("启用 DNS 时应生成 route 段（承载 default_domain_resolver）")
 	}
-	if cfg.Route.DefaultDomainResolver != "cf-doh" {
-		t.Errorf("default_domain_resolver = %q, want cf-doh", cfg.Route.DefaultDomainResolver)
+	if cfg.Route.DefaultDomainResolver != "ali" {
+		t.Errorf("default_domain_resolver = %q, want ali", cfg.Route.DefaultDomainResolver)
 	}
+	if len(cfg.Route.Rules) != 1 || cfg.Route.Rules[0]["action"] != "resolve" {
+		t.Errorf("兜底为 direct 且存在 DNS 分流规则时应追加 action: resolve, got %v", cfg.Route.Rules)
+	}
+	mustBuildBox(t, cfg)
 
-	// 没有 final 时取首个服务器 tag
-	dns2 := DefaultDNSConfig()
-	dns2.Final = ""
-	cfg, err = BuildConfig(nil, nil, nil, dns2)
+	// 纯「本地 DNS」预设：无分流规则且 final == directResolver，无需多余 resolve 规则
+	localPreset := DNSPresets[0].Config
+	localPreset.Enabled = true
+	cfgLocal, err := BuildConfig(nil, nil, nil, &localPreset)
 	if err != nil {
-		t.Fatalf("聚合配置失败: %v", err)
+		t.Fatalf("本地 DNS 聚合失败: %v", err)
 	}
-	if cfg.Route == nil || cfg.Route.DefaultDomainResolver != dns2.Servers[0].Tag {
-		t.Errorf("未指定 final 时应用首个服务器 tag: %+v", cfg.Route)
+	if cfgLocal.Route == nil || cfgLocal.Route.DefaultDomainResolver != "local" {
+		t.Errorf("本地 DNS default_domain_resolver 不符: %+v", cfgLocal.Route)
 	}
+	if len(cfgLocal.Route.Rules) != 0 {
+		t.Errorf("无分流规则且 final 与直连解析器相同时不应插入 resolve: %v", cfgLocal.Route.Rules)
+	}
+	mustBuildBox(t, cfgLocal)
 
-	// DNS 关闭时不写 default_domain_resolver
+	// dns.Rules 仅含无条件空规则（被 rulesJSON 跳过）且 final == directResolver 时同样不应误插 resolve
+	emptyRuleDNS := &DNSConfig{
+		Enabled: true,
+		Servers: []DNSServer{{Tag: "local", Type: DNSTypeLocal}},
+		Rules:   []DNSRule{{Server: "local"}},
+		Final:   "local",
+	}
+	cfgEmptyRule, err := BuildConfig(nil, nil, nil, emptyRuleDNS)
+	if err != nil {
+		t.Fatalf("空条件 DNS 规则聚合失败: %v", err)
+	}
+	if len(cfgEmptyRule.Route.Rules) != 0 {
+		t.Errorf("无有效 DNS 规则且 final == directResolver 时不应插入 resolve: %v", cfgEmptyRule.Route.Rules)
+	}
+	mustBuildBox(t, cfgEmptyRule)
+
+	// 「全部 DoH」预设：自动合成 dns-local 作为 default_domain_resolver，同时末尾补 resolve 让 direct 流量仍走 cf-doh
+	remoteDoH := DNSPresets[2].Config
+	remoteDoH.Enabled = true
+	cfgDoH, err := BuildConfig(nil, nil, nil, &remoteDoH)
+	if err != nil {
+		t.Fatalf("全部 DoH 聚合失败: %v", err)
+	}
+	if cfgDoH.Route == nil || cfgDoH.Route.DefaultDomainResolver != "dns-local" {
+		t.Errorf("全部 DoH 应合成 dns-local 作 default_domain_resolver: %+v", cfgDoH.Route)
+	}
+	if len(cfgDoH.Route.Rules) != 1 || cfgDoH.Route.Rules[0]["action"] != "resolve" {
+		t.Errorf("全部 DoH 下 direct 兜底应补 action: resolve 让请求走 cf-doh: %v", cfgDoH.Route.Rules)
+	}
+	mustBuildBox(t, cfgDoH)
+
+	// DNS 关闭时不写 default_domain_resolver 也不插 resolve
 	cfg, err = BuildConfig(nil, nil, nil, &DNSConfig{Enabled: false, Servers: dns.Servers})
 	if err != nil {
 		t.Fatalf("聚合配置失败: %v", err)
@@ -137,6 +190,135 @@ func TestBuildConfigDefaultDomainResolver(t *testing.T) {
 	if cfg.Route != nil && cfg.Route.DefaultDomainResolver != "" {
 		t.Errorf("DNS 关闭时不应设置 default_domain_resolver: %+v", cfg.Route)
 	}
+}
+
+// TestBuildConfigServerDNSDomainResolverAndDetour 验证服务端域名型 DNS 与带代理 detour 的 final DNS：
+// 无 detour 的域名型 DNS 自动补 domain_resolver；带 detour 的域名型 DNS 不写 domain_resolver；
+// final 带代理 detour 时 default_domain_resolver 仍选直连解析器，避免解析代理出站域名死锁。
+func TestBuildConfigServerDNSDomainResolverAndDetour(t *testing.T) {
+	dns := &DNSConfig{
+		Enabled:  true,
+		Strategy: StrategyPreferIPv4,
+		Servers: []DNSServer{
+			{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "dns.google", ServerPort: 443, Path: "/dns-query"},
+			{Tag: "proxy-doh", Type: DNSTypeHTTPS, Server: "cloudflare-dns.com", ServerPort: 443, Path: "/dns-query", Detour: "hk"},
+		},
+		Rules: []DNSRule{{DomainSuffix: "cn", Server: "google-doh"}},
+		Final: "proxy-doh",
+	}
+	outbounds := []OutboundEntry{
+		{Tag: "hk", Type: "socks", Config: `{"server":"hk.example.com","server_port":1080}`},
+	}
+	routing := &Routing{
+		Rules: []RuleEntry{
+			{MatchType: MatchDomain, MatchMethod: MethodSuffix, Value: "ad.com", Outbound: OutboundBlock},
+			{MatchType: MatchDomain, MatchMethod: MethodSuffix, Value: "cn", Outbound: "direct"},
+			{MatchType: MatchIP, MatchMethod: MethodCIDR, Value: "10.0.0.0/8", Outbound: "direct"},
+			{MatchType: MatchDomain, MatchMethod: MethodSuffix, Value: "openai.com", Outbound: "hk"},
+		},
+		Final: "hk",
+	}
+	cfg, err := BuildConfig(nil, outbounds, routing, dns)
+	if err != nil {
+		t.Fatalf("聚合配置失败: %v", err)
+	}
+	if cfg.Route == nil || cfg.Route.DefaultDomainResolver != "dns-local" {
+		t.Fatalf("final 带 detour 且无本地直连 DNS 时应合成 dns-local, got %+v", cfg.Route)
+	}
+	servers, _ := cfg.DNS["servers"].([]map[string]any)
+	if len(servers) != 3 {
+		t.Fatalf("应包含 2 个配置服务器 + 1 个合成 dns-local, got %v", servers)
+	}
+	if servers[0]["domain_resolver"] != "dns-local" {
+		t.Errorf("无 detour 域名型 DNS google-doh 应补 domain_resolver=dns-local, got %v", servers[0])
+	}
+	if _, hasDR := servers[1]["domain_resolver"]; hasDR {
+		t.Errorf("带 detour 域名型 DNS proxy-doh 不应写本地 domain_resolver, got %v", servers[1])
+	}
+	if servers[2]["type"] != DNSTypeLocal || servers[2]["tag"] != "dns-local" {
+		t.Errorf("末尾应追加合成 local 服务器: %v", servers[2])
+	}
+
+	// 路由规则顺序校验：仅在域名型 direct 规则前插入同条件 resolve，不碰 reject / IP / 上游代理规则，且兜底为 hk 时末尾不插 resolve
+	if len(cfg.Route.Rules) != 5 {
+		t.Fatalf("路由规则数 = %d, want 5: %v", len(cfg.Route.Rules), cfg.Route.Rules)
+	}
+	if cfg.Route.Rules[0]["action"] != "reject" {
+		t.Errorf("第 0 条应保持 reject: %v", cfg.Route.Rules[0])
+	}
+	if cfg.Route.Rules[1]["action"] != "resolve" || len(cfg.Route.Rules[1]["domain_suffix"].([]string)) != 1 {
+		t.Errorf("第 1 条应为 cn 的前置 resolve 规则: %v", cfg.Route.Rules[1])
+	}
+	if _, hasOut := cfg.Route.Rules[1]["outbound"]; hasOut {
+		t.Errorf("resolve 规则不应带 outbound 字段: %v", cfg.Route.Rules[1])
+	}
+	if cfg.Route.Rules[2]["outbound"] != "direct" {
+		t.Errorf("第 2 条应紧接 cn -> direct: %v", cfg.Route.Rules[2])
+	}
+	if cfg.Route.Rules[3]["outbound"] != "direct" || cfg.Route.Rules[3]["ip_cidr"] == nil {
+		t.Errorf("第 3 条应保持 IP 规则不插前置 resolve: %v", cfg.Route.Rules[3])
+	}
+	if cfg.Route.Rules[4]["outbound"] != "hk" {
+		t.Errorf("第 4 条应保持上游代理规则且末尾无全局 resolve: %v", cfg.Route.Rules[4])
+	}
+
+	// 经真实 sing-box 1.14.4 box.New 校验通过
+	mustBuildBox(t, cfg)
+
+	// 反向验证：若去掉 google-doh 的 domain_resolver，box.New 确实会报 missing domain resolver
+	delete(servers[0], "domain_resolver")
+	cfgNoExp := cfg
+	cfgNoExp.Experimental = nil
+	inst, buildErr := New(t.TempDir()).build(cfgNoExp)
+	if inst != nil {
+		_ = inst.Close()
+	}
+	if buildErr == nil || !strings.Contains(buildErr.Error(), "missing domain resolver") {
+		t.Errorf("缺少 domain_resolver 时 box.New 应报 missing domain resolver, got %v", buildErr)
+	}
+}
+
+// TestBuildConfigServerDNSResolveSkipsIPRuleSet 验证直连规则为 domain 规则集时前置 resolve，
+// ipcidr 规则集（如 geoip-cn）不插前置 resolve；自定义非 "direct" tag 的 direct 出站同样生效。
+func TestBuildConfigServerDNSResolveSkipsIPRuleSet(t *testing.T) {
+	cnDomain := &RuleSetSource{Tag: GeoCNTag, URL: "https://example.com/cn.srs", MihomoBehavior: "domain"}
+	cnIP := &RuleSetSource{Tag: GeoIPCNTag, URL: "https://example.com/ip.srs", MihomoBehavior: "ipcidr"}
+	cfg, err := BuildConfig(
+		nil,
+		[]OutboundEntry{
+			{Tag: "hk", Type: "socks", Config: `{"server":"1.2.3.4","server_port":1080}`},
+			{Tag: "my-direct", Type: "direct", Config: `{}`},
+		},
+		&Routing{
+			Rules: []RuleEntry{
+				{MatchType: MatchRuleSet, RuleSet: cnDomain, Outbound: "direct"},
+				{MatchType: MatchRuleSet, RuleSet: cnIP, Outbound: "direct"},
+				{MatchType: MatchDomain, MatchMethod: MethodSuffix, Value: "example.cn", Outbound: "my-direct"},
+			},
+			Final: "my-direct",
+		},
+		DefaultDNSConfig(),
+	)
+	if err != nil {
+		t.Fatalf("聚合配置失败: %v", err)
+	}
+	// geosite-cn(resolve+direct) + geoip-cn(direct) + example.cn(resolve+my-direct) + 末尾兜底 resolve = 6 条
+	if len(cfg.Route.Rules) != 6 {
+		t.Fatalf("路由规则数 = %d, want 6: %v", len(cfg.Route.Rules), cfg.Route.Rules)
+	}
+	if cfg.Route.Rules[0]["action"] != "resolve" || cfg.Route.Rules[1]["outbound"] != "direct" {
+		t.Errorf("geosite-cn 应生成 resolve + direct 对: %v", cfg.Route.Rules[:2])
+	}
+	if cfg.Route.Rules[2]["outbound"] != "direct" {
+		t.Errorf("geoip-cn 应保持单条 direct 规则: %v", cfg.Route.Rules[2])
+	}
+	if cfg.Route.Rules[3]["action"] != "resolve" || cfg.Route.Rules[4]["outbound"] != "my-direct" {
+		t.Errorf("自定义 direct 出站规则应生成 resolve + my-direct 对: %v", cfg.Route.Rules[3:5])
+	}
+	if cfg.Route.Rules[5]["action"] != "resolve" {
+		t.Errorf("兜底为自定义 direct 出站时末尾应追加全局 resolve: %v", cfg.Route.Rules[5])
+	}
+	mustBuildBox(t, cfg)
 }
 
 // TestBuildConfigGroupValidation 策略组成员必须存在、不得循环引用、不得与出站同名。
