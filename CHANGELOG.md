@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.14 (2026-12-03)
+
+### 新增
+
+- AI 助手补齐面板全部配置能力：可查询与修改 TLS 证书、规则集与内容项、预设路由模板、规则顺序、订阅用户启停、入站配置模板与面板版本；新增配置指南（Cloudflare CDN、入站协议、IPv6 双栈、路由 / DNS、证书）与一键配置体检，可检查内核回滚状态、弱配置、证书过期、规则顺序与订阅异常
+- 订阅设置新增「节点直连地址」：面板经 CDN 访问时，填写未开启 CDN 代理的域名或服务器 IP，未设置中转地址的直连节点不再被解析到 CDN 边缘
+- VLESS / Trojan / VMess 入站新增「经 Cloudflare CDN」开关。开启后主节点强制校验 TLS 证书，并即时校验 Cloudflare 支持的端口；IPv6 附加节点与非 CDN 节点保持原有证书校验逻辑
+- 内置规则集新增「海外常见域名」（geosite-geolocation-!cn）；「国内直连 + 海外代理 + 广告拦截」模板改为 anti-ad → geosite-cn → geolocation-!cn → geoip-cn，海外域名在域名阶段直接走代理，避免落到 geoip-cn 触发多余的本地 DNS 解析
+
+### 变更
+
+- 「国内外分流（推荐）」与「双栈 IPv6 优先」DNS 预设的国内 DNS 增加 DNSPod 119.29.29.29，与阿里 223.5.5.5 并发查询，提升单个公共 DNS 丢包时的容灾能力
+- anti-ad 内置规则集的 mihomo 默认源改为 MetaCubeX category-ads-all.mrs，与 sing-box 源行为对齐；启动时自动补齐缺失的内置规则集，并只同步旧库中未改动的默认说明与源
+- mihomo 订阅渲染在用户规则前插入私网直连规则（带 no-resolve）；存在国内直连分流时启用国内并发 nameserver 与按 GeoIP CN 分流的远程 fallback
+- 入站保存新增 Cloudflare CDN 中转警示：传输层为 TCP、端口不受 CF 代理、SNI / Host 缺失或为通配符、中转端口与监听端口不一致、未填写优选地址时给出具体提示
+
+### 修复
+
+- 修复服务端 DNS 默认解析器直接指向 DoH 服务器时的解析死锁；默认解析器改为直连 DNS，域名型 DNS 服务器自动补齐 domain_resolver，并在直连规则前补 resolve 动作，使 DNS 分流规则与默认 DNS 对 direct 流量生效
+
 ## 0.1.13 (2026-12-02)
 
 ### 修复
