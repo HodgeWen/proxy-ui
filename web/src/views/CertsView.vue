@@ -31,7 +31,10 @@ import FormGroupCard from '../components/FormGroupCard.vue'
 import ListSurface from '../components/ListSurface.vue'
 import { confirmAction } from '../confirm-action'
 import { dialogStyle } from '../dialog-style'
+import { usePageActionsTarget } from '../embedded-page'
 import { formatDateTime } from '../utils/format'
+
+const pageActionsTarget = usePageActionsTarget()
 
 const certs = shallowRef<Certificate[]>([])
 const loading = shallowRef(true)
@@ -206,7 +209,7 @@ onMounted(refresh)
 </script>
 
 <template>
-  <Teleport defer to="#page-actions">
+  <Teleport defer :to="pageActionsTarget">
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
     <u-button v-if="certs.length" type="primary" @click="openCreate">新增证书</u-button>
   </Teleport>

@@ -20,6 +20,9 @@ import ListSurface from '../components/ListSurface.vue'
 import OutboundEditorDialog from '../components/OutboundEditorDialog.vue'
 import { useEnabledOverride } from '../composables/useEnabledOverride'
 import { confirmAction } from '../confirm-action'
+import { usePageActionsTarget } from '../embedded-page'
+
+const pageActionsTarget = usePageActionsTarget()
 
 const outbounds = shallowRef<Outbound[]>([])
 const loading = shallowRef(true)
@@ -116,7 +119,7 @@ onMounted(refresh)
 </script>
 
 <template>
-  <Teleport defer to="#page-actions">
+  <Teleport defer :to="pageActionsTarget">
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
     <u-button v-if="outbounds.length" type="primary" @click="openCreate">新建自定义出站</u-button>
   </Teleport>

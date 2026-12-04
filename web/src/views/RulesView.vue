@@ -14,7 +14,12 @@ import { UTabs } from '@veltra/desktop'
 import type { TabItem } from '@veltra/desktop'
 import { computed, onMounted, shallowRef } from 'vue'
 
-const activeTab = shallowRef('routes')
+const { initialTab = 'routes' } = defineProps<{
+  /** 嵌入 AI 面板时直达的页签 */
+  initialTab?: 'routes' | 'sets' | 'groups' | 'final'
+}>()
+
+const activeTab = shallowRef(initialTab)
 const tabs: TabItem[] = [
   { key: 'routes', name: '路由规则' },
   { key: 'sets', name: '规则集' },

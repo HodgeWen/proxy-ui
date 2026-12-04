@@ -16,6 +16,13 @@ import PublishTab from './settings/PublishTab.vue'
 const route = useRoute()
 const router = useRouter()
 
+const { embedded = false, initialTab } = defineProps<{
+  /** AI 面板嵌入：不再读写路由 query，页签状态只留在组件内 */
+  embedded?: boolean
+  /** 嵌入时的初始页签 */
+  initialTab?: string
+}>()
+
 const tabs: TabItem[] = [
   { key: 'account', name: '账号' },
   { key: 'publish', name: '订阅发布' },
@@ -30,17 +37,18 @@ function normalizeTab(tab: unknown): string {
   return typeof tab === 'string' && tabKeys.has(tab) ? tab : 'account'
 }
 
-const active = shallowRef(normalizeTab(route.query.tab))
+const active = shallowRef(embedded ? normalizeTab(initialTab) : normalizeTab(route.query.tab))
 
 watch(
   () => route.query.tab,
   () => {
-    active.value = normalizeTab(route.query.tab)
+    if (!embedded) active.value = normalizeTab(route.query.tab)
   },
 )
 
 // 页签切换同步回地址栏，刷新或分享链接后仍停在当前页签
 watch(active, (key) => {
+  if (embedded) return
   const current = typeof route.query.tab === 'string' ? route.query.tab : 'account'
   if (current === key) return
   const query = { ...route.query }

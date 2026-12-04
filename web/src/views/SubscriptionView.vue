@@ -30,12 +30,14 @@ import {
 } from '../api/subscription'
 import type { SubscriptionToken } from '../api/subscription'
 import { confirmAction } from '../confirm-action'
+import { usePageActionsTarget } from '../embedded-page'
 import { protocolDef } from '../inbound-schema'
 import { formatBytes, formatDateTime } from '../utils/format'
 
 // ---------- 列表 ----------
 
 const router = useRouter()
+const pageActionsTarget = usePageActionsTarget()
 const users = shallowRef<SubscriptionToken[]>([])
 const loading = shallowRef(true)
 const actingID = shallowRef(0)
@@ -201,7 +203,7 @@ onMounted(refresh)
 </script>
 
 <template>
-  <Teleport defer to="#page-actions">
+  <Teleport defer :to="pageActionsTarget">
     <!-- 发布地址 / IPv6 入口是全局设置，收进设置页；这里留入口保证可发现性 -->
     <u-button @click="router.push({ name: 'settings', query: { tab: 'publish' } })">发布设置</u-button>
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->

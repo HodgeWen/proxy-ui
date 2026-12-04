@@ -25,12 +25,15 @@ import ListSurface from '../components/ListSurface.vue'
 import { useEnabledOverride } from '../composables/useEnabledOverride'
 import { confirmAction } from '../confirm-action'
 import { dialogStyle } from '../dialog-style'
+import { usePageActionsTarget } from '../embedded-page'
 import { PROTOCOL_DEFS, listenLabel, protocolDef } from '../inbound-schema'
 
 const recommended = PROTOCOL_DEFS.filter((p) => p.recommended)
 const classic = PROTOCOL_DEFS.filter((p) => !p.recommended)
 
 const router = useRouter()
+/** 嵌入 AI 右侧面板时把页级操作投进嵌入页头，经典模式仍投递 #page-actions */
+const pageActionsTarget = usePageActionsTarget()
 
 const inbounds = shallowRef<Inbound[]>([])
 const loading = shallowRef(true)
@@ -103,7 +106,7 @@ onMounted(refresh)
 </script>
 
 <template>
-  <Teleport defer to="#page-actions">
+  <Teleport defer :to="pageActionsTarget">
     <u-button @click="router.push('/certs')">证书管理</u-button>
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
     <u-button v-if="inbounds.length" type="primary" @click="pickerVisible = true">新建入站</u-button>

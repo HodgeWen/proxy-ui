@@ -11,6 +11,8 @@ import { useRouter } from 'vue-router'
 
 import { callAITool, fetchAITools, fetchAITransport } from '../api/ai'
 import type { AiToolSchema } from '../api/ai'
+import { aiPageTarget } from '../ai-page-map'
+import AiPagePanel from './AiPagePanel.vue'
 import EmptyState from './EmptyState.vue'
 
 const emit = defineEmits<{ 'switch-classic': [] }>()
@@ -48,13 +50,15 @@ const systemPrompt = [
   '- 回答使用中文，工具结果中的数据如实转述，不要编造。',
 ].join('\n')
 
-/** 把后端工具描述包装为对话工具（执行回落到后端业务模块） */
+/** 把后端工具描述包装为对话工具（执行回落到后端业务模块）；映射表内的读工具附加右侧页面 */
 function toChatTool(schema: AiToolSchema): ChatTool {
+  const page = aiPageTarget(schema.name)
   return {
     name: schema.name,
     description: schema.description,
     parameters: schema.parameters,
     needsConfirm: schema.needsConfirm,
+    ...(page ? { renderTo: 'panel' as const, render: AiPagePanel, panelTitle: page.panelTitle } : {}),
     execute: (args) => callAITool(schema.name, (args ?? {}) as Record<string, unknown>),
   }
 }
