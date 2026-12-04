@@ -261,9 +261,7 @@ onMounted(refresh)
             v-if="rowData.trafficLimitBytes"
             :percentage="usagePercent(rowData as SubscriptionToken)"
             :type="rowData.overQuota ? 'danger' : 'primary'"
-          >
-            <template #default />
-          </u-progress>
+          />
         </div>
       </template>
       <template #column:nodes="{ rowData }">
@@ -339,5 +337,11 @@ onMounted(refresh)
   justify-content: space-between;
   gap: 8px;
   font-size: var(--u-font-size-main-small);
+}
+
+/* UProgress 没有隐藏填充条文案的入参，空插槽也会回退成默认百分比；
+   百分比已在上方展示，隐藏条内文字，避免低用量时文字被窄条裁成乱码 */
+.usage :deep(.u-progress__bar) {
+  font-size: 0;
 }
 </style>
