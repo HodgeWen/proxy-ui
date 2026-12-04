@@ -36,9 +36,12 @@ watch(
   () => props.config,
   (config) => {
     if (!chart) return
+    // 首次拿到数据时保留 Chart.js 入场动画；后续轮询静默更新，避免图表反复生长
+    const hadData = chart.data.datasets.some((dataset) => dataset.data.length > 0)
     chart.data = config.data
     chart.options = config.options ?? {}
-    chart.update('none')
+    if (hadData) chart.update('none')
+    else chart.update()
   },
   { deep: true },
 )
