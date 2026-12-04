@@ -121,7 +121,7 @@ async function handleSaveFinal(): Promise<void> {
 </script>
 
 <template>
-  <u-card class="section-card">
+  <u-card>
     <u-card-header>预设模板</u-card-header>
     <u-card-content>
       <div class="templates">
@@ -182,11 +182,6 @@ async function handleSaveFinal(): Promise<void> {
 .section-desc {
   color: var(--u-text-color-second);
   font-size: var(--u-font-size-main-small);
-}
-
-/* 两卡的纵向节奏：首卡与末卡之间 16px */
-.section-card {
-  margin-bottom: 16px;
 }
 
 .templates {

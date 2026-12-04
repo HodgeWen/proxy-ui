@@ -6,9 +6,6 @@ import {
   UAction,
   UActionGroup,
   UButton,
-  UCard,
-  UCardContent,
-  UCardHeader,
   UDialog,
   UForm,
   UFormItem,
@@ -17,13 +14,13 @@ import {
   UTag,
   defineTableColumns,
   message,
-  vLoading,
 } from '@veltra/desktop'
 import type { FormExposed } from '@veltra/desktop'
 import { reactive, shallowRef, useTemplateRef } from 'vue'
 
 import EmptyState from './EmptyState.vue'
 import DialogFooter from './DialogFooter.vue'
+import ListSurface from './ListSurface.vue'
 import { confirmAction } from '../confirm-action'
 import { dialogStyle } from '../dialog-style'
 
@@ -118,66 +115,62 @@ async function handleDelete(row: RuleSet): Promise<void> {
 </script>
 
 <template>
-  <u-card>
-    <u-card-header>
-      <!-- 页签已表明对象，卡片头只留主操作工具栏；列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-      <div class="card-ops">
-        <u-button v-if="ruleSets.length" type="primary" @click="openCreate">新建规则集</u-button>
-      </div>
-    </u-card-header>
-    <u-card-content>
-      <div v-loading="loading" class="table-wrap">
-        <u-table :columns="columns" :data="ruleSets" row-key="id" stripe>
-          <template #empty>
-            <EmptyState
-              v-if="!loading"
-              title="暂无规则集"
-              description="内置的 anti-ad / geosite-cn / geosite-geolocation-!cn / geoip-cn 会在服务启动时自动补齐；也可以自建规则集，先建空集再添加内容项来源"
-              cta-text="新建规则集"
-              @cta="openCreate"
-            />
-          </template>
-          <template #column:name="{ rowData }">
-            <div class="name-cell">
-              <span class="name-text">{{ rowData.name }}</span>
-              <u-tag v-if="rowData.builtin" type="info" size="small">内置</u-tag>
-            </div>
-          </template>
-          <template #column:description="{ rowData }">
-            <span class="dim ellipsis" :title="rowData.description || undefined">
-              {{ rowData.description || '—' }}
-            </span>
-          </template>
-          <template #column:source="{ rowData }">
-            <span v-if="activeSource(rowData as RuleSet) !== null">{{ activeSource(rowData as RuleSet) }}</span>
-            <span v-else class="warn">未配置来源</span>
-          </template>
-          <template #column:usedByRules="{ rowData }">
-            <span :class="{ dim: !rowData.usedByRules }">{{ rowData.usedByRules }}</span>
-          </template>
-          <template #column:itemCount="{ rowData }">
-            {{ rowData.items.length }}
-          </template>
-          <template #column:actions="{ rowData }">
-            <!-- max=3 恰好容纳三项，避免操作被收进「更多」下拉 -->
-            <u-action-group :max="3" :loading="deletingId === rowData.id">
-              <u-action @run="emit('maintain', rowData as RuleSet)">维护内容项</u-action>
-              <u-action @run="openEdit(rowData as RuleSet)">编辑</u-action>
-              <!-- UButton 的 disabled 只加类名、不设原生 disabled，因此 title 仍可悬停显示禁用原因 -->
-              <u-action
-                type="danger"
-                :disabled="!!deleteBlockReason(rowData as RuleSet)"
-                :title="deleteBlockReason(rowData as RuleSet) || undefined"
-                @run="handleDelete(rowData as RuleSet)"
-              >
-                删除
-              </u-action>
-            </u-action-group>
-          </template>
-        </u-table>
-      </div>
-    </u-card-content>
-  </u-card>
+  <ListSurface :loading="loading">
+    <template #meta>共 {{ ruleSets.length }} 个规则集</template>
+    <template #actions>
+      <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
+      <u-button v-if="ruleSets.length" type="primary" @click="openCreate">新建规则集</u-button>
+    </template>
+
+    <u-table :columns="columns" :data="ruleSets" row-key="id" :stripe="false">
+      <template #empty>
+        <EmptyState
+          v-if="!loading"
+          title="暂无规则集"
+          description="内置的 anti-ad / geosite-cn / geosite-geolocation-!cn / geoip-cn 会在服务启动时自动补齐；也可以自建规则集，先建空集再添加内容项来源"
+          cta-text="新建规则集"
+          @cta="openCreate"
+        />
+      </template>
+      <template #column:name="{ rowData }">
+        <div class="name-cell">
+          <span class="name-text">{{ rowData.name }}</span>
+          <u-tag v-if="rowData.builtin" type="info" size="small">内置</u-tag>
+        </div>
+      </template>
+      <template #column:description="{ rowData }">
+        <span class="dim ellipsis" :title="rowData.description || undefined">
+          {{ rowData.description || '—' }}
+        </span>
+      </template>
+      <template #column:source="{ rowData }">
+        <span v-if="activeSource(rowData as RuleSet) !== null">{{ activeSource(rowData as RuleSet) }}</span>
+        <span v-else class="warn">未配置来源</span>
+      </template>
+      <template #column:usedByRules="{ rowData }">
+        <span :class="{ dim: !rowData.usedByRules }">{{ rowData.usedByRules }}</span>
+      </template>
+      <template #column:itemCount="{ rowData }">
+        {{ rowData.items.length }}
+      </template>
+      <template #column:actions="{ rowData }">
+        <!-- max=3 恰好容纳三项，避免操作被收进「更多」下拉 -->
+        <u-action-group :max="3" :loading="deletingId === rowData.id">
+          <u-action @run="emit('maintain', rowData as RuleSet)">维护内容项</u-action>
+          <u-action @run="openEdit(rowData as RuleSet)">编辑</u-action>
+          <!-- UButton 的 disabled 只加类名、不设原生 disabled，因此 title 仍可悬停显示禁用原因 -->
+          <u-action
+            type="danger"
+            :disabled="!!deleteBlockReason(rowData as RuleSet)"
+            :title="deleteBlockReason(rowData as RuleSet) || undefined"
+            @run="handleDelete(rowData as RuleSet)"
+          >
+            删除
+          </u-action>
+        </u-action-group>
+      </template>
+    </u-table>
+  </ListSurface>
 
   <u-dialog v-model="formVisible" :title="editing ? `编辑规则集 · ${editing.name}` : '新建规则集'" :style="dialogStyle(520)">
     <u-form ref="formRef" :model="form" :cols="1" label-width="80px">
@@ -210,7 +203,7 @@ async function handleDelete(row: RuleSet): Promise<void> {
 </template>
 
 <style scoped>
-/* card-ops / dim 为 App.vue 全局类 */
+/* dim 为 App.vue 全局类 */
 
 .name-cell {
   display: flex;

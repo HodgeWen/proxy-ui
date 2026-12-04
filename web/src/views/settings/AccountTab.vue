@@ -29,12 +29,7 @@ async function handleSave() {
 
 <template>
   <u-card>
-    <u-card-header>
-      <div class="card-header-row">
-        <span>管理员账号</span>
-        <span class="header-meta">当前账号：{{ auth.user?.username || '-' }}</span>
-      </div>
-    </u-card-header>
+    <u-card-header>管理员账号</u-card-header>
     <u-card-content>
       <u-form ref="formRef" :model="form" :cols="2" label-width="96px" class="settings-form">
         <u-password-input
@@ -74,14 +69,9 @@ async function handleSave() {
 </template>
 
 <style scoped>
-/* card-header-row / card-actions 为 App.vue 全局类 */
+/* card-actions 为 App.vue 全局类 */
 
 .settings-form {
   margin-bottom: 4px;
-}
-
-.header-meta {
-  font-size: var(--u-font-size-main-small);
-  color: var(--u-text-color-second);
 }
 </style>

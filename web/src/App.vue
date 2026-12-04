@@ -65,8 +65,7 @@ body[style*='overflow:hidden'] {
 /* ---------- 页面 / 卡片通用小样式：从各视图 scoped 收敛而来，勿再在组件里重复定义；
      与某处确有差异的属性（高度、内距、行距等）在该处 scoped 里按同名类补充覆盖 ---------- */
 
-/* 页面 / 卡片标题行：标题在左、操作在右 */
-.page-header,
+/* 卡片标题行：标题在左、操作在右 */
 .card-header-row {
   display: flex;
   align-items: center;
@@ -74,41 +73,10 @@ body[style*='overflow:hidden'] {
   flex: 1;
 }
 
-/* 页面标题行右侧操作组 */
-.page-ops {
-  display: flex;
-  gap: 8px;
-}
-
-/* 卡片头工具栏：仅剩主操作，靠右与表格操作列对齐 */
-.card-ops {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  flex: 1;
-}
-
 /* 卡片内容里的内嵌操作行（不右对齐、间距更松） */
 .ops-row {
   display: flex;
   gap: 12px;
-}
-
-/* 页顶说明卡（标题 + 要点列表 + 备注） */
-.intro-card {
-  margin-bottom: 16px;
-}
-
-.intro-list {
-  margin: 8px 0;
-  padding-left: 18px;
-  color: var(--u-text-color-second);
-  font-size: var(--u-font-size-main-small);
-}
-
-.intro-note {
-  color: var(--u-text-color-second);
-  font-size: var(--u-font-size-main-small);
 }
 
 /* 表格 / 列表里的弱化文案 */
@@ -162,11 +130,5 @@ body[style*='overflow:hidden'] {
   flex-wrap: wrap;
   margin-bottom: 8px;
   font-size: 14px;
-}
-
-/* 表格加载容器：给 v-loading 遮罩留足最小高度，避免空数据时压扁 */
-.table-wrap {
-  position: relative;
-  min-height: 120px;
 }
 </style>

@@ -6,21 +6,18 @@ import {
   UAction,
   UActionGroup,
   UButton,
-  UCard,
-  UCardContent,
-  UCardHeader,
   USwitch,
   UTable,
   UTag,
   defineTableColumns,
   message,
-  vLoading,
 } from '@veltra/desktop'
 import { shallowRef } from 'vue'
 
 import { useEnabledOverride } from '../composables/useEnabledOverride'
 import { matchMethodLabel } from '../rule-labels'
 import EmptyState from './EmptyState.vue'
+import ListSurface from './ListSurface.vue'
 import RuleEditDialog from './RuleEditDialog.vue'
 
 const props = defineProps<{
@@ -118,70 +115,65 @@ function openEdit(row: RuleRecord): void {
 </script>
 
 <template>
-  <u-card>
-    <u-card-header>
-      <!-- 页签已表明对象，卡片头只留主操作工具栏 -->
-      <div class="card-ops">
-        <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-        <u-button v-if="rules.length" type="primary" @click="openCreate">新建规则</u-button>
-      </div>
-    </u-card-header>
-    <u-card-content>
-      <!-- 不用 text-ellipsis：它会给含按钮的操作列也挂悬浮提示；只在匹配条件单元格内自行截断 -->
-      <div v-loading="loading" class="table-wrap">
-        <u-table :columns="columns" :data="rules" row-key="id" stripe>
-          <template #empty>
-            <EmptyState
-              v-if="!loading"
-              title="暂无规则"
-              description="规则决定什么流量走哪个出站。可先在「兜底与模板」页签应用预设模板一键生成常用规则（会覆盖现有），再逐条增改"
-              cta-text="新建规则"
-              @cta="openCreate"
-            />
-          </template>
-          <template #column:sort="{ row: { index } }">
-            <u-button text size="small" :disabled="moving || index === 0" @click="move(index, -1)">上移</u-button>
-            <u-button
-              text
-              size="small"
-              :disabled="moving || index === rules.length - 1"
-              @click="move(index, 1)"
-            >
-              下移
-            </u-button>
-          </template>
-          <template #column:match="{ rowData }">
-            <span
-              class="match-text"
-              :class="{ 'is-off': !rowData.enabled, 'is-ruleset': rowData.matchType === 'rule_set' }"
-              :title="matchText(rowData as RuleRecord)"
-            >
-              {{ matchText(rowData as RuleRecord) }}
-            </span>
-          </template>
-          <template #column:outbound="{ rowData }">
-            <u-tag :type="rowData.outbound === 'block' ? 'danger' : 'success'">{{ outboundLabel(rowData.outbound) }}</u-tag>
-          </template>
-          <template #column:enabled="{ rowData }">
-            <!-- USwitch 没有 loading，用 disabled 在请求期间挡住重复点击 -->
-            <u-switch
-              size="small"
-              :model-value="rowEnabled(rowData as RuleRecord)"
-              :disabled="togglingId === rowData.id"
-              @update:model-value="(v: boolean) => handleToggle(rowData as RuleRecord, v)"
-            />
-          </template>
-          <template #column:actions="{ rowData }">
-            <!-- 删除用气泡确认，不在 run 里再叠 messageConfirm，保持一次确认 -->
-            <u-action-group :max="2" :loading="deletingId === rowData.id">
-              <u-action @run="openEdit(rowData as RuleRecord)">编辑</u-action>
-              <u-action type="danger" need-confirm @run="handleDelete(rowData as RuleRecord)">删除</u-action>
-            </u-action-group>
-          </template>
-        </u-table>
-      </div>
-    </u-card-content>
-  </u-card>
+  <ListSurface :loading="loading">
+    <template #meta>共 {{ rules.length }} 条规则</template>
+    <template #actions>
+      <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
+      <u-button v-if="rules.length" type="primary" @click="openCreate">新建规则</u-button>
+    </template>
+
+    <!-- 不用 text-ellipsis：它会给含按钮的操作列也挂悬浮提示；只在匹配条件单元格内自行截断 -->
+    <u-table :columns="columns" :data="rules" row-key="id" :stripe="false">
+      <template #empty>
+        <EmptyState
+          v-if="!loading"
+          title="暂无规则"
+          description="规则决定什么流量走哪个出站。可先在「兜底与模板」页签应用预设模板一键生成常用规则（会覆盖现有），再逐条增改"
+          cta-text="新建规则"
+          @cta="openCreate"
+        />
+      </template>
+      <template #column:sort="{ row: { index } }">
+        <u-button text size="small" :disabled="moving || index === 0" @click="move(index, -1)">上移</u-button>
+        <u-button
+          text
+          size="small"
+          :disabled="moving || index === rules.length - 1"
+          @click="move(index, 1)"
+        >
+          下移
+        </u-button>
+      </template>
+      <template #column:match="{ rowData }">
+        <span
+          class="match-text"
+          :class="{ 'is-off': !rowData.enabled, 'is-ruleset': rowData.matchType === 'rule_set' }"
+          :title="matchText(rowData as RuleRecord)"
+        >
+          {{ matchText(rowData as RuleRecord) }}
+        </span>
+      </template>
+      <template #column:outbound="{ rowData }">
+        <u-tag :type="rowData.outbound === 'block' ? 'danger' : 'success'">{{ outboundLabel(rowData.outbound) }}</u-tag>
+      </template>
+      <template #column:enabled="{ rowData }">
+        <!-- USwitch 没有 loading，用 disabled 在请求期间挡住重复点击 -->
+        <u-switch
+          size="small"
+          :model-value="rowEnabled(rowData as RuleRecord)"
+          :disabled="togglingId === rowData.id"
+          @update:model-value="(v: boolean) => handleToggle(rowData as RuleRecord, v)"
+        />
+      </template>
+      <template #column:actions="{ rowData }">
+        <!-- 删除用气泡确认，不在 run 里再叠 messageConfirm，保持一次确认 -->
+        <u-action-group :max="2" :loading="deletingId === rowData.id">
+          <u-action @run="openEdit(rowData as RuleRecord)">编辑</u-action>
+          <u-action type="danger" need-confirm @run="handleDelete(rowData as RuleRecord)">删除</u-action>
+        </u-action-group>
+      </template>
+    </u-table>
+  </ListSurface>
 
   <RuleEditDialog
     v-model:visible="formVisible"
@@ -194,8 +186,6 @@ function openEdit(row: RuleRecord): void {
 </template>
 
 <style scoped>
-/* card-ops 为 App.vue 全局类（卡片头工具栏，靠右与表格操作列对齐） */
-
 /* 匹配条件列：单行截断，完整值靠 title 悬浮查看（表格级 text-ellipsis 会污染操作列） */
 .match-text {
   display: block;

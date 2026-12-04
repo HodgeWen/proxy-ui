@@ -9,12 +9,12 @@
 //     再给出 可做（可并行实现）、待评审、可归档、评审文件、下一步
 //   node .agents/scripts/cooking.mjs set <feature> <Pn> 实现 <进行中|完成>
 //   node .agents/scripts/cooking.mjs set <feature> <Pn> 评审 <通过|不通过>
-// 下一步：goal 未确认→explore；无 spec 或无 tasks→blueprint；全部阶段通过→归档（删除该单位目录）；
+// 下一步：goal 未确认→settle；无 spec 或无 tasks→blueprint；全部阶段通过→归档（删除该单位目录）；
 //         否则 实现 <可做> / review <待评审>。需求含糊与否脚本判不了，由技能按 goal 有无处理。
 // 转移：
 //   实现  未开始→进行中（前置须全部 实现完成 且 评审通过）；进行中→完成（评审同时置回 未开始）；
 //         完成→进行中 仅当 评审=不通过（返工）
-//   评审  未开始|不通过→通过|不通过（须 实现=完成）；通过 之后不可再改（需求变了走 explore）
+//   评审  未开始|不通过→通过|不通过（须 实现=完成）；通过 之后不可再改（需求变了走 settle）
 // 退出码：0 成功；1 文件 / 格式 / 转移错误；2 用法错误。
 
 import fs from 'node:fs';
@@ -236,8 +236,8 @@ function reviewFileIssues(unit) {
 }
 
 function nextStep(unit) {
-  if (unit.goal === '未确认') return 'explore（goal 未确认）';
-  if (!unit.hasSpec) return unit.goal === '无' ? 'blueprint（无 goal，需求含糊则先 explore）' : 'blueprint';
+  if (unit.goal === '未确认') return 'settle（goal 未确认）';
+  if (!unit.hasSpec) return unit.goal === '无' ? 'blueprint（无 goal，需求含糊则先 settle）' : 'blueprint';
   if (!unit.derived) return 'blueprint（补 tasks）';
   const { ready, pending, archivable } = unit.derived;
   if (archivable) return '归档（删除本单位目录）';
@@ -307,7 +307,7 @@ function nextImpl(stage, stages, value) {
   }
   if (value === impl) return {};
   if (value === '进行中') {
-    if (impl === '完成' && review === '通过') fail(`${stage.id} 已评审通过，不可返工；需求变了请走 explore`);
+    if (impl === '完成' && review === '通过') fail(`${stage.id} 已评审通过，不可返工；需求变了请走 settle`);
     if (impl === '完成' && review === '未开始') fail(`${stage.id} 已实现完成、等待评审；返工须先评审为不通过`);
     const unmet = unmetDeps(stage, stages);
     if (unmet.length) fail(`${stage.id} 前置未满足：${unmet.join('、')} 须 实现完成 且 评审通过`);
@@ -324,7 +324,7 @@ function nextReview(stage, value) {
   }
   if (value === review) return {};
   if (impl !== '完成') fail(`${stage.id} 实现 尚未完成（现为 ${impl}），不能评审`);
-  if (review === '通过') fail(`${stage.id} 已评审通过，不可再改；需求变了请走 explore`);
+  if (review === '通过') fail(`${stage.id} 已评审通过，不可再改；需求变了请走 settle`);
   return { 评审: value };
 }
 

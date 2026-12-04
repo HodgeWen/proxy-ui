@@ -1,22 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30">
-  <!-- 站点图标：与侧栏品牌标同款（主色渐变圆角方块 + 终端符号），符号按 16px 标签页放大加粗。
-       渐变是默认主题主色的定值（站点图标读不到主题变量），不随主题切换而变。
-       favicon-32x32.png 是本文件按 32px 渲染的位图回退（Safari 不支持 SVG 站点图标），
-       改动本文件后需用 sips 按 32×32 重新导出 PNG 覆盖该文件 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- proxy-ui 站点图标：P = proxy，笔画即一条转发路径。
+       深墨底 + 青绿→天蓝→鸢尾的极光渐变，与旧终端符号无关；图形按 16px 标签页加粗。
+       改动本文件后，用 headless Chrome 按 32×32 直接渲染 PNG 回退（不要放大位图）。 -->
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3a72ed" />
-      <stop offset="1" stop-color="#1945a4" />
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#151d30" />
+      <stop offset="1" stop-color="#070a11" />
+    </linearGradient>
+    <radialGradient id="glow" cx=".5" cy=".42" r=".62">
+      <stop stop-color="#2dd4bf" stop-opacity=".18" />
+      <stop offset=".55" stop-color="#38bdf8" stop-opacity=".07" />
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="mark" x1="5" y1="27" x2="27" y2="5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4ae3b5" />
+      <stop offset=".52" stop-color="#38bdf8" />
+      <stop offset="1" stop-color="#8b8cf8" />
     </linearGradient>
   </defs>
-  <rect width="30" height="30" rx="8" fill="url(#g)" />
-  <path
-    d="M12 19h8M4 17l6-6-6-6"
-    transform="translate(4.5 4.5) scale(0.875)"
-    fill="none"
-    stroke="#fff"
-    stroke-width="2.6"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
+  <rect width="32" height="32" rx="7.3" fill="url(#bg)" />
+  <rect width="32" height="32" rx="7.3" fill="url(#glow)" />
+  <rect x=".5" y=".5" width="31" height="31" rx="6.8" fill="none" stroke="#fff" stroke-opacity=".07" />
+  <!-- 路径：源节点 → 竖直上行 → 绕成 P 的碗 → 碗口直接收束成前进箭头 -->
+  <path d="M10 23.7V7.55h4.55a4.75 4.75 0 0 1 0 9.5h-.7" fill="none" stroke="url(#mark)" stroke-width="3.05" stroke-linecap="round" />
+  <path d="M13.85 17.05h7.2" fill="none" stroke="url(#mark)" stroke-width="3.05" stroke-linecap="round" />
+  <path d="M18.5 13.75 22.8 17.05 18.5 20.35" fill="none" stroke="url(#mark)" stroke-width="2.95" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="10" cy="23.7" r="2.3" fill="url(#mark)" />
 </svg>

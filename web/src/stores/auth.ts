@@ -17,8 +17,6 @@ export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
   /** 当前登录管理员；null 表示未登录 */
   const user = ref<AdminInfo | null>(null)
-  /** 面板版本号 */
-  const version = ref('')
   /** 健康状态是否已加载（每个应用生命周期内只查一次） */
   const healthLoaded = ref(false)
   /** 页面刷新后的会话是否已校验过 */
@@ -29,7 +27,6 @@ export const useAuthStore = defineStore('auth', () => {
     if (healthLoaded.value) return
     const info = await fetchHealth()
     initialized.value = info.initialized
-    version.value = info.version
     healthLoaded.value = true
   }
 
@@ -74,7 +71,6 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     initialized,
     user,
-    version,
     ensureHealth,
     ensureSession,
     doLogin,

@@ -12,7 +12,7 @@ import RulesView from '../views/RulesView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import SubscriptionView from '../views/SubscriptionView.vue'
 
-// 路由 meta 类型：title 用于页面标题；subtitle 为页面一句话副标题（供顶栏消费）
+// 路由 meta 类型：title 用于页面标题；subtitle 为页面一句话副标题（供布局页头消费）
 declare module 'vue-router' {
   interface RouteMeta {
     title?: string
@@ -68,7 +68,7 @@ export const router = createRouter({
           path: 'settings',
           name: 'settings',
           component: SettingsView,
-          meta: { title: '设置', subtitle: '账号、面板更新、AI 供应商、DNS（主题在右上角「主题」抽屉）' },
+          meta: { title: '设置', subtitle: '账号、订阅发布、面板更新、AI 供应商、DNS（主题在底部导航的主题抽屉）' },
         },
       ],
     },

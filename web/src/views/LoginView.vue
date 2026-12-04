@@ -1,10 +1,11 @@
 <!-- 登录页：账号密码登录，成功后跳回来源页或仪表盘 -->
 <script setup lang="ts">
-import { UButton, UCard, UCardContent, UCardHeader, UForm, UInput, UPasswordInput } from '@veltra/desktop'
+import { UButton, UForm, UInput, UPasswordInput } from '@veltra/desktop'
 import type { FormExposed } from '@veltra/desktop'
 import { reactive, shallowRef, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import AuthShell from '../components/AuthShell.vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
@@ -16,7 +17,7 @@ const submitting = shallowRef(false)
 const form = reactive({ username: '', password: '' })
 
 async function handleSubmit() {
-  if (!(await formRef.value?.validate())) return
+  if (submitting.value || !(await formRef.value?.validate())) return
   submitting.value = true
   try {
     await auth.doLogin({ ...form })
@@ -31,58 +32,40 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <div class="login-page" @keyup.enter="handleSubmit">
-    <u-card width="380">
-      <u-card-header>
-        <div class="login-title">proxy-ui</div>
-        <div class="login-subtitle">登录代理面板</div>
-      </u-card-header>
-      <u-card-content>
-        <u-form ref="formRef" :model="form" :cols="1" label-position="top">
-          <u-input
-            label="用户名"
-            field="username"
-            placeholder="请输入用户名"
-            :rules="{ required: '请输入用户名' }"
-          />
-          <u-password-input
-            label="密码"
-            field="password"
-            placeholder="请输入密码"
-            :rules="{ required: '请输入密码' }"
-          />
-        </u-form>
-        <u-button type="primary" class="login-submit" :loading="submitting" @click="handleSubmit">
-          登录
-        </u-button>
-      </u-card-content>
-    </u-card>
+  <div @keyup.enter="handleSubmit">
+    <AuthShell title="登录控制台" description="输入管理员账号，继续管理你的代理网络。">
+      <u-form ref="formRef" :model="form" :cols="1" label-position="top" size="large">
+        <u-input
+          label="用户名"
+          field="username"
+          placeholder="请输入用户名"
+          :rules="{ required: '请输入用户名' }"
+        />
+        <u-password-input
+          label="密码"
+          field="password"
+          placeholder="请输入密码"
+          :rules="{ required: '请输入密码' }"
+        />
+      </u-form>
+      <u-button
+        type="primary"
+        size="large"
+        class="login-submit"
+        :loading="submitting"
+        @click="handleSubmit"
+      >
+        登录
+      </u-button>
+    </AuthShell>
   </div>
 </template>
 
 <style scoped>
-.login-page {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100vh;
-  background: var(--u-bg-color-bottom);
-}
-
-.login-title {
-  font-size: var(--u-font-size-title-large);
-  font-weight: 600;
-}
-
-.login-subtitle {
-  margin-top: 4px;
-  color: var(--u-text-color-second);
-  font-size: var(--u-font-size-main-small);
-}
-
 /* 顶部标签形态下输入框通栏，提交按钮同宽对齐 */
 .login-submit {
   width: 100%;
-  margin-top: 4px;
+  margin-top: 2px;
+  font-weight: 600;
 }
 </style>

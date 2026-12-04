@@ -10,21 +10,18 @@ import {
   UAction,
   UActionGroup,
   UButton,
-  UCard,
-  UCardContent,
-  UCardHeader,
   UDialog,
   USwitch,
   UTable,
   UTag,
   defineTableColumns,
   message,
-  vLoading,
 } from '@veltra/desktop'
 import { onMounted, shallowRef, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 
 import EmptyState from '../components/EmptyState.vue'
+import ListSurface from '../components/ListSurface.vue'
 import { useEnabledOverride } from '../composables/useEnabledOverride'
 import { confirmAction } from '../confirm-action'
 import { dialogStyle } from '../dialog-style'
@@ -106,69 +103,60 @@ onMounted(refresh)
 </script>
 
 <template>
-  <u-card>
-    <u-card-header>
-      <div class="page-header">
-        <span>入站</span>
-        <div class="page-ops">
-          <u-button @click="router.push('/certs')">证书管理</u-button>
-          <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-          <u-button v-if="inbounds.length" type="primary" @click="pickerVisible = true">新建入站</u-button>
-        </div>
-      </div>
-    </u-card-header>
-    <u-card-content>
-      <div class="card-desc">
-        一个入站就是一个<b>真实监听端口</b>（协议 + 监听地址/端口 + TLS 等连接层配置）。
-        用户在「订阅用户」页统一管理：勾选入站即在该端口上生成独立凭据的节点，流量按用户单独累计，
-        这里只展示各入站下的用户数。任何改动保存后立即生效，内核随即按新配置重建。
-      </div>
-      <div v-loading="loading" class="table-wrap">
-        <u-table :columns="columns" :data="inbounds" row-key="id">
-          <template #empty>
-            <EmptyState
-              v-if="!loading"
-              title="暂无入站"
-              description="先创建一个入站（协议 + 监听地址/端口 + TLS 等），再到「订阅用户」页勾选它，为使用者生成节点"
-              cta-text="新建入站"
-              @cta="pickerVisible = true"
-            />
-          </template>
-          <template #column:protocol="{ rowData }">
-            <u-tag :type="protocolDef(rowData.protocol)?.recommended ? 'success' : 'info'">
-              {{ protocolDef(rowData.protocol)?.name ?? rowData.protocol }}
-            </u-tag>
-          </template>
-          <template #column:listen="{ rowData }">
-            <span class="mono">{{ listenLabel(rowData.listen, rowData.listenPort) }}</span>
-          </template>
-          <template #column:users="{ rowData }">
-            <span :class="{ 'cell-dim': !rowData.userCount }">{{ rowData.userCount }} 个</span>
-          </template>
-          <template #column:warnings="{ rowData }">
-            <u-tag v-if="rowData.warnings?.length" type="warning" :title="rowData.warnings.join('\n')">
-              ⚠ {{ rowData.warnings.length }}
-            </u-tag>
-            <span v-else class="cell-dim">—</span>
-          </template>
-          <template #column:enabled="{ rowData }">
-            <u-switch
-              size="small"
-              :model-value="rowEnabled(rowData as Inbound)"
-              :disabled="togglingId === rowData.id"
-              @update:model-value="(v: boolean) => handleToggle(rowData as Inbound, v)"
-            />
-          </template>
-          <template #column:actions="{ rowData }">
-            <u-action-group :loading="deletingId === rowData.id">
-              <u-action @run="inboundForm?.openEdit(rowData as Inbound)">编辑</u-action>
-              <u-action type="danger" @run="handleDelete(rowData as Inbound)">删除</u-action>
-            </u-action-group>
-          </template>
-        </u-table>
-      </div>
-    </u-card-content>
-  </u-card>
+  <Teleport defer to="#page-actions">
+    <u-button @click="router.push('/certs')">证书管理</u-button>
+    <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
+    <u-button v-if="inbounds.length" type="primary" @click="pickerVisible = true">新建入站</u-button>
+  </Teleport>
+
+  <ListSurface :loading="loading">
+    <template #meta>
+      共 {{ inbounds.length }} 个入站 · {{ inbounds.filter((item) => item.enabled).length }} 个已启用
+    </template>
+
+    <u-table :columns="columns" :data="inbounds" row-key="id" :stripe="false">
+      <template #empty>
+        <EmptyState
+          v-if="!loading"
+          title="暂无入站"
+          description="先创建一个入站（协议 + 监听地址/端口 + TLS 等），再到「订阅用户」页勾选它，为使用者生成节点"
+          cta-text="新建入站"
+          @cta="pickerVisible = true"
+        />
+      </template>
+      <template #column:protocol="{ rowData }">
+        <u-tag :type="protocolDef(rowData.protocol)?.recommended ? 'success' : 'info'">
+          {{ protocolDef(rowData.protocol)?.name ?? rowData.protocol }}
+        </u-tag>
+      </template>
+      <template #column:listen="{ rowData }">
+        <span class="mono">{{ listenLabel(rowData.listen, rowData.listenPort) }}</span>
+      </template>
+      <template #column:users="{ rowData }">
+        <span :class="{ 'cell-dim': !rowData.userCount }">{{ rowData.userCount }} 个</span>
+      </template>
+      <template #column:warnings="{ rowData }">
+        <u-tag v-if="rowData.warnings?.length" type="warning" :title="rowData.warnings.join('\n')">
+          ⚠ {{ rowData.warnings.length }}
+        </u-tag>
+        <span v-else class="cell-dim">—</span>
+      </template>
+      <template #column:enabled="{ rowData }">
+        <u-switch
+          size="small"
+          :model-value="rowEnabled(rowData as Inbound)"
+          :disabled="togglingId === rowData.id"
+          @update:model-value="(v: boolean) => handleToggle(rowData as Inbound, v)"
+        />
+      </template>
+      <template #column:actions="{ rowData }">
+        <u-action-group :loading="deletingId === rowData.id">
+          <u-action @run="inboundForm?.openEdit(rowData as Inbound)">编辑</u-action>
+          <u-action type="danger" @run="handleDelete(rowData as Inbound)">删除</u-action>
+        </u-action-group>
+      </template>
+    </u-table>
+  </ListSurface>
 
   <!-- 新建入口：推荐组排前分组展示 -->
   <u-dialog v-model="pickerVisible" title="新建入站" :style="dialogStyle(640)">
@@ -197,14 +185,7 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-/* page-header / page-ops / cell-dim / mono 为 App.vue 全局类 */
-
-.card-desc {
-  margin-bottom: 12px;
-  color: var(--u-text-color-second);
-  font-size: var(--u-font-size-main-small);
-  line-height: 1.7;
-}
+/* cell-dim / mono 为 App.vue 全局类 */
 
 .picker-tip {
   margin: 0 0 12px;

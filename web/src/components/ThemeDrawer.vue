@@ -1,26 +1,20 @@
-<!-- 主题抽屉：顶部一张实时大预览（真实组件 + 当前预设的令牌变量），下方是纯文字预设列表 + 侧栏深浅。
+<!-- 主题抽屉：顶部一张实时大预览（页头 + 卡片 + 底部导航坞，真实组件 + 当前预设的令牌变量），下方是纯文字预设列表。
      一次只渲染一张预览，避免 12 张缩略图糊成一墙；点选即时生效并持久化 -->
 <script setup lang="ts">
-import { UDrawer, USegment } from '@veltra/desktop'
+import { UDrawer } from '@veltra/desktop'
 import { Check } from '@veltra/icons/normal'
 import { computed } from 'vue'
 
 import ThemePreviewCard from './ThemePreviewCard.vue'
-import { presetOptions, setNavVariant, setPreset, useTheme } from '../theme'
-import type { NavVariant } from '../theme'
+import { presetOptions, setPreset, useTheme } from '../theme'
 
 const visible = defineModel<boolean>({ default: false })
 
-const { presetId, navVariant } = useTheme()
+const { presetId } = useTheme()
 
 const groups = [
   { key: 'light', title: '浅色', items: presetOptions.filter((item) => item.series === 'light') },
   { key: 'dark', title: '深色', items: presetOptions.filter((item) => item.series === 'dark') },
-]
-
-const navItems: { label: string; value: NavVariant }[] = [
-  { label: '浅色', value: 'light' },
-  { label: '深色', value: 'dark' },
 ]
 
 const current = computed(() => presetOptions.find((item) => item.id === presetId.value) ?? presetOptions[0])
@@ -29,7 +23,7 @@ const current = computed(() => presetOptions.find((item) => item.id === presetId
 <template>
   <u-drawer v-model="visible" title="主题" :size="360" show-close>
     <div class="theme-drawer">
-      <ThemePreviewCard :theme="current.themeObject" :nav="navVariant" />
+      <ThemePreviewCard :theme="current.themeObject" />
 
       <section v-for="group in groups" :key="group.key" class="theme-group">
         <div class="theme-group-title">{{ group.title }}</div>
@@ -47,12 +41,6 @@ const current = computed(() => presetOptions.find((item) => item.id === presetId
             <Check v-if="presetId === item.id" class="preset-check" />
           </button>
         </div>
-      </section>
-
-      <section class="theme-group">
-        <div class="theme-group-title">侧栏</div>
-        <u-segment :model-value="navVariant" :items="navItems" block @update:model-value="setNavVariant" />
-        <p class="hint">默认浅色。亮色预设下为浅底深字；暗色预设下的「浅色」是比内容区更亮一档的深色面板。</p>
       </section>
     </div>
   </u-drawer>

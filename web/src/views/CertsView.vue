@@ -1,4 +1,4 @@
-<!-- 证书页：TLS 证书的一级管理页。页顶说明卡解释证书是什么、什么时候需要、三种来源怎么选；
+<!-- 证书页：TLS 证书的一级管理页。
      列表展示来源、域名、到期时间与剩余天数（已过期醒目提示）；新增支持一键自签 / 上传粘贴 PEM / 引用服务器路径。
      入站 TLS 的「选择证书」下拉直接引用这里的面板存储证书；证书被入站占用时删除会被后端拒绝。 -->
 <script setup lang="ts">
@@ -8,9 +8,6 @@ import {
   UAction,
   UActionGroup,
   UButton,
-  UCard,
-  UCardContent,
-  UCardHeader,
   UDialog,
   UFilePicker,
   UForm,
@@ -24,7 +21,6 @@ import {
   UTextarea,
   defineTableColumns,
   message,
-  vLoading,
 } from '@veltra/desktop'
 import type { FormExposed } from '@veltra/desktop'
 import { nextTick, onMounted, reactive, shallowRef, useTemplateRef } from 'vue'
@@ -32,6 +28,7 @@ import { nextTick, onMounted, reactive, shallowRef, useTemplateRef } from 'vue'
 import EmptyState from '../components/EmptyState.vue'
 import DialogFooter from '../components/DialogFooter.vue'
 import FormGroupCard from '../components/FormGroupCard.vue'
+import ListSurface from '../components/ListSurface.vue'
 import { confirmAction } from '../confirm-action'
 import { dialogStyle } from '../dialog-style'
 import { formatDateTime } from '../utils/format'
@@ -209,72 +206,49 @@ onMounted(refresh)
 </script>
 
 <template>
-  <!-- 页顶用途说明卡：什么是证书 / 什么时候需要 / 三种来源怎么选 -->
-  <u-card size="small" class="intro-card">
-    <u-card-header>证书是什么，什么时候需要</u-card-header>
-    <u-card-content>
-      <div>
-        TLS 证书（证书 + 私钥）用于入站启用 TLS 时的身份证明与握手加密。
-        当入站协议启用 TLS（Hysteria2 / TUIC / Trojan / VMess / AnyTLS 等）、客户端用域名连接时，就需要在这里准备一张证书供入站引用。
-      </div>
-      <ul class="intro-list">
-        <li><strong>一键自签</strong>：填域名与有效期即可生成，由面板保管。适合自用：浏览器访问会提示「不受信任」，属正常现象，代理客户端不受影响。</li>
-        <li><strong>上传 / 粘贴 PEM</strong>：已有正式证书（域名签发 / acme 工具导出）时交给面板保管，浏览器不再提示不受信任。</li>
-        <li><strong>引用服务器路径</strong>：证书文件由外部工具（如 certbot）自动轮换时，面板只引用路径不接管文件。</li>
-      </ul>
-      <div class="intro-note">本面板不做 ACME 自动申请；入站 TLS 的「选择证书」下拉即引用这里的面板存储证书。</div>
-    </u-card-content>
-  </u-card>
+  <Teleport defer to="#page-actions">
+    <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
+    <u-button v-if="certs.length" type="primary" @click="openCreate">新增证书</u-button>
+  </Teleport>
 
-  <u-card>
-    <u-card-header>
-      <div class="page-header">
-        <span>证书管理</span>
-        <div class="page-ops">
-          <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-          <u-button v-if="certs.length" type="primary" @click="openCreate">新增证书</u-button>
-        </div>
-      </div>
-    </u-card-header>
-    <u-card-content>
-      <div v-loading="loading" class="table-wrap">
-        <u-table :columns="columns" :data="certs" row-key="id" stripe>
-          <template #empty>
-            <EmptyState
-              v-if="!loading"
-              title="暂无证书"
-              description="还没有证书。自用可一键生成自签证书（填域名与有效期即可），有正式证书可上传或引用服务器路径"
-              cta-text="新增证书"
-              @cta="openCreate"
-            />
-          </template>
-          <template #column:mode="{ rowData }">
-            <u-tag :type="rowData.mode === 'managed' ? 'success' : 'info'">
-              {{ rowData.mode === 'managed' ? '面板存储' : '本地路径' }}
-            </u-tag>
-          </template>
-          <template #column:domains="{ rowData }">
-            <span v-if="rowData.domains?.length" class="cell-domains">{{ rowData.domains.join('、') }}</span>
-            <span v-else class="cell-dim">{{ rowData.certError ? '—' : rowData.certPath }}</span>
-          </template>
-          <template #column:expiry="{ rowData }">
-            <span :class="{ 'cell-expired': isExpired(rowData as Certificate) || rowData.certError }">
-              {{ expiryText(rowData as Certificate) }}
-            </span>
-          </template>
-          <template #column:status="{ rowData }">
-            <u-tag :type="certStatus(rowData as Certificate).type">{{ certStatus(rowData as Certificate).label }}</u-tag>
-          </template>
-          <template #column:actions="{ rowData }">
-            <u-action-group :loading="deletingId === rowData.id">
-              <u-action @run="openEdit(rowData as Certificate)">编辑</u-action>
-              <u-action type="danger" @run="handleDelete(rowData as Certificate)">删除</u-action>
-            </u-action-group>
-          </template>
-        </u-table>
-      </div>
-    </u-card-content>
-  </u-card>
+  <ListSurface :loading="loading">
+    <template #meta>共 {{ certs.length }} 张证书</template>
+
+    <u-table :columns="columns" :data="certs" row-key="id" :stripe="false">
+      <template #empty>
+        <EmptyState
+          v-if="!loading"
+          title="暂无证书"
+          description="还没有证书。自用可一键生成自签证书（填域名与有效期即可），有正式证书可上传或引用服务器路径"
+          cta-text="新增证书"
+          @cta="openCreate"
+        />
+      </template>
+      <template #column:mode="{ rowData }">
+        <u-tag :type="rowData.mode === 'managed' ? 'success' : 'info'">
+          {{ rowData.mode === 'managed' ? '面板存储' : '本地路径' }}
+        </u-tag>
+      </template>
+      <template #column:domains="{ rowData }">
+        <span v-if="rowData.domains?.length" class="cell-domains">{{ rowData.domains.join('、') }}</span>
+        <span v-else class="cell-dim">{{ rowData.certError ? '—' : rowData.certPath }}</span>
+      </template>
+      <template #column:expiry="{ rowData }">
+        <span :class="{ 'cell-expired': isExpired(rowData as Certificate) || rowData.certError }">
+          {{ expiryText(rowData as Certificate) }}
+        </span>
+      </template>
+      <template #column:status="{ rowData }">
+        <u-tag :type="certStatus(rowData as Certificate).type">{{ certStatus(rowData as Certificate).label }}</u-tag>
+      </template>
+      <template #column:actions="{ rowData }">
+        <u-action-group :loading="deletingId === rowData.id">
+          <u-action @run="openEdit(rowData as Certificate)">编辑</u-action>
+          <u-action type="danger" @run="handleDelete(rowData as Certificate)">删除</u-action>
+        </u-action-group>
+      </template>
+    </u-table>
+  </ListSurface>
 
   <u-dialog v-model="formVisible" :title="editing ? `编辑证书 · ${editing.name}` : '新增证书'" :style="dialogStyle(1120)">
     <!-- 内容超高时由 UDialog 自带滚动容器接管，header / footer 常驻 -->
@@ -392,7 +366,7 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-/* intro-card / intro-list / intro-note / page-header / page-ops 为 App.vue 全局类 */
+/* cell-dim / mono 为 App.vue 全局类，其余为本页局部样式 */
 
 .cell-domains {
   font-size: var(--u-font-size-main-small);

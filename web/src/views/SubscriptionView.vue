@@ -6,23 +6,19 @@ import {
   UAction,
   UActionGroup,
   UButton,
-  UCard,
-  UCardContent,
-  UCardHeader,
   UProgress,
   UTable,
   UTag,
   defineTableColumns,
   message,
-  vLoading,
 } from '@veltra/desktop'
 import { UserGroup } from '@veltra/icons/normal'
 import { onMounted, shallowRef } from 'vue'
+import { useRouter } from 'vue-router'
 
 import EmptyState from '../components/EmptyState.vue'
+import ListSurface from '../components/ListSurface.vue'
 import SubscriptionEditorDialog from '../components/SubscriptionEditorDialog.vue'
-import SubscriptionHostCard from '../components/SubscriptionHostCard.vue'
-import SubscriptionIPv6Card from '../components/SubscriptionIPv6Card.vue'
 import SubscriptionLinksDialog from '../components/SubscriptionLinksDialog.vue'
 import SubscriptionPreviewDialog from '../components/SubscriptionPreviewDialog.vue'
 import {
@@ -39,6 +35,7 @@ import { formatBytes, formatDateTime } from '../utils/format'
 
 // ---------- 列表 ----------
 
+const router = useRouter()
 const users = shallowRef<SubscriptionToken[]>([])
 const loading = shallowRef(true)
 const actingID = shallowRef(0)
@@ -204,95 +201,87 @@ onMounted(refresh)
 </script>
 
 <template>
-  <SubscriptionHostCard />
-  <SubscriptionIPv6Card />
+  <Teleport defer to="#page-actions">
+    <!-- 发布地址 / IPv6 入口是全局设置，收进设置页；这里留入口保证可发现性 -->
+    <u-button @click="router.push({ name: 'settings', query: { tab: 'publish' } })">发布设置</u-button>
+    <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
+    <u-button v-if="users.length" type="primary" @click="openEditor(null)">新建订阅用户</u-button>
+  </Teleport>
 
-  <u-card>
-    <u-card-header>
-      <div class="page-header">
-        <span>订阅用户</span>
-        <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-        <u-button v-if="users.length" type="primary" @click="openEditor(null)">新建订阅用户</u-button>
-      </div>
-    </u-card-header>
-    <u-card-content>
-      <p class="card-desc">
-        一位使用者（或一台设备）就是一个「订阅用户」，只有一条订阅链接，配额与到期时间都记在这条链接上。
-        勾选入站即在该入站里为这个人创建一个用户身份：<b>同一入站下的节点共用该入站的端口，但凭据各自独立</b>。
-        流量按用户归属统计，所以配额用尽、到期或停用时只暂停这个人的节点，同端口的其他人不受影响。
-      </p>
-      <div v-loading="loading" class="table-wrap">
-        <u-table :columns="columns" :data="users" row-key="id">
-          <template #empty>
-            <EmptyState
-              v-if="!loading"
-              :icon="UserGroup"
-              title="尚无订阅用户"
-              description="为每位使用者或每台设备创建一个订阅用户，勾选入站后即在该入站里得到独立凭据的节点与订阅链接"
-              cta-text="新建订阅用户"
-              @cta="openEditor(null)"
-            />
-          </template>
-          <template #column:name="{ rowData }">
-            <span :class="{ 'cell-dim': rowData.revoked }">{{ rowData.name || '未命名' }}</span>
-          </template>
-          <template #column:status="{ rowData }">
-            <u-tag :type="statusOf(rowData as SubscriptionToken).type">{{ statusOf(rowData as SubscriptionToken).label }}</u-tag>
-          </template>
-          <template #column:usage="{ rowData }">
-            <div class="usage">
-              <div class="usage-head">
-                <span>
-                  {{ formatBytes(rowData.usedBytes) }} /
-                  {{ rowData.trafficLimitBytes ? formatBytes(rowData.trafficLimitBytes) : '不限' }}
-                </span>
-                <span v-if="rowData.trafficLimitBytes" class="cell-dim">{{ usagePercent(rowData as SubscriptionToken) }}%</span>
-              </div>
-              <u-progress
-                v-if="rowData.trafficLimitBytes"
-                :percentage="usagePercent(rowData as SubscriptionToken)"
-                :type="rowData.overQuota ? 'danger' : 'primary'"
-              >
-                <template #default />
-              </u-progress>
-            </div>
-          </template>
-          <template #column:nodes="{ rowData }">
-            <span v-if="rowData.nodes.length">{{ nodeSummary(rowData as SubscriptionToken) }}</span>
-            <span v-else class="cell-dim">未勾选入站</span>
-          </template>
-          <template #column:expiresAt="{ rowData }">
-            {{ rowData.expiresAt ? formatDateTime(rowData.expiresAt) : '永久' }}
-          </template>
-          <template #column:lastUsedAt="{ rowData }">
-            <span :class="{ 'cell-dim': !rowData.lastUsedAt }">
-              {{ rowData.lastUsedAt ? formatDateTime(rowData.lastUsedAt) : '从未使用' }}
+  <ListSurface :loading="loading">
+    <template #meta>
+      共 {{ users.length }} 位订阅用户 · {{ users.filter((item) => !item.revoked).length }} 位启用中
+    </template>
+
+    <u-table :columns="columns" :data="users" row-key="id" :stripe="false">
+      <template #empty>
+        <EmptyState
+          v-if="!loading"
+          :icon="UserGroup"
+          title="尚无订阅用户"
+          description="为每位使用者或每台设备创建一个订阅用户，勾选入站后即在该入站里得到独立凭据的节点与订阅链接"
+          cta-text="新建订阅用户"
+          @cta="openEditor(null)"
+        />
+      </template>
+      <template #column:name="{ rowData }">
+        <span :class="{ 'cell-dim': rowData.revoked }">{{ rowData.name || '未命名' }}</span>
+      </template>
+      <template #column:status="{ rowData }">
+        <u-tag :type="statusOf(rowData as SubscriptionToken).type">{{ statusOf(rowData as SubscriptionToken).label }}</u-tag>
+      </template>
+      <template #column:usage="{ rowData }">
+        <div class="usage">
+          <div class="usage-head">
+            <span>
+              {{ formatBytes(rowData.usedBytes) }} /
+              {{ rowData.trafficLimitBytes ? formatBytes(rowData.trafficLimitBytes) : '不限' }}
             </span>
-          </template>
-          <template #column:links="{ rowData }">
-            <div class="links-cell">
-              <u-button text type="primary" size="small" @click="openLinks(rowData as SubscriptionToken)">查看订阅</u-button>
-              <u-button text type="primary" size="small" @click="openPreview(rowData as SubscriptionToken)">预览</u-button>
-            </div>
-          </template>
-          <template #column:actions="{ rowData }">
-            <!-- 5 个动作超出 max=3：编辑/启停内联，其余收进「更多」下拉 -->
-            <u-action-group :max="3" :loading="actingID === rowData.id">
-              <u-action @run="openEditor(rowData as SubscriptionToken)">编辑</u-action>
-              <!-- 停用会让客户端立刻断供：气泡确认即可；清零流量同样在气泡里确认 -->
-              <u-action :need-confirm="!rowData.revoked" @run="handleToggle(rowData as SubscriptionToken)">
-                {{ rowData.revoked ? '启用' : '停用' }}
-              </u-action>
-              <!-- 重置链接会换令牌、删除会连节点与流量一起删，走弹窗说清后果 -->
-              <u-action @run="handleReset(rowData as SubscriptionToken)">重置链接</u-action>
-              <u-action need-confirm @run="handleResetTraffic(rowData as SubscriptionToken)">清零流量</u-action>
-              <u-action type="danger" @run="handleDelete(rowData as SubscriptionToken)">删除</u-action>
-            </u-action-group>
-          </template>
-        </u-table>
-      </div>
-    </u-card-content>
-  </u-card>
+            <span v-if="rowData.trafficLimitBytes" class="cell-dim">{{ usagePercent(rowData as SubscriptionToken) }}%</span>
+          </div>
+          <u-progress
+            v-if="rowData.trafficLimitBytes"
+            :percentage="usagePercent(rowData as SubscriptionToken)"
+            :type="rowData.overQuota ? 'danger' : 'primary'"
+          >
+            <template #default />
+          </u-progress>
+        </div>
+      </template>
+      <template #column:nodes="{ rowData }">
+        <span v-if="rowData.nodes.length">{{ nodeSummary(rowData as SubscriptionToken) }}</span>
+        <span v-else class="cell-dim">未勾选入站</span>
+      </template>
+      <template #column:expiresAt="{ rowData }">
+        {{ rowData.expiresAt ? formatDateTime(rowData.expiresAt) : '永久' }}
+      </template>
+      <template #column:lastUsedAt="{ rowData }">
+        <span :class="{ 'cell-dim': !rowData.lastUsedAt }">
+          {{ rowData.lastUsedAt ? formatDateTime(rowData.lastUsedAt) : '从未使用' }}
+        </span>
+      </template>
+      <template #column:links="{ rowData }">
+        <div class="links-cell">
+          <u-button text type="primary" size="small" @click="openLinks(rowData as SubscriptionToken)">查看订阅</u-button>
+          <u-button text type="primary" size="small" @click="openPreview(rowData as SubscriptionToken)">预览</u-button>
+        </div>
+      </template>
+      <template #column:actions="{ rowData }">
+        <!-- 5 个动作超出 max=3：编辑/启停内联，其余收进「更多」下拉 -->
+        <u-action-group :max="3" :loading="actingID === rowData.id">
+          <u-action @run="openEditor(rowData as SubscriptionToken)">编辑</u-action>
+          <!-- 停用会让客户端立刻断供：气泡确认即可；清零流量同样在气泡里确认 -->
+          <u-action :need-confirm="!rowData.revoked" @run="handleToggle(rowData as SubscriptionToken)">
+            {{ rowData.revoked ? '启用' : '停用' }}
+          </u-action>
+          <!-- 重置链接会换令牌、删除会连节点与流量一起删，走弹窗说清后果 -->
+          <u-action @run="handleReset(rowData as SubscriptionToken)">重置链接</u-action>
+          <u-action need-confirm @run="handleResetTraffic(rowData as SubscriptionToken)">清零流量</u-action>
+          <u-action type="danger" @run="handleDelete(rowData as SubscriptionToken)">删除</u-action>
+        </u-action-group>
+      </template>
+    </u-table>
+  </ListSurface>
 
   <SubscriptionEditorDialog v-model:visible="editorVisible" :token="editorUser" @saved="handleEditorSaved" />
 
@@ -301,14 +290,7 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-/* page-header / cell-dim / table-wrap 为 App.vue 全局类 */
-
-.card-desc {
-  margin: 0 0 12px;
-  color: var(--u-text-color-second);
-  font-size: var(--u-font-size-main-small);
-  line-height: 1.7;
-}
+/* cell-dim / mono 为 App.vue 全局类 */
 
 .links-cell {
   display: flex;

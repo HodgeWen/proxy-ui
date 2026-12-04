@@ -1,5 +1,5 @@
 // 主题基建：12 套预设自带明暗系列，选中即直接 loadTheme，切换动画由库的 View Transitions 涟漪提供。
-// 只持久化「所选预设 + 侧栏深浅」两项；别处不要再调 loadTheme——同一轮里第二次 loadTheme 会开第二个
+// 只持久化「所选预设」一项；别处不要再调 loadTheme——同一轮里第二次 loadTheme 会开第二个
 // 过渡并捕捉到已切换的快照，涟漪就看不见了。
 import {
   auroraTheme,
@@ -19,9 +19,6 @@ import {
 } from '@veltra/styles/theme'
 import type { ThemeSeries, UITheme } from '@veltra/styles/theme'
 import { ref } from 'vue'
-
-/** 侧栏容器变体：只改 data-nav-variant，不重建主题 */
-export type NavVariant = 'light' | 'dark'
 
 /** 12 预设 id → 主题对象（id 即 @veltra/styles/theme 的导出名），浅色 6 套在前、深色 6 套在后 */
 const presets = {
@@ -57,7 +54,7 @@ const presetLabels: Record<PresetId, string> = {
   metalTheme: '金属',
 }
 
-/** 预设选项：展示名、系列与主题实例（缩略预览要按侧栏变体取色） */
+/** 预设选项：展示名、系列与主题实例（缩略预览按预设令牌取色） */
 export interface PresetOption {
   id: PresetId
   label: string
@@ -76,12 +73,10 @@ const STORAGE_KEY = 'proxy-ui-theme'
 
 interface PersistedTheme {
   preset: PresetId
-  nav: NavVariant
 }
 
 // 模块级共享状态：useTheme 在多处调用返回同一份
 const presetId = ref<PresetId>('lightTheme')
-const navVariant = ref<NavVariant>('light')
 
 function readPersisted(): Partial<PersistedTheme> {
   try {
@@ -94,7 +89,7 @@ function readPersisted(): Partial<PersistedTheme> {
 }
 
 function persist(): void {
-  const value: PersistedTheme = { preset: presetId.value, nav: navVariant.value }
+  const value: PersistedTheme = { preset: presetId.value }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
 }
 
@@ -111,9 +106,6 @@ export function initTheme(): void {
   if (typeof saved.preset === 'string' && Object.hasOwn(presets, saved.preset)) {
     presetId.value = saved.preset as PresetId
   }
-  if (saved.nav === 'light' || saved.nav === 'dark') {
-    navVariant.value = saved.nav
-  }
   loadTheme(presets[presetId.value], false)
 }
 
@@ -124,13 +116,7 @@ export function setPreset(id: PresetId): void {
   applyTheme()
 }
 
-/** 切换侧栏深浅：容器级变体，即时生效并持久化 */
-export function setNavVariant(next: NavVariant): void {
-  navVariant.value = next
-  persist()
-}
-
-/** 主题状态 composable：当前预设 id 与侧栏变体 */
+/** 主题状态 composable：当前预设 id */
 export function useTheme() {
-  return { presetId, navVariant }
+  return { presetId }
 }

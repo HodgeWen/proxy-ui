@@ -40,7 +40,7 @@ import { protocolDef } from '../inbound-schema'
 import type { ChartConfiguration, ChartDataset, TooltipItem } from '../utils/chart'
 import { useChartPalette, withAlpha } from '../utils/chart-theme'
 import type { ChartPalette } from '../utils/chart-theme'
-import { formatBytes, formatDateTime, formatUptime } from '../utils/format'
+import { formatBytes, formatUptime } from '../utils/format'
 
 const router = useRouter()
 const palette = useChartPalette()
@@ -408,21 +408,6 @@ const inboundKPI = computed(() => {
   return { total: resp.total.up + resp.total.down, busiest, count: resp.series.length }
 })
 
-const inboundColumns = defineTableColumns([
-  { key: 'inbound', name: '入站', minWidth: 130 },
-  { key: 'up', name: '上行', width: 100, align: 'right' },
-  { key: 'down', name: '下行', width: 100, align: 'right' },
-  { key: 'total', name: '合计', width: 100, align: 'right' },
-])
-const inboundRows = computed(() =>
-  (inboundSeries.value?.series ?? []).map((series) => ({
-    inbound: series.key,
-    up: formatBytes(series.up),
-    down: formatBytes(series.down),
-    total: formatBytes(series.up + series.down),
-  })),
-)
-
 type InboundChartDataset = ChartDataset<'bar'> & { up: number[]; down: number[] }
 
 const inboundChartConfig = computed<ChartConfiguration<'bar'>>(() => {
@@ -459,13 +444,6 @@ const inboundChartConfig = computed<ChartConfiguration<'bar'>>(() => {
 
 const inboundHealth = shallowRef<InboundHealthResp | null>(null)
 const inboundHealthLoading = shallowRef(true)
-const healthColumns = defineTableColumns([
-  { key: 'inbound', name: '入站', minWidth: 130 },
-  { key: 'connections', name: '连接数', width: 90, align: 'right' },
-  { key: 'errors', name: '错误数', width: 80, align: 'right' },
-  { key: 'errorRateText', name: '错误率', width: 90, align: 'right' },
-  { key: 'lastErrorText', name: '最近错误', width: 170 },
-])
 
 async function refreshInboundHealth() {
   inboundHealthLoading.value = true
@@ -478,16 +456,6 @@ async function refreshInboundHealth() {
     inboundHealthLoading.value = false
   }
 }
-
-const inboundHealthRows = computed(() =>
-  (inboundHealth.value?.series ?? []).map((series) => ({
-    inbound: series.inbound,
-    connections: series.connections,
-    errors: series.errors,
-    errorRateText: series.connections > 0 ? `${(series.errorRate * 100).toFixed(2)}%` : '—',
-    lastErrorText: series.lastErrorAt ? formatDateTime(series.lastErrorAt) : '—',
-  })),
-)
 
 const inboundHealthKPI = computed(() => {
   const series = inboundHealth.value?.series ?? []
@@ -824,9 +792,6 @@ function formatRate(n: number): string {
           <div v-loading="inboundLoading && !inboundSeries" class="chart-host">
             <ChartCanvas :config="inboundChartConfig" :height="320" />
           </div>
-          <div class="table-wrap inbound-table">
-            <u-table :columns="inboundColumns" :data="inboundRows" row-key="inbound" size="small" stripe />
-          </div>
         </u-card-content>
       </u-card>
 
@@ -856,9 +821,6 @@ function formatRate(n: number): string {
           </div>
           <div v-loading="inboundHealthLoading && !inboundHealth" class="chart-host">
             <ChartCanvas :config="inboundHealthChartConfig" :height="250" />
-          </div>
-          <div class="table-wrap health-table">
-            <u-table :columns="healthColumns" :data="inboundHealthRows" row-key="inbound" size="small" stripe />
           </div>
           <p class="hint">
             握手失败、认证失败、异常断开、公网端口扫描都会被计入错误，因此这里反映的是「连接健康度」，不是链路丢包。
@@ -965,15 +927,10 @@ function formatRate(n: number): string {
 
 <style scoped>
 .dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   padding-bottom: 8px;
-}
-
-.dash-card {
-  margin-bottom: 16px;
-}
-
-.dash-alert {
-  margin-bottom: 16px;
 }
 
 .dashboard-grid {
@@ -990,7 +947,6 @@ function formatRate(n: number): string {
 }
 
 .dashboard-grid > .dash-card {
-  margin-bottom: 0;
   min-width: 0;
 }
 
@@ -1356,12 +1312,6 @@ function formatRate(n: number): string {
   font-variant-numeric: tabular-nums;
 }
 
-.inbound-table,
-.health-table {
-  margin-top: 10px;
-  max-height: 220px;
-  overflow: auto;
-}
 
 /* ---------- 响应式 ---------- */
 

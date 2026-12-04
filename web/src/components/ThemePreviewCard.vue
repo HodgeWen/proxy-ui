@@ -1,22 +1,18 @@
-<!-- 主题预览：把某个预设的 --u-* 变量注入本容器，里面放真实组件（侧栏条目 / 标签 / 按钮 / 指标卡）。
-     看到的就是「换上去之后界面长什么样」，而不是画出来的假骨架。变量取自 UITheme 本体 -->
+<!-- 主题预览：把某个预设的 --u-* 变量注入本容器，里面放真实组件（页头 / 指标卡 / 底部导航坞）。
+      看到的就是「换上去之后界面长什么样」，而不是画出来的假骨架。变量取自 UITheme 本体 -->
 <script setup lang="ts">
-import { UButton, UTag } from '@veltra/desktop'
+import { UButton } from '@veltra/desktop'
 import type { UITheme } from '@veltra/styles/theme'
 import { computed } from 'vue'
 
-import type { NavVariant } from '../theme'
-
 const props = defineProps<{
   theme: UITheme
-  /** 侧栏变体：预览里的侧栏与抽屉当前的侧栏选择一致 */
-  nav: NavVariant
 }>()
 
 /** 主题声明列表 → 内联样式对象；同名变量只覆盖本容器，不影响全局 */
 const vars = computed(() => {
   const raw = props.theme.theme
-  const decls = [...props.theme.themeToDeclarationList(raw), ...props.theme.navSidebarDecls(raw, props.nav)]
+  const decls = [...props.theme.themeToDeclarationList(raw), ...props.theme.navSidebarDecls(raw, 'light')]
   const style: Record<string, string> = {}
   for (const decl of decls) {
     const index = decl.indexOf(':')
@@ -29,19 +25,16 @@ const vars = computed(() => {
 
 <template>
   <div class="pv" :style="vars" aria-hidden="true">
-    <div class="pv-nav">
-      <span class="pv-brand"></span>
-      <span class="pv-item pv-item--active">仪表盘</span>
-      <span class="pv-item">入站</span>
-      <span class="pv-item">出站</span>
-      <span class="pv-item">规则</span>
-      <span class="pv-item">设置</span>
-    </div>
-
-    <div class="pv-main">
+    <div class="pv-page">
       <div class="pv-head">
-        <span class="pv-title">流量概览</span>
-        <u-tag size="small" status="success">运行中</u-tag>
+        <div class="pv-heading">
+          <span class="pv-index">01</span>
+          <div class="pv-copy">
+            <span class="pv-title">流量概览</span>
+            <span class="pv-sub">实时速率与用户统计</span>
+          </div>
+        </div>
+        <u-button size="small" type="primary">新建入站</u-button>
       </div>
 
       <div class="pv-cards">
@@ -54,12 +47,15 @@ const vars = computed(() => {
           <span class="pv-metric">8.06 MB/s</span>
         </div>
       </div>
+    </div>
 
-      <div class="pv-foot">
-        <span class="pv-dot"></span>
-        <span class="pv-foot-text">内核运行中</span>
-        <u-button size="small" type="primary">查看日志</u-button>
-      </div>
+    <!-- 迷你导航坞：预览的是真实表面的底色、毛玻璃边界与选中态 -->
+    <div class="pv-dock">
+      <span class="pv-item pv-item--active">仪表盘</span>
+      <span class="pv-item">入站</span>
+      <span class="pv-item">出站</span>
+      <span class="pv-item">规则</span>
+      <span class="pv-item">设置</span>
     </div>
   </div>
 </template>
@@ -67,66 +63,65 @@ const vars = computed(() => {
 <style scoped>
 .pv {
   display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--u-border-color);
   border-radius: var(--u-radius-default);
-  overflow: hidden;
   background: var(--u-bg-color-bottom);
   color: var(--u-text-color-main);
 }
 
-.pv-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 96px;
-  flex-shrink: 0;
-  padding: 10px 7px;
-  background: var(--u-nav-bg-color);
-  color: var(--u-nav-color);
-}
-
-.pv-brand {
-  width: 14px;
-  height: 14px;
-  margin: 0 0 6px 5px;
-  border-radius: 4px;
-  background: var(--u-color-primary);
-}
-
-.pv-item {
-  padding: 3px 6px;
-  border-radius: 5px;
-  font-size: 11px;
-  line-height: 1.6;
-  white-space: nowrap;
-}
-
-.pv-item--active {
-  background: var(--u-nav-active-bg);
-  color: var(--u-nav-active-color);
-  font-weight: 600;
-}
-
-.pv-main {
+.pv-page {
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 12px 14px;
+  padding: 12px 14px 14px;
 }
 
 .pv-head {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 8px;
 }
 
+.pv-heading {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pv-index {
+  padding-bottom: 1px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--u-color-primary);
+}
+
+.pv-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .pv-title {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
   color: var(--u-text-color-title);
+}
+
+.pv-sub {
+  font-size: 9px;
+  line-height: 1.2;
+  color: var(--u-text-color-second);
 }
 
 .pv-cards {
@@ -145,7 +140,7 @@ const vars = computed(() => {
 }
 
 .pv-label {
-  font-size: 10px;
+  font-size: 9px;
   color: var(--u-text-color-second);
 }
 
@@ -156,22 +151,37 @@ const vars = computed(() => {
   color: var(--u-text-color-title);
 }
 
-.pv-foot {
+.pv-dock {
   display: flex;
   align-items: center;
-  gap: 6px;
+  align-self: center;
+  gap: 2px;
+  max-width: calc(100% - 20px);
+  margin: 0 10px 10px;
+  padding: 4px 5px;
+  overflow: hidden;
+  color: var(--u-nav-color);
+  background-color: var(--u-nav-bg-surface);
+  background-image: var(--u-nav-surface-overlay), var(--u-nav-bg-image, none);
+  border: 1px solid var(--u-nav-surface-hairline);
+  border-radius: 11px;
+  box-shadow:
+    0 12px 26px -16px rgba(var(--u-text-color-title-rgb), 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
-.pv-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--u-color-success);
+.pv-item {
+  padding: 3px 4px;
+  border-radius: 5px;
+  font-size: 8px;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
-.pv-foot-text {
-  flex: 1;
-  font-size: 11px;
-  color: var(--u-text-color-second);
+.pv-item--active {
+  color: var(--u-nav-active-color);
+  background: var(--u-nav-active-bg);
+  box-shadow: inset 0 0 0 1px rgba(var(--u-color-primary-rgb), 0.12);
+  font-weight: 650;
 }
 </style>

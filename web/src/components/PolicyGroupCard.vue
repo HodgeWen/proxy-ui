@@ -6,9 +6,6 @@ import {
   UAction,
   UActionGroup,
   UButton,
-  UCard,
-  UCardContent,
-  UCardHeader,
   UDialog,
   UForm,
   UFormItem,
@@ -20,7 +17,6 @@ import {
   UTag,
   defineTableColumns,
   message,
-  vLoading,
 } from '@veltra/desktop'
 import type { FormExposed } from '@veltra/desktop'
 import { computed, reactive, ref, shallowRef, useTemplateRef } from 'vue'
@@ -31,6 +27,7 @@ import { dialogStyle } from '../dialog-style'
 import EmptyState from './EmptyState.vue'
 import DialogFooter from './DialogFooter.vue'
 import FormGroupCard from './FormGroupCard.vue'
+import ListSurface from './ListSurface.vue'
 
 const props = defineProps<{
   groups: PolicyGroup[]
@@ -146,51 +143,47 @@ async function handleSave(): Promise<void> {
 </script>
 
 <template>
-  <u-card>
-    <u-card-header>
-      <!-- 页签已表明对象，卡片头只留主操作工具栏；列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-      <div class="card-ops">
-        <u-button v-if="groups.length" type="primary" @click="openCreate">新建策略组</u-button>
-      </div>
-    </u-card-header>
-    <u-card-content>
-      <div v-loading="loading" class="table-wrap">
-        <u-table :columns="columns" :data="groups" row-key="id" stripe>
-          <template #empty>
-            <EmptyState
-              v-if="!loading"
-              title="暂无策略组"
-              description="策略组会随订阅下发，在手机/电脑客户端上呈现为「节点选择 / 自动选择」这类分组；可先在「兜底与模板」页签应用预设模板生成，或新建一个"
-              cta-text="新建策略组"
-              @cta="openCreate"
-            />
-          </template>
-          <template #column:mode="{ rowData }">
-            <u-tag type="info">{{ modeLabel(rowData.mode) }}</u-tag>
-          </template>
-          <template #column:members="{ rowData }">
-            {{ rowData.members.join('，') || '—' }}
-          </template>
-          <template #column:enabled="{ rowData }">
-            <!-- USwitch 没有 loading，用 disabled 在请求期间挡住重复点击 -->
-            <u-switch
-              size="small"
-              :model-value="rowEnabled(rowData as PolicyGroup)"
-              :disabled="togglingId === rowData.id"
-              @update:model-value="(v: boolean) => handleToggle(rowData as PolicyGroup, v)"
-            />
-          </template>
-          <template #column:actions="{ rowData }">
-            <u-action-group :max="3" :loading="deletingId === rowData.id">
-              <u-action @run="openEdit(rowData as PolicyGroup)">编辑</u-action>
-              <!-- 确认交给 messageConfirm（需说明引用影响），不再叠 need-confirm 气泡 -->
-              <u-action type="danger" @run="handleDelete(rowData as PolicyGroup)">删除</u-action>
-            </u-action-group>
-          </template>
-        </u-table>
-      </div>
-    </u-card-content>
-  </u-card>
+  <ListSurface :loading="loading">
+    <template #meta>共 {{ groups.length }} 个策略组</template>
+    <template #actions>
+      <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
+      <u-button v-if="groups.length" type="primary" @click="openCreate">新建策略组</u-button>
+    </template>
+
+    <u-table :columns="columns" :data="groups" row-key="id" :stripe="false">
+      <template #empty>
+        <EmptyState
+          v-if="!loading"
+          title="暂无策略组"
+          description="策略组会随订阅下发，在手机/电脑客户端上呈现为「节点选择 / 自动选择」这类分组；可先在「兜底与模板」页签应用预设模板生成，或新建一个"
+          cta-text="新建策略组"
+          @cta="openCreate"
+        />
+      </template>
+      <template #column:mode="{ rowData }">
+        <u-tag type="info">{{ modeLabel(rowData.mode) }}</u-tag>
+      </template>
+      <template #column:members="{ rowData }">
+        {{ rowData.members.join('，') || '—' }}
+      </template>
+      <template #column:enabled="{ rowData }">
+        <!-- USwitch 没有 loading，用 disabled 在请求期间挡住重复点击 -->
+        <u-switch
+          size="small"
+          :model-value="rowEnabled(rowData as PolicyGroup)"
+          :disabled="togglingId === rowData.id"
+          @update:model-value="(v: boolean) => handleToggle(rowData as PolicyGroup, v)"
+        />
+      </template>
+      <template #column:actions="{ rowData }">
+        <u-action-group :max="3" :loading="deletingId === rowData.id">
+          <u-action @run="openEdit(rowData as PolicyGroup)">编辑</u-action>
+          <!-- 确认交给 messageConfirm（需说明引用影响），不再叠 need-confirm 气泡 -->
+          <u-action type="danger" @run="handleDelete(rowData as PolicyGroup)">删除</u-action>
+        </u-action-group>
+      </template>
+    </u-table>
+  </ListSurface>
 
   <u-dialog v-model="formVisible" :title="editing ? `编辑策略组 · ${editing.name}` : '新建策略组'" :style="dialogStyle(760)">
     <u-form ref="formRef" :model="form" :cols="1" label-width="92px">
@@ -234,4 +227,3 @@ async function handleSave(): Promise<void> {
     </template>
   </u-dialog>
 </template>
-<!-- card-ops 为 App.vue 全局类（卡片头工具栏，靠右与表格操作列对齐），本组件无其它局部样式 -->

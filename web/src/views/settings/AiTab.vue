@@ -160,7 +160,7 @@ onActivated(() => {
       <div v-loading="aiLoading && !aiProviders.length" class="ai-list-wrap">
         <p class="section-desc">
           新增供应商后从其 /models 导入或手工添加模型，每个模型可维护推理等级；Key 仅保存在服务端，
-          对话经面板代理转发，从顶栏「AI 助手」打开。
+          对话经面板代理转发，从底部导航坞「AI 助手」打开。
         </p>
         <p v-if="!aiLoading && !aiProviders.length" class="section-desc">
           还没有供应商，点右上角「新增供应商」开始配置。
