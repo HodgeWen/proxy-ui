@@ -27,17 +27,39 @@ func (a *API) HandleStatsRealtime(c *gin.Context) {
 	OK(c, realtimeStatsResp{Up: rates.Up, Down: rates.Down, At: at})
 }
 
-// trafficRow 按用户累计流量视图。
-type trafficRow struct {
-	Tag           string `json:"tag"`           // 用户名
-	Subscriber    string `json:"subscriber"`    // 归属订阅用户备注（未绑定为空）
-	InboundName   string `json:"inboundName"`   // 所属入站名
+// userTrafficNodeRow 订阅用户在当前绑定入站下的节点用量。
+type userTrafficNodeRow struct {
+	UserID        uint   `json:"userId"`        // 入站用户 ID
+	NodeName      string `json:"nodeName"`      // 节点名（内核统计键）
+	InboundName   string `json:"inboundName"`   // 入站名
 	Protocol      string `json:"protocol"`      // 协议
-	UploadBytes   int64  `json:"uploadBytes"`   // 上行累计字节数
-	DownloadBytes int64  `json:"downloadBytes"` // 下行累计字节数
+	Enabled       bool   `json:"enabled"`       // 是否生效
+	Suspended     bool   `json:"suspended"`     // 是否被系统暂停
+	UploadBytes   int64  `json:"uploadBytes"`   // 本节点上行累计
+	DownloadBytes int64  `json:"downloadBytes"` // 本节点下行累计
 }
 
-// HandleStatsUserTraffic GET /api/stats/user-traffic 按用户累计流量（含未产生流量的用户）。
+// userTrafficRow 按订阅用户聚合的累计流量视图；节点明细放在 Nodes 里供展开查看。
+//
+// 累计值唯一来源是 TokenTraffic（与订阅页 usedBytes 同口径），不再按用户名逐节点拼接，
+// 取消勾选/重新勾选入站都不会让同名旧节点的流量串到新用户或让配额清零。
+type userTrafficRow struct {
+	TokenID           uint                 `json:"tokenId"`           // 订阅用户 ID
+	Name              string               `json:"name"`              // 订阅用户名
+	UploadBytes       int64                `json:"uploadBytes"`       // 累计上传
+	DownloadBytes     int64                `json:"downloadBytes"`     // 累计下载
+	TotalBytes        int64                `json:"totalBytes"`        // 累计合计
+	TrafficLimitBytes int64                `json:"trafficLimitBytes"` // 流量配额（0 不限）
+	ExpiresAt         *time.Time           `json:"expiresAt"`         // 到期时间（空为永久）
+	Expired           bool                 `json:"expired"`           // 是否已到期
+	Revoked           bool                 `json:"revoked"`           // 是否手动停用
+	OverQuota         bool                 `json:"overQuota"`         // 是否超出配额
+	NodeCount         int                  `json:"nodeCount"`         // 当前绑定节点数
+	RemovedBytes      int64                `json:"removedBytes"`      // 已移除节点留下的历史流量（仅计入合计）
+	Nodes             []userTrafficNodeRow `json:"nodes"`             // 当前节点明细
+}
+
+// HandleStatsUserTraffic GET /api/stats/user-traffic 按订阅用户聚合累计流量（含零流量用户）。
 func (a *API) HandleStatsUserTraffic(c *gin.Context) {
 	rows, err := a.trafficRows()
 	if err != nil {
@@ -47,40 +69,53 @@ func (a *API) HandleStatsUserTraffic(c *gin.Context) {
 	OK(c, rows)
 }
 
-// trafficRows 组装按用户累计流量视图。
-func (a *API) trafficRows() ([]trafficRow, error) {
-	var users []db.InboundUser
-	if err := a.db.Order("inbound_id, id").Find(&users).Error; err != nil {
+// trafficRows 组装按订阅用户聚合的累计流量视图：一位订阅用户一行，节点明细用于展开。
+func (a *API) trafficRows() ([]userTrafficRow, error) {
+	var tokens []db.SubscriptionToken
+	if err := a.db.Order("id").Find(&tokens).Error; err != nil {
 		return nil, err
 	}
-	var inbounds []db.Inbound
-	if err := a.db.Find(&inbounds).Error; err != nil {
+	var totals []db.TokenTraffic
+	if err := a.db.Find(&totals).Error; err != nil {
 		return nil, err
 	}
-	inMeta := make(map[uint]db.Inbound, len(inbounds))
-	for _, in := range inbounds {
-		inMeta[in.ID] = in
+	totalByToken := make(map[uint]db.TokenTraffic, len(totals))
+	for _, t := range totals {
+		totalByToken[t.TokenID] = t
 	}
-	bindings, names, err := a.bindingMap()
+	nodesByToken, err := a.tokenNodesByToken()
 	if err != nil {
 		return nil, err
 	}
-	traffic, err := a.trafficByTag()
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]trafficRow, 0, len(users))
-	for _, u := range users {
-		in := inMeta[u.InboundID]
-		t := traffic[u.Name]
-		row := trafficRow{
-			Tag: u.Name, InboundName: in.Name, Protocol: in.Protocol,
-			UploadBytes: t.UploadBytes, DownloadBytes: t.DownloadBytes,
+	now := time.Now()
+	rows := make([]userTrafficRow, 0, len(tokens))
+	for _, token := range tokens {
+		total := totalByToken[token.ID]
+		nodes := nodesByToken[token.ID]
+		nodeRows := make([]userTrafficNodeRow, 0, len(nodes))
+		var nodeUp, nodeDown int64
+		for _, node := range nodes {
+			nodeUp += node.UploadBytes
+			nodeDown += node.DownloadBytes
+			nodeRows = append(nodeRows, userTrafficNodeRow{
+				UserID: node.UserID, NodeName: node.Name,
+				InboundName: node.InboundName, Protocol: node.Protocol,
+				Enabled: node.Enabled, Suspended: node.Suspended,
+				UploadBytes: node.UploadBytes, DownloadBytes: node.DownloadBytes,
+			})
 		}
-		if b, ok := bindings[u.ID]; ok {
-			row.Subscriber = names[b.TokenID]
-		}
-		rows = append(rows, row)
+		used := total.UploadBytes + total.DownloadBytes
+		rows = append(rows, userTrafficRow{
+			TokenID: token.ID, Name: token.Name,
+			UploadBytes: total.UploadBytes, DownloadBytes: total.DownloadBytes, TotalBytes: used,
+			TrafficLimitBytes: token.TrafficLimitBytes, ExpiresAt: token.ExpiresAt,
+			Expired:      token.ExpiresAt != nil && now.After(*token.ExpiresAt),
+			Revoked:      token.Revoked,
+			OverQuota:    token.TrafficLimitBytes > 0 && used >= token.TrafficLimitBytes,
+			NodeCount:    len(nodeRows),
+			RemovedBytes: max(used-(nodeUp+nodeDown), 0),
+			Nodes:        nodeRows,
+		})
 	}
 	return rows, nil
 }
@@ -130,7 +165,7 @@ func (a *API) registerStatsAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "get_user_traffic",
-		Description: "查询按入站用户统计的持久化上下行累计流量（含所属订阅用户、入站名、协议及零流量用户，面板重启不丢失）",
+		Description: "查询按订阅用户聚合的持久化上下行累计流量（与订阅页 usedBytes 同口径，含零流量用户）；每行带当前节点明细与已移除节点的历史流量提示，面板重启不丢失",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
 			return a.trafficRows()

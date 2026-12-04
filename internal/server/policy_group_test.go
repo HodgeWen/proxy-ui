@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// TestFixedGroupSubscriptionIncludesNodes 复现用户报告的场景：应用规则模板（无自定义出站，
-// proxy 组成员在服务端只有 direct），把策略组模式改成「固定代理」后拉订阅——
-// 客户端 proxy 组必须仍包含该用户的节点，不能只剩 DIRECT。
+// TestFixedGroupSubscriptionIncludesNodes 应用规则模板（模板组自动收集启用入站），
+// 把策略组模式改成「固定代理」后拉订阅——客户端 proxy 组必须包含该用户的节点，不能只剩 DIRECT。
 func TestFixedGroupSubscriptionIncludesNodes(t *testing.T) {
 	srv, _ := newTestServer(t)
 	client := setupAdmin(t, srv.URL)

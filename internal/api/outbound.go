@@ -265,6 +265,12 @@ func (a *API) applyOutboundReq(tx *gorm.DB, ob *db.Outbound, req outboundReq, id
 	if groupDup > 0 {
 		return fmt.Errorf("名称 %s 与策略组同名", ob.Name)
 	}
+	// 入站名会作为客户端节点 tag 参与策略组成员，与出站/策略组共享唯一命名空间
+	var inDup int64
+	tx.Model(&db.Inbound{}).Where("name = ?", ob.Name).Count(&inDup)
+	if inDup > 0 {
+		return fmt.Errorf("名称 %s 与入站同名", ob.Name)
+	}
 	// direct 是内核内置出站 tag，规则/兜底/成员里的 direct 指向的是内置直连语义而不是
 	// 这条记录：把它改名会静默改写所有「直连」规则（加上类型变更就变成走代理了）。
 	if oldName == db.OutboundTypeDirect && ob.Name != db.OutboundTypeDirect {

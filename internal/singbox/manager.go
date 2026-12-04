@@ -57,6 +57,8 @@ type Manager struct {
 	lastGood   *Config // 上一个成功启动的配置（新配置启动失败时回滚）
 	lastErr    string  // 最近一次启动失败原因（成功启动后清空）
 	logs       logBuffer
+	logHookMu  sync.RWMutex
+	logHook    func(level log.Level, message string) // 内核日志观察回调（入站连接事件统计）
 }
 
 // New 构造内核管理器；dir 为工作目录（<data>/core）。
@@ -300,8 +302,27 @@ func (m *Manager) CheckConfig(cfg Config) error {
 type panelPlatformWriter struct{ mgr *Manager }
 
 // WriteMessage 实现 log.PlatformWriter。
-func (w *panelPlatformWriter) WriteMessage(_ log.Level, message string) {
+func (w *panelPlatformWriter) WriteMessage(level log.Level, message string) {
 	w.mgr.log("core", message)
+	w.mgr.observeLog(level, message)
+}
+
+// SetLogObserver 注册内核日志观察回调（统计采集据此解析入站连接与错误）。
+// 回调在日志写入线程同步执行，不得阻塞或反向调用内核。
+func (m *Manager) SetLogObserver(fn func(level log.Level, message string)) {
+	m.logHookMu.Lock()
+	defer m.logHookMu.Unlock()
+	m.logHook = fn
+}
+
+// observeLog 调用当前日志观察回调。
+func (m *Manager) observeLog(level log.Level, message string) {
+	m.logHookMu.RLock()
+	fn := m.logHook
+	m.logHookMu.RUnlock()
+	if fn != nil {
+		fn(level, message)
+	}
 }
 
 // log 追加一行日志（不持管理器锁，可从内核回调任意线程安全调用）。

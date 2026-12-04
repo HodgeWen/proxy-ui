@@ -59,7 +59,7 @@ type NodeSpec struct {
 }
 
 // Assemble 组装订阅数据：节点解析为客户端节点，策略组成员与规则/兜底出站映射为
-// 客户端可用 tag；无可用策略组时以全部节点合成默认组。
+// 客户端可用 tag；面板完全没有配置策略组时，才以全部节点合成默认组。
 func Assemble(server string, nodes []NodeSpec, groups []singbox.GroupEntry, rules []singbox.RuleEntry, final string, dns *singbox.DNSConfig) (Data, error) {
 	d := Data{Server: server, DNS: dns}
 	nodeTags := make([]string, 0, len(nodes))
@@ -90,7 +90,7 @@ func Assemble(server string, nodes []NodeSpec, groups []singbox.GroupEntry, rule
 	for _, t := range nodeTags {
 		nodeSet[t] = true
 	}
-	// 节点 tag 是用户名，策略组是同一 tag 命名空间里的出站：重名会让客户端报
+	// 节点 tag 是入站名，策略组是同一 tag 命名空间里的出站：重名会让客户端报
 	// duplicate outbound tag 而拒绝加载整份配置。重名的组改个不冲突的名字，
 	// 规则与兜底出站里的引用用同一份映射跟着改（否则会静默指向另一个组）。
 	groups, renamed := renameCollidingGroups(groups, nodeSet)
@@ -98,60 +98,39 @@ func Assemble(server string, nodes []NodeSpec, groups []singbox.GroupEntry, rule
 	for _, g := range groups {
 		activeGroups[g.Name] = true
 	}
-	// mapMembers 把服务端的成员列表映射为客户端可用成员：订阅节点、direct 与仍存在的策略组
-	// 原样保留；服务端专属的自定义出站在客户端并不存在，必须剔除——否则该组在客户端没有实际
-	// 代理出口。成员按原顺序保留，所以「固定代理默认选首个成员」的语义不变。
+	// mapMembers 把面板里的成员映射为客户端可用成员：订阅节点、direct 与仍存在的策略组
+	// 原样保留；历史数据里的服务端自定义出站在客户端并不存在，必须剔除。成员按原顺序保留，
+	// 所以「固定代理默认选首个成员」的语义不变。
 	//
-	// 组内已无任何代理出口（只剩 direct，或成员全被剔除）时用该订阅用户的全部节点填充：
-	//   - 固定代理（selector）把 direct 留在末尾，客户端里仍可手动切到直连；
-	//   - 自动选择 / 故障转移（urltest）不补 direct，否则延迟近 0 的 DIRECT 必然夺走整组。
+	// 这里不再做「组内没有代理出口就填入全部节点」的兜底：成员是用户显式选的，direct 就该
+	// 只得到 direct，没选中的入站也不应被塞进来；过滤后为空的组由下面的收敛循环丢弃。
 	//
 	// allowGroup 决定某个策略组引用是否保留（自引用与已丢弃的组由调用方排除）。
 	mapMembers := func(g singbox.GroupEntry, allowGroup func(name string) bool) []string {
 		members := make([]string, 0, len(g.Members))
 		seen := make(map[string]bool, len(g.Members))
-		hasProxyExit := false
-		explicitDirect := false
 		for _, m := range g.Members {
 			if seen[m] {
 				continue // 内核拒绝同组内重复 tag
 			}
-			switch {
-			case nodeSet[m]:
-				hasProxyExit = true
-				seen[m] = true
-				members = append(members, m)
+			if !nodeSet[m] && m != directTag && !allowGroup(m) {
+				continue
+			}
+			seen[m] = true
+			members = append(members, m)
+			if nodeSet[m] {
 				for _, v := range variantsByBase[m] {
 					if !seen[v] && nodeSet[v] {
 						seen[v] = true
 						members = append(members, v)
 					}
 				}
-				continue
-			case m == directTag:
-				explicitDirect = true
-			case allowGroup(m):
-				hasProxyExit = true
-			default:
-				continue
 			}
-			seen[m] = true
-			members = append(members, m)
 		}
-		if hasProxyExit || len(nodeTags) == 0 {
-			// 自动选择 / 故障转移组不能混入 direct：DIRECT 延迟近 0，urltest 必然选中它，
-			// 整组等于变成直连（固定代理是手动选择器，保留 direct 才有意义）。
-			if g.Mode != singbox.GroupModeFixed {
-				return removeDirect(members)
-			}
-			return members
-		}
-		if explicitDirect && g.Mode == singbox.GroupModeFixed {
-			return append(append(make([]string, 0, len(nodeTags)+1), nodeTags...), directTag)
-		}
-		return nodeTags
+		return members
 	}
 
+	definedGroups := len(groups) > 0
 	// 策略组之间可以互相引用，但成环（A→B→A）会让客户端拒绝加载整份配置。先剔除闭合环的那条
 	// 引用（保留其余引用与声明顺序），再由下面的收敛循环处理因此变空的组。
 	candidates := singbox.BreakGroupCycles(groups)
@@ -180,8 +159,9 @@ func Assemble(server string, nodes []NodeSpec, groups []singbox.GroupEntry, rule
 	}
 	d.Groups = candidates
 
-	// 无可用策略组时合成包含全部节点的兜底组：客户端仍需一个节点选择入口
-	if len(d.Groups) == 0 && len(nodeTags) > 0 {
+	// 面板没有配置任何策略组时，合成包含全部节点的兜底组，客户端仍需一个节点选择入口；
+	// 配置过策略组但成员在客户端全部不可用时不再合成，避免「显式配了成员却冒出全部节点」。
+	if len(d.Groups) == 0 && !definedGroups && len(nodeTags) > 0 {
 		name := FallbackGroup
 		for nodeSet[name] {
 			name += "-group"
@@ -261,17 +241,6 @@ func renameCollidingGroups(groups []singbox.GroupEntry, nodeSet map[string]bool)
 		}
 	}
 	return out, renamed
-}
-
-// removeDirect 剔除成员列表里的 direct（保持其余顺序）。
-func removeDirect(members []string) []string {
-	out := make([]string, 0, len(members))
-	for _, m := range members {
-		if m != directTag {
-			out = append(out, m)
-		}
-	}
-	return out
 }
 
 // primaryProxyGroup 返回订阅里作为默认代理出口的策略组名（供客户端规则集下载与远程 DNS 绕过防火墙）；

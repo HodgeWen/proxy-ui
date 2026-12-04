@@ -5,6 +5,8 @@ import RuleListCard from '../components/RuleListCard.vue'
 import RuleSetCard from '../components/RuleSetCard.vue'
 import RuleSetDialog from '../components/RuleSetDialog.vue'
 import FinalTemplatesCard from '../components/FinalTemplatesCard.vue'
+import { listInbounds } from '../api/inbound'
+import type { Inbound } from '../api/inbound'
 import { listOutbounds } from '../api/outbound'
 import { getRouteFinal, listPolicyGroups, listRuleSets, listRuleTemplates, listRules } from '../api/rule'
 import type { PolicyGroup, RuleRecord, RuleSet, RuleTemplate } from '../api/rule'
@@ -25,6 +27,7 @@ const ruleSets = shallowRef<RuleSet[]>([])
 const groups = shallowRef<PolicyGroup[]>([])
 const templates = shallowRef<RuleTemplate[]>([])
 const outboundTags = shallowRef<string[]>([])
+const inbounds = shallowRef<Inbound[]>([])
 /** 首屏未加载完时各卡片不渲染空状态，避免闪一下「暂无数据」 */
 const loading = shallowRef(true)
 /** 规则模型详细说明：默认收起，首屏只留一行说明 */
@@ -44,21 +47,34 @@ const outboundOptions = computed(() => [
     .map((g) => ({ label: `${g.name}（策略组）`, value: g.name })),
 ])
 
+/** 策略组成员候选：只服务客户端订阅，可选入站节点、direct 与其它策略组 */
+const memberOptions = computed(() => [
+  { label: 'direct（直连）', value: 'direct' },
+  ...inbounds.value
+    .filter((i) => i.enabled)
+    .map((i) => ({ label: `${i.name}（入站节点）`, value: i.name })),
+  ...groups.value
+    .filter((g) => g.enabled)
+    .map((g) => ({ label: `${g.name}（策略组）`, value: g.name })),
+])
+
 /** 拉取页面全部数据；供挂载与各子卡片的 changed 事件复用 */
 async function refresh(): Promise<void> {
   try {
-    const [ruleList, setList, groupList, templateList, outboundList] = await Promise.all([
+    const [ruleList, setList, groupList, templateList, outboundList, inboundList] = await Promise.all([
       listRules(),
       listRuleSets(),
       listPolicyGroups(),
       listRuleTemplates(),
       listOutbounds(),
+      listInbounds(),
     ])
     rules.value = ruleList
     ruleSets.value = setList
     groups.value = groupList
     templates.value = templateList
     outboundTags.value = outboundList.filter((o) => o.enabled).map((o) => o.name)
+    inbounds.value = inboundList
   } catch {
     // 错误已由请求封装统一提示
   } finally {
@@ -132,7 +148,8 @@ onMounted(() => {
         </div>
         <div class="guide-note">
           这份规则双端生效：既写入服务端 sing-box 配置（服务器自身转发的流量），也随订阅下发到客户端（手机/电脑上的代理客户端本地分流）。规则集同理——一条规则集同一时刻只有一条内容项启用，其中
-          sing-box 源地址进 sing-box 配置，mihomo 源地址 + 行为进 mihomo 订阅，两端各取所需。
+          sing-box 源地址进 sing-box 配置，mihomo 源地址 + 行为进 mihomo 订阅，两端各取所需。出站选策略组时，客户端按分组下发，服务端内核按 direct
+          处理——策略组只服务客户端。
         </div>
       </div>
 
@@ -160,15 +177,16 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- 策略组：成员来自出站与其它策略组，供规则与兜底引用 -->
+    <!-- 策略组：只服务客户端订阅，成员来自入站、direct 与其它策略组 -->
     <template #groups>
       <div class="tab-head">
         <div class="tab-desc">
-          策略组聚合多个出站成员供「路由规则」与兜底出站引用，并随订阅下发为客户端里的分组选择器；成员来自「出站」页与其它策略组。
+          策略组只用于客户端订阅：成员来自入站（客户端节点）、direct 与其它策略组，随订阅下发为客户端里的分组选择器。服务器内核不使用这些分组，规则 /
+          兜底 / DNS 指向策略组时按 direct 处理。
         </div>
       </div>
       <div class="tab-body">
-        <policy-group-card :groups="groups" :outbound-options="outboundOptions" :loading="loading" @changed="refresh" />
+        <policy-group-card :groups="groups" :member-options="memberOptions" :loading="loading" @changed="refresh" />
       </div>
     </template>
 

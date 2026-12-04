@@ -146,7 +146,7 @@ func TestAssembleNodeTags(t *testing.T) {
 	}
 }
 
-// TestAssembleGroupMemberMapping 策略组成员过滤为可用 tag，组内无代理成员时回落全部节点。
+// TestAssembleGroupMemberMapping 策略组成员过滤为客户端可用 tag，空组直接丢弃，不再填充全部节点。
 func TestAssembleGroupMemberMapping(t *testing.T) {
 	specs := []NodeSpec{
 		nodeSpec(t, "n1", singbox.ProtoVLESS, 20001),
@@ -160,16 +160,12 @@ func TestAssembleGroupMemberMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("组装订阅失败: %v", err)
 	}
-	if len(d.Groups) != 2 {
-		t.Fatalf("应保留 2 个策略组, got %d", len(d.Groups))
+	if len(d.Groups) != 1 {
+		t.Fatalf("应只保留 1 个有效策略组, got %+v", d.Groups)
 	}
 	// 有效成员保留，不存在的被剔除
 	if len(d.Groups[0].Members) != 1 || d.Groups[0].Members[0] != "n1" {
 		t.Errorf("策略组成员应剔除无效 tag: %+v", d.Groups[0])
-	}
-	// 组内没有任何代理成员（客户端不存在这些出站）→ 填充全部节点
-	if len(d.Groups[1].Members) != 2 || d.Groups[1].Members[0] != "n1" || d.Groups[1].Members[1] != "n2" {
-		t.Errorf("无代理成员的组应填充全部节点: %+v", d.Groups[1])
 	}
 	// 无兜底设置时取首个策略组
 	if d.Final != "proxy" {
@@ -776,9 +772,9 @@ func TestRenderSingBoxHysteria2Bandwidth(t *testing.T) {
 	}
 }
 
-// TestAssembleTemplatePlaceholderExpansion 模板组在服务端只有 direct 占位（没有自定义出站）时，
-// 下发订阅应填充该用户的节点而不是只剩 DIRECT；三种模式（含固定代理）一致。
-func TestAssembleTemplatePlaceholderExpansion(t *testing.T) {
+// TestAssembleExplicitMembersNotExpanded 客户端严格按面板成员下发：direct 就是 direct，
+// 节点就是节点，不再因为「组内没有代理出口」自动填入全部节点。
+func TestAssembleExplicitMembersNotExpanded(t *testing.T) {
 	specs := []NodeSpec{
 		nodeSpec(t, "n1", singbox.ProtoVLESS, 20001),
 		nodeSpec(t, "n2", singbox.ProtoTrojan, 20002),
@@ -787,17 +783,20 @@ func TestAssembleTemplatePlaceholderExpansion(t *testing.T) {
 		{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"direct"}},
 		{Name: "manual", Mode: singbox.GroupModeFixed, Members: []string{"direct"}},
 		{Name: "backup", Mode: singbox.GroupModeFailover, Members: []string{"direct"}},
+		{Name: "node-auto", Mode: singbox.GroupModeAuto, Members: []string{"n1"}},
+		{Name: "node-fixed", Mode: singbox.GroupModeFixed, Members: []string{"n1", "n2", "direct"}},
 	}
 	d, err := Assemble("example.com", specs, groups, nil, "proxy", nil)
 	if err != nil {
 		t.Fatalf("组装失败: %v", err)
 	}
-	if len(d.Groups) != 3 {
-		t.Fatalf("应有 3 个策略组: %+v", d.Groups)
+	if len(d.Groups) != 5 {
+		t.Fatalf("应有 5 个策略组: %+v", d.Groups)
 	}
-	// 自动选择 / 故障转移丢掉 DIRECT（延迟近 0 会夺走整组），固定代理保留它作为可选手动出口
-	wantMembers := [][]string{{"n1", "n2"}, {"n1", "n2", "direct"}, {"n1", "n2"}}
-	for i, name := range []string{"proxy", "manual", "backup"} {
+	wantMembers := [][]string{
+		{"direct"}, {"direct"}, {"direct"}, {"n1"}, {"n1", "n2", "direct"},
+	}
+	for i, name := range []string{"proxy", "manual", "backup", "node-auto", "node-fixed"} {
 		got := d.Groups[i].Members
 		if len(got) != len(wantMembers[i]) {
 			t.Fatalf("%s 组成员 = %v, want %v", name, got, wantMembers[i])
@@ -810,14 +809,16 @@ func TestAssembleTemplatePlaceholderExpansion(t *testing.T) {
 	}
 }
 
-// TestAssembleFixedGroupKeepsNodes 固定代理组只应「默认选第一个成员」，不能退化成只有 DIRECT。
-func TestAssembleFixedGroupKeepsNodes(t *testing.T) {
+// TestAssembleFixedGroupKeepsExplicitMembers 固定代理组按面板成员原样下发，默认选首个成员；
+// 只选了 direct 时就只有 DIRECT，不再自动塞入订阅节点。
+func TestAssembleFixedGroupKeepsExplicitMembers(t *testing.T) {
 	specs := []NodeSpec{
 		nodeSpec(t, "n1", singbox.ProtoVLESS, 20001),
 		nodeSpec(t, "n2", singbox.ProtoTrojan, 20002),
 	}
 	d, err := Assemble("example.com", specs, []singbox.GroupEntry{
-		{Name: "proxy", Mode: singbox.GroupModeFixed, Members: []string{"direct"}},
+		{Name: "proxy", Mode: singbox.GroupModeFixed, Members: []string{"n1", "n2", "direct"}},
+		{Name: "direct-only", Mode: singbox.GroupModeFixed, Members: []string{"direct"}},
 	}, nil, "proxy", nil)
 	if err != nil {
 		t.Fatalf("组装失败: %v", err)
@@ -829,33 +830,39 @@ func TestAssembleFixedGroupKeepsNodes(t *testing.T) {
 	group := findOutbound(t, cfg, "proxy")
 	members, _ := group["outbounds"].([]string)
 	if len(members) != 3 || members[0] != "n1" || members[1] != "n2" || members[2] != directTag {
-		t.Fatalf("固定代理组的 outbounds 应为订阅节点 + direct: %v", group)
+		t.Fatalf("固定代理组的 outbounds 应严格等于面板成员: %v", group)
 	}
 	if group["default"] != "n1" {
 		t.Errorf("固定代理组默认应选首个成员: %v", group["default"])
 	}
 
-	// clash：select 组的 proxies 同样不能只剩 DIRECT
+	// clash：select 组的 proxies 与面板成员一一对应
 	raw, err := RenderClash(d)
 	if err != nil {
 		t.Fatalf("渲染 clash 失败: %v", err)
 	}
 	doc := parseClash(t, raw)
-	if len(doc.ProxyGroups) != 1 {
-		t.Fatalf("应有 1 个 proxy-group: %+v", doc.ProxyGroups)
+	if len(doc.ProxyGroups) != 2 {
+		t.Fatalf("应有 2 个 proxy-group: %+v", doc.ProxyGroups)
 	}
 	proxyMembers, _ := doc.ProxyGroups[0]["proxies"].([]any)
 	if len(proxyMembers) != 3 || proxyMembers[0] != "n1" || proxyMembers[1] != "n2" || proxyMembers[2] != "DIRECT" {
-		t.Errorf("固定代理组应包含节点并保留 DIRECT: %v", proxyMembers)
+		t.Errorf("固定代理组应严格按面板成员渲染: %v", proxyMembers)
+	}
+	directMembers, _ := doc.ProxyGroups[1]["proxies"].([]any)
+	if len(directMembers) != 1 || directMembers[0] != "DIRECT" {
+		t.Errorf("只选 direct 的组应只剩 DIRECT: %v", directMembers)
 	}
 }
 
-// TestAssembleBreaksGroupCycle 循环引用的策略组必须被打破，否则客户端拒绝加载整份配置。
+// TestAssembleBreaksGroupCycle 循环引用的策略组必须被打破；环上组清空后丢弃，
+// 无关的有效组保留，不能让整份客户端配置因环无法加载。
 func TestAssembleBreaksGroupCycle(t *testing.T) {
 	specs := []NodeSpec{nodeSpec(t, "n1", singbox.ProtoVLESS, 20001)}
 	d, err := Assemble("example.com", specs, []singbox.GroupEntry{
 		{Name: "a", Mode: singbox.GroupModeFixed, Members: []string{"b"}},
 		{Name: "b", Mode: singbox.GroupModeFixed, Members: []string{"a"}},
+		{Name: "keep", Mode: singbox.GroupModeFixed, Members: []string{"n1"}},
 	}, nil, "a", nil)
 	if err != nil {
 		t.Fatalf("组装失败: %v", err)
@@ -863,20 +870,11 @@ func TestAssembleBreaksGroupCycle(t *testing.T) {
 	if cycle := singbox.FindGroupCycle(d.Groups); cycle != nil {
 		t.Fatalf("订阅不应输出循环引用: %v", cycle)
 	}
-	if len(d.Groups) != 2 {
-		t.Fatalf("应保留两个策略组: %+v", d.Groups)
+	if len(d.Groups) != 1 || d.Groups[0].Name != "keep" {
+		t.Fatalf("环上组应被丢弃，只保留无关的有效组: %+v", d.Groups)
 	}
-	// 环被打破后，环上那个已无出口的组改用订阅节点（另一个组仍可合法引用它）
-	total := 0
-	for _, g := range d.Groups {
-		for _, m := range g.Members {
-			if m == "n1" {
-				total++
-			}
-		}
-	}
-	if total == 0 {
-		t.Errorf("打破环后应至少有一组回落到订阅节点: %+v", d.Groups)
+	if d.Final != "keep" {
+		t.Errorf("指向已丢弃组的兜底应回落到保留组, got %q", d.Final)
 	}
 	// 渲染出的客户端配置应能通过内核校验
 	cfg, err := RenderSingBox(d)
@@ -888,11 +886,11 @@ func TestAssembleBreaksGroupCycle(t *testing.T) {
 	}
 }
 
-// TestAssembleAutoGroupNeverMixesDirect 自动选择 / 故障转移组即便显式列了 direct 也不能保留，
-// 否则 DIRECT 延迟近 0 必然夺走整组；固定代理组保留它作为可选手动出口。
-func TestAssembleAutoGroupNeverMixesDirect(t *testing.T) {
+// TestAssembleKeepsExplicitDirect 显式列出的 direct 在所有模式下都原样保留；
+// 是否混入 direct 交给保存处提示 / 体检告警，不在订阅渲染时静默改写成员。
+func TestAssembleKeepsExplicitDirect(t *testing.T) {
 	specs := []NodeSpec{nodeSpec(t, "n1", singbox.ProtoVLESS, 20001)}
-	for _, mode := range []string{singbox.GroupModeAuto, singbox.GroupModeFailover} {
+	for _, mode := range []string{singbox.GroupModeAuto, singbox.GroupModeFailover, singbox.GroupModeFixed} {
 		d, err := Assemble("example.com", specs, []singbox.GroupEntry{
 			{Name: "proxy", Mode: mode, Members: []string{"n1", "direct"}},
 		}, nil, "proxy", nil)
@@ -905,31 +903,9 @@ func TestAssembleAutoGroupNeverMixesDirect(t *testing.T) {
 		}
 		group := findOutbound(t, cfg, "proxy")
 		members, _ := group["outbounds"].([]string)
-		for _, m := range members {
-			if m == directTag {
-				t.Fatalf("%s 组不应包含 direct: %v", mode, members)
-			}
+		if len(members) != 2 || members[0] != "n1" || members[1] != directTag {
+			t.Errorf("%s 组应按面板成员保留 direct: %v", mode, members)
 		}
-		if len(members) != 1 || members[0] != "n1" {
-			t.Errorf("%s 组应只含节点: %v", mode, members)
-		}
-	}
-
-	// 固定组保留 direct（手动切换有意义）
-	d, err := Assemble("example.com", specs, []singbox.GroupEntry{
-		{Name: "manual", Mode: singbox.GroupModeFixed, Members: []string{"n1", "direct"}},
-	}, nil, "manual", nil)
-	if err != nil {
-		t.Fatalf("组装失败: %v", err)
-	}
-	cfg, err := RenderSingBox(d)
-	if err != nil {
-		t.Fatalf("渲染失败: %v", err)
-	}
-	group := findOutbound(t, cfg, "manual")
-	members, _ := group["outbounds"].([]string)
-	if len(members) != 2 || members[1] != directTag {
-		t.Errorf("固定组应保留 direct: %v", members)
 	}
 }
 
@@ -1091,9 +1067,9 @@ func TestAssembleFinalNeverBlock(t *testing.T) {
 	}
 }
 
-// TestAssembleNoCustomOutboundMembers 服务端自有出站（自定义出站）在客户端不存在，
-// 只由它组成的组必须换成该用户的节点，否则客户端该组无可用出口。
-func TestAssembleNoCustomOutboundMembers(t *testing.T) {
+// TestAssembleDropsGroupWithoutClientMembers 服务端自有出站（自定义出站）在客户端不存在，
+// 只由它组成的组在客户端没有可用成员，整组丢弃；不再用该用户的全部节点顶替。
+func TestAssembleDropsGroupWithoutClientMembers(t *testing.T) {
 	specs := []NodeSpec{nodeSpec(t, "n1", singbox.ProtoVLESS, 20001)}
 	rules := []singbox.RuleEntry{
 		{MatchType: singbox.MatchDomain, MatchMethod: singbox.MethodSuffix, Value: "x.com", Outbound: "hk-socks"},
@@ -1104,14 +1080,14 @@ func TestAssembleNoCustomOutboundMembers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("组装失败: %v", err)
 	}
-	if len(d.Groups[0].Members) != 1 || d.Groups[0].Members[0] != "n1" {
-		t.Errorf("仅含自定义出站的组应换成订阅节点: %+v", d.Groups[0])
+	if len(d.Groups) != 0 {
+		t.Errorf("仅含自定义出站的组在客户端应被丢弃: %+v", d.Groups)
 	}
-	if d.Rules[0].Outbound != "proxy" {
-		t.Errorf("指向客户端不存在出站的规则应回落到代理组, got %q", d.Rules[0].Outbound)
+	if d.Rules[0].Outbound != "direct" {
+		t.Errorf("指向已丢弃组的规则应回落到 direct, got %q", d.Rules[0].Outbound)
 	}
-	if d.Final != "proxy" {
-		t.Errorf("指向客户端不存在出站的兜底应回落到代理组, got %q", d.Final)
+	if d.Final != "direct" {
+		t.Errorf("指向已丢弃组的兜底应回落到 direct, got %q", d.Final)
 	}
 }
 

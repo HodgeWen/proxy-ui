@@ -67,17 +67,28 @@ func (a *API) buildKernelConfig() (singbox.Config, error) {
 	return singbox.BuildConfig(inEntries, outEntries, routing, dns)
 }
 
-// buildRouting 聚合启用中的规则（解析规则集引用）、策略组与兜底出站。
+// buildRouting 聚合启用中的规则（解析规则集引用）与兜底出站。
+//
+// 策略组只服务客户端订阅：它的成员是订阅用户的节点，服务端内核没有这些出站。规则/兜底
+// 指向策略组时统一改走 direct，避免把客户端分组语义带进服务端配置。
 func (a *API) buildRouting() (*singbox.Routing, error) {
 	var rules []db.Rule
 	if err := a.db.Where("enabled = ?", true).Order("`order`").Find(&rules).Error; err != nil {
 		return nil, fmt.Errorf("查询规则失败: %w", err)
 	}
-	routing := &singbox.Routing{Final: a.getSetting(db.SettingRouteFinal)}
+	groupTags, err := a.enabledGroupTags()
+	if err != nil {
+		return nil, err
+	}
+	routing := &singbox.Routing{}
 	sources := map[uint]*singbox.RuleSetSource{}
 	for _, r := range rules {
+		outbound := r.Outbound
+		if groupTags[outbound] {
+			outbound = db.OutboundTypeDirect
+		}
 		entry := singbox.RuleEntry{
-			MatchType: r.MatchType, MatchMethod: r.MatchMethod, Value: r.Value, Outbound: r.Outbound,
+			MatchType: r.MatchType, MatchMethod: r.MatchMethod, Value: r.Value, Outbound: outbound,
 		}
 		if r.MatchType == db.RuleMatchRuleSet {
 			src, ok := sources[r.RuleSetID]
@@ -93,20 +104,24 @@ func (a *API) buildRouting() (*singbox.Routing, error) {
 		}
 		routing.Rules = append(routing.Rules, entry)
 	}
-	var groups []db.PolicyGroup
-	if err := a.db.Where("enabled = ?", true).Order("id").Find(&groups).Error; err != nil {
-		return nil, fmt.Errorf("查询策略组失败: %w", err)
-	}
-	for _, g := range groups {
-		members := []string{}
-		if g.Members != "" {
-			if err := json.Unmarshal([]byte(g.Members), &members); err != nil {
-				return nil, fmt.Errorf("策略组 %s 成员配置不合法: %w", g.Name, err)
-			}
-		}
-		routing.Groups = append(routing.Groups, singbox.GroupEntry{Name: g.Name, Mode: g.Mode, Members: members})
+	routing.Final = a.getSetting(db.SettingRouteFinal)
+	if groupTags[routing.Final] {
+		routing.Final = db.OutboundTypeDirect
 	}
 	return routing, nil
+}
+
+// enabledGroupTags 返回启用中的策略组 tag 集合（策略组只服务客户端，服务端引用据此改写）。
+func (a *API) enabledGroupTags() (map[string]bool, error) {
+	var groups []db.PolicyGroup
+	if err := a.db.Where("enabled = ?", true).Select("name").Find(&groups).Error; err != nil {
+		return nil, fmt.Errorf("查询策略组失败: %w", err)
+	}
+	tags := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		tags[g.Name] = true
+	}
+	return tags, nil
 }
 
 // buildDNS 读取面板 DNS 设置（未设置时用默认国内外分流配置）。
@@ -118,6 +133,16 @@ func (a *API) buildDNS() (*singbox.DNSConfig, error) {
 	var cfg singbox.DNSConfig
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return nil, fmt.Errorf("DNS 配置不合法: %w", err)
+	}
+	// 策略组只服务客户端；服务端把指向策略组的 detour 改为 direct，避免引用客户端出站
+	groupTags, err := a.enabledGroupTags()
+	if err != nil {
+		return nil, err
+	}
+	for i := range cfg.Servers {
+		if groupTags[cfg.Servers[i].Detour] {
+			cfg.Servers[i].Detour = db.OutboundTypeDirect
+		}
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err

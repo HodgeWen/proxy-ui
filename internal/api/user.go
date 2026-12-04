@@ -110,24 +110,3 @@ func deleteUsersTraffic(tx *gorm.DB, users []db.InboundUser) error {
 	}
 	return tx.Where("tag IN ?", tags).Delete(&db.UserTraffic{}).Error
 }
-
-// bindingMap 用户 ID -> 订阅绑定，以及订阅 ID -> 备注。
-func (a *API) bindingMap() (map[uint]db.SubscriptionNode, map[uint]string, error) {
-	var nodes []db.SubscriptionNode
-	if err := a.db.Find(&nodes).Error; err != nil {
-		return nil, nil, err
-	}
-	byUser := make(map[uint]db.SubscriptionNode, len(nodes))
-	for _, n := range nodes {
-		byUser[n.InboundUserID] = n
-	}
-	var tokens []db.SubscriptionToken
-	if err := a.db.Find(&tokens).Error; err != nil {
-		return nil, nil, err
-	}
-	names := make(map[uint]string, len(tokens))
-	for _, t := range tokens {
-		names[t.ID] = t.Name
-	}
-	return byUser, names, nil
-}

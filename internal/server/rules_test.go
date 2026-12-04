@@ -534,17 +534,30 @@ func TestStatsEndpoints(t *testing.T) {
 		t.Fatalf("按用户流量查询失败: %s", env.Msg)
 	}
 	var rows []struct {
-		Tag         string `json:"tag"`
-		Subscriber  string `json:"subscriber"`
-		InboundName string `json:"inboundName"`
-		Protocol    string `json:"protocol"`
+		Name      string `json:"name"`
+		NodeCount int    `json:"nodeCount"`
+		Nodes     []struct {
+			InboundName string `json:"inboundName"`
+			Protocol    string `json:"protocol"`
+		} `json:"nodes"`
 	}
 	decodeData(t, env, &rows)
 	if len(rows) != 1 {
 		t.Fatalf("应有 1 行用户流量: %+v", rows)
 	}
-	if rows[0].Subscriber != "stat-user" || rows[0].InboundName != "vless-stats" || rows[0].Protocol != "vless" {
+	if rows[0].Name != "stat-user" || rows[0].NodeCount != 1 || len(rows[0].Nodes) != 1 ||
+		rows[0].Nodes[0].InboundName != "vless-stats" || rows[0].Nodes[0].Protocol != "vless" {
 		t.Errorf("用户流量行不符: %+v", rows[0])
+	}
+
+	// 分时流量与入站健康度：无数据时也返回 200 与补齐的零值桶
+	for _, path := range []string{
+		"/api/stats/traffic-series?scope=total&from=0&to=86400&step=3600",
+		"/api/stats/inbound-health?from=0&to=86400&step=3600",
+	} {
+		if code, env := doJSON(t, client, http.MethodGet, srv.URL+path, nil); code != http.StatusOK {
+			t.Errorf("%s 应返回 200, got %d: %s", path, code, env.Msg)
+		}
 	}
 }
 

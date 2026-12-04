@@ -67,7 +67,7 @@ func (a *API) setSetting(key, value string) error {
 	return a.db.Save(&db.Setting{Key: key, Value: value}).Error
 }
 
-// tagRefCount 统计某个出站 tag 被引用的处数：启用中的路由规则出站、启用中的策略组成员
+// tagRefCount 统计某个出站 tag 被引用的处数：启用中的路由规则出站、策略组成员
 // 与兜底出站、DNS 服务器的 detour。
 //
 // 只统计真正会进内核配置的引用（停用的规则与策略组不参与聚合），否则会拦住本该允许的
@@ -79,18 +79,11 @@ func (a *API) tagRefCount(tx *gorm.DB, name string) (int, error) {
 		Count(&ruleCount).Error; err != nil {
 		return 0, err
 	}
-	var groups []db.PolicyGroup
-	if err := tx.Find(&groups).Error; err != nil {
+	groupRefs, err := groupMemberRefCount(tx, name)
+	if err != nil {
 		return 0, err
 	}
-	total := int(ruleCount)
-	for _, g := range groups {
-		for _, m := range groupEntryOf(g).Members {
-			if m == name {
-				total++
-			}
-		}
-	}
+	total := int(ruleCount) + groupRefs
 	var final db.Setting
 	if err := tx.First(&final, "key = ?", db.SettingRouteFinal).Error; err == nil && final.Value == name {
 		total++
@@ -114,6 +107,36 @@ func (a *API) renameTagRefs(tx *gorm.DB, oldName, newName string) error {
 		Update("outbound", newName).Error; err != nil {
 		return err
 	}
+	if err := rewriteGroupMembers(tx, oldName, newName); err != nil {
+		return err
+	}
+	if err := tx.Model(&db.Setting{}).Where("key = ? AND value = ?", db.SettingRouteFinal, oldName).
+		Update("value", newName).Error; err != nil {
+		return err
+	}
+	return a.renameDNSDetours(tx, oldName, newName)
+}
+
+// groupMemberRefCount 统计 name 作为策略组成员的出现次数。
+func groupMemberRefCount(tx *gorm.DB, name string) (int, error) {
+	var groups []db.PolicyGroup
+	if err := tx.Find(&groups).Error; err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, g := range groups {
+		for _, m := range groupEntryOf(g).Members {
+			if m == name {
+				total++
+			}
+		}
+	}
+	return total, nil
+}
+
+// rewriteGroupMembers 把全部策略组成员里的 oldName 改为 newName，改名后去重。
+// 出站/策略组改名与入站改名共用；名称全局唯一由保存处保证，不会误改另一命名空间的引用。
+func rewriteGroupMembers(tx *gorm.DB, oldName, newName string) error {
 	var groups []db.PolicyGroup
 	if err := tx.Find(&groups).Error; err != nil {
 		return err
@@ -130,17 +153,12 @@ func (a *API) renameTagRefs(tx *gorm.DB, oldName, newName string) error {
 		if !changed {
 			continue
 		}
-		// 改名后可能出现重复成员（原有 hk 与新名 hk2 同时存在），一并去重
 		if err := tx.Model(&db.PolicyGroup{}).Where("id = ?", g.ID).
 			Update("members", marshalMembers(dedupeMembers(entry.Members))).Error; err != nil {
 			return err
 		}
 	}
-	if err := tx.Model(&db.Setting{}).Where("key = ? AND value = ?", db.SettingRouteFinal, oldName).
-		Update("value", newName).Error; err != nil {
-		return err
-	}
-	return a.renameDNSDetours(tx, oldName, newName)
+	return nil
 }
 
 // dnsDetours 取面板 DNS 配置里各服务器显式指定的 detour 出站 tag。

@@ -371,7 +371,11 @@ func (a *API) resetTokenTraffic(id uint) (tokenView, error) {
 		if err := tx.Where("token_id = ?", id).Delete(&db.TokenTraffic{}).Error; err != nil {
 			return err
 		}
-		// 节点级的展示用量一并清零，列表里不会留着旧数字
+		// 节点展示用量按 token_id 全清：包括已移除节点留下的孤儿行，
+		// 避免「清零后旧节点数字仍在」；再按当前绑定用户名兜底旧数据。
+		if err := tx.Where("token_id = ?", id).Delete(&db.UserTraffic{}).Error; err != nil {
+			return err
+		}
 		var users []db.InboundUser
 		if err := tx.Where("id IN (?)", tx.Model(&db.SubscriptionNode{}).
 			Select("inbound_user_id").Where("token_id = ?", id)).Find(&users).Error; err != nil {
@@ -560,6 +564,10 @@ func (a *API) deleteToken(id uint) error {
 			if err := tx.Where("id IN ?", userIDs).Delete(&db.InboundUser{}).Error; err != nil {
 				return err
 			}
+		}
+		// 再按 token_id 清理已移除节点的孤儿展示行；配额行与绑定、订阅用户一并删除
+		if err := tx.Where("token_id = ?", id).Delete(&db.UserTraffic{}).Error; err != nil {
+			return err
 		}
 		if err := tx.Where("token_id = ?", id).Delete(&db.TokenTraffic{}).Error; err != nil {
 			return err

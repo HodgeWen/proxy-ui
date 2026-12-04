@@ -86,6 +86,8 @@ func New(opt Options) *gin.Engine {
 	g.POST("/panel/update", a.HandlePanelUpdate)
 	g.GET("/stats/realtime", a.HandleStatsRealtime)
 	g.GET("/stats/user-traffic", a.HandleStatsUserTraffic)
+	g.GET("/stats/traffic-series", a.HandleStatsTrafficSeries)
+	g.GET("/stats/inbound-health", a.HandleStatsInboundHealth)
 	g.GET("/inbounds", a.HandleInboundsList)
 	g.POST("/inbounds", a.HandleInboundCreate)
 	g.GET("/inbounds/template/:protocol", a.HandleInboundTemplate)

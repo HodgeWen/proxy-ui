@@ -22,7 +22,7 @@ type groupView struct {
 	ID        uint      `json:"id"`        // 主键
 	Name      string    `json:"name"`      // 策略组 tag
 	Mode      string    `json:"mode"`      // 模式：failover/fixed/auto
-	Members   []string  `json:"members"`   // 成员出站 tag 列表
+	Members   []string  `json:"members"`   // 成员 tag 列表（入站 / 策略组 / direct）
 	Enabled   bool      `json:"enabled"`   // 是否启用
 	CreatedAt time.Time `json:"createdAt"` // 创建时间
 	UpdatedAt time.Time `json:"updatedAt"` // 更新时间
@@ -32,7 +32,7 @@ type groupView struct {
 type groupReq struct {
 	Name    string   `json:"name"`    // 策略组 tag
 	Mode    string   `json:"mode"`    // 模式
-	Members []string `json:"members"` // 成员出站 tag 列表
+	Members []string `json:"members"` // 成员 tag 列表（入站 / 策略组 / direct）
 	Enabled *bool    `json:"enabled"` // 是否启用，缺省 true
 }
 
@@ -275,6 +275,12 @@ func (a *API) applyGroupReq(tx *gorm.DB, group *db.PolicyGroup, req groupReq, id
 	if obDup > 0 {
 		return fmt.Errorf("名称 %s 与出站同名", group.Name)
 	}
+	// 入站名也会作为策略组成员（客户端节点），与策略组同名会让「成员」无法判断指向哪一端
+	var inDup int64
+	tx.Model(&db.Inbound{}).Where("name = ?", group.Name).Count(&inDup)
+	if inDup > 0 {
+		return fmt.Errorf("名称 %s 与入站同名", group.Name)
+	}
 	// 停用一个仍被引用的组会让规则/兜底出站悬空：校验放在这里，REST 与 AI 工具的
 	// 全部写路径都走同一个口径（此前只挡住 PATCH 启停接口）
 	if wasEnabled && !group.Enabled && id != 0 {
@@ -296,9 +302,9 @@ func (a *API) applyGroupReq(tx *gorm.DB, group *db.PolicyGroup, req groupReq, id
 	return a.validateGroupMembers(tx, group, id)
 }
 
-// validateGroupMembers 校验成员是可用 tag（内置 direct、启用中的自定义出站或启用中的其它策略组），
-// 并排除自引用与循环引用。口径必须与内核聚合一致：聚合只用启用中的出站与策略组，停用的成员
-// 在配置里并不存在，若放过就会拖到热应用才失败。
+// validateGroupMembers 校验成员是客户端可用 tag（内置 direct、启用中的入站或启用中的其它
+// 策略组），并排除自引用与循环引用。策略组只服务客户端订阅，自定义出站属于服务端出口，
+// 不能作为成员；停用的入站 / 策略组在订阅里没有节点，也不允许。
 func (a *API) validateGroupMembers(tx *gorm.DB, group *db.PolicyGroup, id uint) error {
 	members := groupEntryOf(*group).Members
 	for _, m := range members {
@@ -311,17 +317,20 @@ func (a *API) validateGroupMembers(tx *gorm.DB, group *db.PolicyGroup, id uint) 
 		if m == singbox.OutboundBlock {
 			return fmt.Errorf("成员不能是拦截（block）：它是规则动作而非出站")
 		}
-		var outboundDup int64
+		var outboundDup, inboundDup, groupDup int64
 		tx.Model(&db.Outbound{}).Where("name = ? AND enabled = ?", m, true).Count(&outboundDup)
-		if outboundDup > 0 {
-			continue
-		}
-		var groupDup int64
+		tx.Model(&db.Inbound{}).Where("name = ? AND enabled = ?", m, true).Count(&inboundDup)
 		tx.Model(&db.PolicyGroup{}).Where("name = ? AND enabled = ? AND id <> ?", m, true, id).Count(&groupDup)
-		if groupDup > 0 {
+		if outboundDup > 0 && (inboundDup > 0 || groupDup > 0) {
+			return fmt.Errorf("成员 %s 同时是出站与入站 / 策略组，名称冲突，请先在对应页面改名", m)
+		}
+		if inboundDup > 0 || groupDup > 0 {
 			continue
 		}
-		return fmt.Errorf("成员 %s 不存在或已停用（可选 direct 或启用中的出站 / 策略组）", m)
+		if outboundDup > 0 {
+			return fmt.Errorf("成员 %s 是自定义出站：策略组只作用于客户端订阅，请选择入站、direct 或其它策略组", m)
+		}
+		return fmt.Errorf("成员 %s 不存在或已停用（可选 direct、启用中的入站或策略组）", m)
 	}
 	// 循环引用在这里就挡住：内核与客户端都会拒绝加载整份配置。只检查本次改动可达的子图——
 	// 库里若已有历史环，不应连带阻断与它无关的其它组的保存。
@@ -415,7 +424,7 @@ func groupToView(g db.PolicyGroup) groupView {
 func (a *API) registerGroupAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_policy_groups",
-		Description: "列出全部策略组（含模式 failover/fixed/auto 与成员出站列表）",
+		Description: "列出全部策略组（含模式 failover/fixed/auto 与成员列表：入站 / 策略组 / direct）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
 			return a.groupViews()
@@ -423,12 +432,14 @@ func (a *API) registerGroupAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name: "create_policy_group",
-		Description: "创建策略组（生成 sing-box selector/urltest 出站）；members 为成员出站 tag 按顺序生效。" +
-			"注意：auto/failover 模式不要混入 direct（直连延迟最低会夺走整组）；无自定义出站时服务端成员可写 [\"direct\"]（订阅下发会自动替换为该用户的节点）；组名不可与出站同名，组间不可循环引用",
+		Description: "创建策略组（只随订阅下发为客户端 selector/urltest 分组）；members 为成员 tag 按顺序生效。" +
+			"成员可选 direct、启用中的入站名（客户端节点）或其它策略组，自定义出站是服务端出口、不能作为成员；客户端严格按所选成员下发，不再自动补全全部节点。" +
+			"服务端内核不使用策略组成员，规则/兜底/DNS 指向组时按 direct 处理。" +
+			"注意：auto/failover 模式不要混入 direct（直连延迟最低会夺走整组）；组名不可与入站/出站同名，组间不可循环引用",
 		Parameters: toolParams(map[string]any{
 			"name":    toolProp("string", "策略组名称（供规则与兜底出站引用）"),
 			"mode":    toolProp("string", "模式：failover 故障转移 / fixed 固定代理 / auto 自动选择", singbox.SupportedGroupModes...),
-			"members": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "成员出站 tag 列表"},
+			"members": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "成员 tag 列表（入站 / 策略组 / direct）"},
 			"enabled": toolProp("boolean", "是否启用，缺省 true"),
 		}, "name", "mode"),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
@@ -446,7 +457,7 @@ func (a *API) registerGroupAITools() {
 			"id":      toolProp("integer", "策略组 ID"),
 			"name":    toolProp("string", "策略组名称"),
 			"mode":    toolProp("string", "模式：failover/fixed/auto", singbox.SupportedGroupModes...),
-			"members": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "成员出站 tag 列表"},
+			"members": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "成员 tag 列表（入站 / 策略组 / direct）"},
 			"enabled": toolProp("boolean", "是否启用"),
 		}, "id"),
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {

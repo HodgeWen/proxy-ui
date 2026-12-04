@@ -70,9 +70,10 @@ func (a *API) addTokenNode(tx *gorm.DB, token *db.SubscriptionToken, inboundID u
 	return nil
 }
 
-// removeTokenNode 解除绑定并删除对应入站用户，但**保留其已用流量**。
+// removeTokenNode 解除绑定并删除对应入站用户及其节点展示流量。
 //
-// 用量按 TokenID 汇总，所以取消/重新勾选入站不会把配额清零（否则一次误操作即可重置配额）。
+// 累计配额在 TokenTraffic 上，删除该行不会清零配额；而节点展示行必须删除，
+// 否则旧 tag 的流量会被未来重建的同名用户继承，展示口径就串了。
 func (a *API) removeTokenNode(tx *gorm.DB, binding db.SubscriptionNode) error {
 	var user db.InboundUser
 	found := tx.First(&user, binding.InboundUserID).Error == nil
@@ -82,9 +83,7 @@ func (a *API) removeTokenNode(tx *gorm.DB, binding db.SubscriptionNode) error {
 	if !found {
 		return nil
 	}
-	// 流量行改挂到订阅用户上（tag 保留原用户名，重建同名用户后继续累加）
-	if err := tx.Model(&db.UserTraffic{}).Where("tag = ?", user.Name).
-		Update("token_id", binding.TokenID).Error; err != nil {
+	if err := tx.Where("tag = ?", user.Name).Delete(&db.UserTraffic{}).Error; err != nil {
 		return err
 	}
 	return tx.Delete(&db.InboundUser{}, user.ID).Error

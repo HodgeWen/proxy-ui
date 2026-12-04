@@ -298,12 +298,24 @@ func (a *API) applyInboundReq(in *db.Inbound, req inboundReq, id uint, origProto
 	if dup > 0 {
 		return false, fmt.Errorf("名称 %s 已存在", in.Name)
 	}
-	// 入站名与用户名共用流量表的键：改成某个已有用户的名字会让两者用量互相覆盖
 	if in.Name != origName {
+		// direct / block 是内核与规则动作的保留 tag；入站名会作为客户端节点 tag，占用后
+		// 客户端订阅会出现同名出站或拦截语义冲突
+		if in.Name == db.OutboundTypeDirect || in.Name == singbox.OutboundBlock {
+			return false, fmt.Errorf("名称 %s 为内置动作保留字，请换一个名称", in.Name)
+		}
+		// 入站名与用户名共用流量表的键：改成某个已有用户的名字会让两者用量互相覆盖
 		var userClash int64
 		a.db.Model(&db.InboundUser{}).Where("name = ?", in.Name).Count(&userClash)
 		if userClash > 0 {
 			return false, fmt.Errorf("名称 %s 与已有用户名冲突，请换一个", in.Name)
+		}
+		// 入站名会作为客户端节点 tag 参与策略组成员，必须与出站/策略组共享唯一命名空间
+		var outboundClash, groupClash int64
+		a.db.Model(&db.Outbound{}).Where("name = ?", in.Name).Count(&outboundClash)
+		a.db.Model(&db.PolicyGroup{}).Where("name = ?", in.Name).Count(&groupClash)
+		if outboundClash > 0 || groupClash > 0 {
+			return false, fmt.Errorf("名称 %s 与出站或策略组同名，请换一个", in.Name)
 		}
 	}
 	a.db.Model(&db.Inbound{}).Where("listen_port = ? AND id <> ?", in.ListenPort, id).Count(&dup)
@@ -498,18 +510,30 @@ func (a *API) createInbound(req inboundReq) (inboundView, error) {
 	return a.inboundToView(in, 0), nil
 }
 
-// updateInbound 更新入站。
+// updateInbound 更新入站；改名时同步改写策略组成员里的同名引用（入站在订阅侧就是节点 tag）。
 func (a *API) updateInbound(id uint, req inboundReq) (inboundView, error) {
 	var in db.Inbound
 	if err := a.db.First(&in, id).Error; err != nil {
 		return inboundView{}, fmt.Errorf("入站不存在: %d", id)
 	}
-	regenSS, err := a.applyInboundReq(&in, req, id, in.Protocol, in.Name)
+	oldName := in.Name
+	regenSS, err := a.applyInboundReq(&in, req, id, in.Protocol, oldName)
 	if err != nil {
 		return inboundView{}, err
 	}
-	if err := a.db.Save(&in).Error; err != nil {
-		return inboundView{}, fmt.Errorf("保存入站失败: %w", err)
+	err = a.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&in).Error; err != nil {
+			return fmt.Errorf("保存入站失败: %w", err)
+		}
+		if in.Name != oldName {
+			if err := rewriteGroupMembers(tx, oldName, in.Name); err != nil {
+				return fmt.Errorf("更新策略组成员引用失败: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return inboundView{}, err
 	}
 	// 方法变更导致用户密钥长度不符：在保存成功后再整体重建，避免被拒绝的编辑改坏密钥
 	if regenSS {
@@ -526,8 +550,19 @@ func (a *API) updateInbound(id uint, req inboundReq) (inboundView, error) {
 	return a.inboundToView(in, count), nil
 }
 
-// deleteInbound 删除入站及其用户与订阅绑定。
+// deleteInbound 删除入站及其用户与订阅绑定；入站名仍被策略组成员引用时拒绝。
 func (a *API) deleteInbound(id uint) error {
+	var in db.Inbound
+	if err := a.db.First(&in, id).Error; err != nil {
+		return fmt.Errorf("入站不存在: %d", id)
+	}
+	refs, err := groupMemberRefCount(a.db, in.Name)
+	if err != nil {
+		return fmt.Errorf("查询策略组引用失败: %w", err)
+	}
+	if refs > 0 {
+		return fmt.Errorf("入站 %s 仍被 %d 处策略组成员引用，请先在「规则 → 策略组」中移除该成员", in.Name, refs)
+	}
 	return a.db.Transaction(func(tx *gorm.DB) error {
 		var users []db.InboundUser
 		if err := tx.Where("inbound_id = ?", id).Find(&users).Error; err != nil {

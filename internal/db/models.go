@@ -81,7 +81,7 @@ type PolicyGroup struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`            // 主键
 	Name      string    `gorm:"uniqueIndex;size:64" json:"name"` // 策略组名称
 	Mode      string    `gorm:"size:16" json:"mode"`             // 模式：failover 故障转移 / fixed 固定代理 / auto 自动选择
-	Members   string    `gorm:"type:text" json:"members"`        // 成员出站 tag 列表（JSON 数组，按顺序生效）
+	Members   string    `gorm:"type:text" json:"members"`        // 成员 tag 列表（JSON 数组：入站 / 策略组 / direct，按顺序生效）
 	Enabled   bool      `gorm:"default:true" json:"enabled"`     // 是否启用
 	CreatedAt time.Time `json:"createdAt"`                       // 创建时间
 	UpdatedAt time.Time `json:"updatedAt"`                       // 更新时间
@@ -183,6 +183,39 @@ type TokenTraffic struct {
 	UploadBytes   int64     `json:"uploadBytes"`               // 上行累计字节数
 	DownloadBytes int64     `json:"downloadBytes"`             // 下行累计字节数
 	UpdatedAt     time.Time `json:"updatedAt"`                 // 更新时间
+}
+
+// 流量分桶范围：总量与单个入站。只做趋势展示，不参与配额。
+const (
+	TrafficScopeTotal   = "total"   // 全部入站合计
+	TrafficScopeInbound = "inbound" // 单个入站
+)
+
+// TrafficBucket 5 分钟流量分桶：按「总量 / 单个入站」记录上行与下行增量，供趋势图与热力图聚合。
+//
+// 不按用户分桶：用户历史按 token 汇总在 TokenTraffic，节点展示在 UserTraffic；
+// 分时趋势只需要总量与入站维度，避免用户数量放大数据量。
+type TrafficBucket struct {
+	ID            uint      `gorm:"primaryKey" json:"id"`                                                                    // 主键
+	Scope         string    `gorm:"size:16;not null;uniqueIndex:idx_traffic_bucket,priority:1" json:"scope"`                 // 范围：total / inbound
+	SeriesKey     string    `gorm:"size:128;not null;default:'';uniqueIndex:idx_traffic_bucket,priority:2" json:"seriesKey"` // 系列键（入站名，total 为空）
+	BucketStart   int64     `gorm:"not null;uniqueIndex:idx_traffic_bucket,priority:3;index" json:"bucketStart"`             // 桶起点（Unix 秒，5 分钟对齐）
+	UploadBytes   int64     `json:"uploadBytes"`                                                                             // 本桶上行字节数
+	DownloadBytes int64     `json:"downloadBytes"`                                                                           // 本桶下行字节数
+	UpdatedAt     time.Time `json:"updatedAt"`                                                                               // 更新时间
+}
+
+// InboundEventBucket 入站 5 分钟连接事件分桶：连接尝试数与错误日志数，用于连接健康度展示。
+//
+// 这不是网络层丢包率：握手失败、认证失败、异常断开与公网端口扫描都会计入错误。
+type InboundEventBucket struct {
+	ID          uint       `gorm:"primaryKey" json:"id"`                                                              // 主键
+	Inbound     string     `gorm:"size:128;not null;uniqueIndex:idx_inbound_event_bucket,priority:1" json:"inbound"`  // 入站名
+	BucketStart int64      `gorm:"not null;uniqueIndex:idx_inbound_event_bucket,priority:2;index" json:"bucketStart"` // 桶起点（Unix 秒，5 分钟对齐）
+	Connections int64      `json:"connections"`                                                                       // 连接尝试数
+	Errors      int64      `json:"errors"`                                                                            // 错误日志数
+	LastErrorAt *time.Time `json:"lastErrorAt"`                                                                       // 最近一次错误时间
+	UpdatedAt   time.Time  `json:"updatedAt"`                                                                         // 更新时间
 }
 
 // AIProvider AI 供应商配置（OpenAI 兼容接口），一个供应商下挂多个模型（AIModel）。

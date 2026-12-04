@@ -163,7 +163,7 @@ async function handleSaveFinal(): Promise<void> {
             class="final-input"
           />
           <div class="section-desc">
-            可选直连、自定义出站或「策略组」页签里的策略组；不确定时保持 direct
+            可选直连、自定义出站或「策略组」页签里的策略组；策略组只服务客户端，服务端按 direct 处理，不确定时保持 direct
             即可。广告拦截由内置规则集 anti-ad 承担，可在「规则集」页签的「维护内容项」里切换其下载来源。
           </div>
           <div v-if="finalDangling" class="final-warn">

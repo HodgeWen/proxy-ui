@@ -99,7 +99,7 @@ type RuleEntry struct {
 type GroupEntry struct {
 	Name    string   // 策略组 tag
 	Mode    string   // 模式：failover/fixed/auto
-	Members []string // 成员出站 tag（按优先级排序）
+	Members []string // 成员 tag（入站 / 策略组 / direct，按优先级排序）
 }
 
 // Routing 路由聚合输入：启用中的规则、策略组与兜底出站。

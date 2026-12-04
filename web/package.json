@@ -17,6 +17,7 @@
     "@veltra/icons": "^1.5.3",
     "@veltra/styles": "^2.7.0",
     "@veltra/utils": "^2.7.0",
+    "chart.js": "^4.6.2",
     "etiket": "^1.1.0",
     "pinia": "^4.1.0",
     "vue": "^3.5.45",

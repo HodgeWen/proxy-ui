@@ -56,6 +56,8 @@ func bindUser(t *testing.T, s *StatsMonitor, name string, inboundID, tokenID uin
 // TestAccumulateFirstRound 首轮采集：计数器绝对值全部计入累计（落库窗口到期批量落库）。
 func TestAccumulateFirstRound(t *testing.T) {
 	s := newStatsMonitor(t)
+	bindUser(t, s, "alice", 1, 0)
+	bindUser(t, s, "bob", 2, 0)
 	s.accumulate(map[string]CounterSet{
 		"alice": {Up: 100, Down: 200},
 		"bob":   {Up: 50, Down: 60},
@@ -83,6 +85,7 @@ func TestAccumulateFirstRound(t *testing.T) {
 // 同一落库窗口内的多轮差分合并为一次落库。
 func TestAccumulateDiff(t *testing.T) {
 	s := newStatsMonitor(t)
+	bindUser(t, s, "alice", 1, 0)
 	s.accumulate(map[string]CounterSet{"alice": {Up: 100, Down: 200}})
 	// 同一窗口内第二次读数增长：两轮 delta 合并，一次落库
 	s.accumulate(map[string]CounterSet{"alice": {Up: 130, Down: 250}})
@@ -109,6 +112,7 @@ func TestAccumulateDiff(t *testing.T) {
 // 避免出现 4 倍速率尖峰；累计落库流量仍按真实增量保存。
 func TestAccumulateNormalizesLongInterval(t *testing.T) {
 	s := newStatsMonitor(t)
+	bindUser(t, s, "alice", 1, 0)
 	s.accumulate(map[string]CounterSet{"alice": {Up: 100, Down: 200}})
 	s.mu.Lock()
 	s.lastAt = time.Now().Add(-4 * time.Second)
@@ -169,6 +173,7 @@ func TestFlushRetriesWithoutLoss(t *testing.T) {
 		t.Fatalf("打开数据库失败: %v", err)
 	}
 	s := NewStatsMonitor(New(t.TempDir()), database)
+	bindUser(t, s, "alice", 1, 0)
 	s.accumulate(map[string]CounterSet{"alice": {Up: 10, Down: 20}})
 	s.accumulate(map[string]CounterSet{"alice": {Up: 15, Down: 25}}) // 窗口内累计 15/25
 
@@ -269,6 +274,39 @@ func TestOwnersCacheInvalidation(t *testing.T) {
 	}
 	if got := tokenTrafficOf(t, s, 4); got.UploadBytes != 1 || got.DownloadBytes != 1 {
 		t.Errorf("token 4 应只含失效后的增量: %+v", got)
+	}
+}
+
+// TestFlushSkipsRemovedUserTag 用户删除后，窗口内残留的同名计数器增量不得重新写出展示行，
+// 否则未来重建的同名用户会继承旧流量；该窗口的增量直接丢弃。
+func TestFlushSkipsRemovedUserTag(t *testing.T) {
+	s := newStatsMonitor(t)
+	bindUser(t, s, "alice", 1, 7)
+	s.accumulate(map[string]CounterSet{"alice": {Up: 10, Down: 10}})
+	s.flushPending()
+
+	if err := s.db.Where("name = ?", "alice").Delete(&db.InboundUser{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Where("inbound_user_id = ?", 1).Delete(&db.SubscriptionNode{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Where("tag = ?", "alice").Delete(&db.UserTraffic{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.InvalidateOwners()
+	s.accumulate(map[string]CounterSet{"alice": {Up: 15, Down: 15}})
+	s.flushPending()
+
+	var display int64
+	if err := s.db.Model(&db.UserTraffic{}).Where("tag = ?", "alice").Count(&display).Error; err != nil {
+		t.Fatal(err)
+	}
+	if display != 0 {
+		t.Errorf("删除后不应重新创建展示行, got %d", display)
+	}
+	if got := tokenTrafficOf(t, s, 7); got.UploadBytes != 10 || got.DownloadBytes != 10 {
+		t.Errorf("残留增量不应计入配额: %+v", got)
 	}
 }
 

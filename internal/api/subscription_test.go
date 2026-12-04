@@ -1,10 +1,12 @@
 package api
 
 import (
+	"encoding/json"
 	"testing"
 
 	"proxy-ui/internal/db"
 	"proxy-ui/internal/singbox"
+	"proxy-ui/internal/subscription"
 )
 
 // TestDeleteTokenClearsTraffic 删除订阅用户时一并清理 TokenTraffic、UserTraffic、绑定与入站用户，
@@ -44,6 +46,10 @@ func TestDeleteTokenClearsTraffic(t *testing.T) {
 	if err := a.db.Create(&db.UserTraffic{Tag: otherTag, TokenID: other.ID, UploadBytes: 30, DownloadBytes: 40}).Error; err != nil {
 		t.Fatal(err)
 	}
+	// 已移除节点的孤儿展示行也归该 token，删除订阅用户时必须一并清掉
+	if err := a.db.Create(&db.UserTraffic{Tag: "removed-node", TokenID: target.ID, UploadBytes: 5, DownloadBytes: 5}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	if err := a.deleteToken(target.ID); err != nil {
 		t.Fatalf("删除订阅用户失败: %v", err)
@@ -60,6 +66,9 @@ func TestDeleteTokenClearsTraffic(t *testing.T) {
 	}
 	if n := assertCount(&db.TokenTraffic{}, "token_id = ?", target.ID); n != 0 {
 		t.Errorf("删除后 TokenTraffic 应已清除, got %d", n)
+	}
+	if n := assertCount(&db.UserTraffic{}, "token_id = ?", target.ID); n != 0 {
+		t.Errorf("删除后该 token 的孤儿展示流量应已清除, got %d", n)
 	}
 	if n := assertCount(&db.SubscriptionNode{}, "token_id = ?", target.ID); n != 0 {
 		t.Errorf("删除后 SubscriptionNode 应已清除, got %d", n)
@@ -185,4 +194,47 @@ func TestDeleteInboundClearsUsersTraffic(t *testing.T) {
 	if count != 1 {
 		t.Errorf("其它入站的用户流量不应受影响, got %d", count)
 	}
+}
+
+// TestGroupInboundMemberReachesSubscription 策略组成员选入站后，订阅里的组只包含对应节点，
+// 不会自动塞入该用户的其它节点。
+func TestGroupInboundMemberReachesSubscription(t *testing.T) {
+	a := newInboundTestAPI(t)
+	hk, err := a.createInbound(inboundReq{Name: "hk", Protocol: singbox.ProtoVLESS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jp, err := a.createInbound(inboundReq{Name: "jp", Protocol: singbox.ProtoVLESS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := a.createToken(tokenReq{Name: new("alice"), NodeInbounds: &[]uint{hk.ID, jp.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustCreateGroup(t, a, groupReq{Name: "hk-only", Mode: singbox.GroupModeFixed, Members: []string{"hk"}})
+
+	raw, err := a.subs.Preview(token.ID, "panel.example.com", subscription.FormatSingBox)
+	if err != nil {
+		t.Fatalf("订阅预览失败: %v", err)
+	}
+	var cfg struct {
+		Outbounds []struct {
+			Tag       string   `json:"tag"`
+			Outbounds []string `json:"outbounds"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("解析订阅配置失败: %v", err)
+	}
+	for _, ob := range cfg.Outbounds {
+		if ob.Tag != "hk-only" {
+			continue
+		}
+		if len(ob.Outbounds) != 1 || ob.Outbounds[0] != "hk" {
+			t.Errorf("策略组应只包含选中的入站节点, got %v", ob.Outbounds)
+		}
+		return
+	}
+	t.Fatal("订阅配置中缺少策略组 hk-only")
 }

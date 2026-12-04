@@ -1,4 +1,4 @@
-<!-- 策略组卡片：三种模式（故障转移/固定代理/自动选择）增删改启停与出站成员选择 -->
+<!-- 策略组卡片：三种模式（故障转移/固定代理/自动选择）增删改启停与客户端节点成员选择 -->
 <script setup lang="ts">
 import { createPolicyGroup, deletePolicyGroup, setPolicyGroupEnabled, updatePolicyGroup } from '../api/rule'
 import type { PolicyGroup, PolicyGroupPayload } from '../api/rule'
@@ -34,7 +34,7 @@ import FormGroupCard from './FormGroupCard.vue'
 
 const props = defineProps<{
   groups: PolicyGroup[]
-  outboundOptions: { label: string; value: string }[]
+  memberOptions: { label: string; value: string }[]
   /** 首屏加载中：不渲染空状态，避免闪一下「暂无策略组」 */
   loading?: boolean
 }>()
@@ -50,7 +50,7 @@ const modeOptions = [
 const columns = defineTableColumns([
   { key: 'name', name: '名称', minWidth: 140 },
   { key: 'mode', name: '模式', width: 130, align: 'center' },
-  { key: 'members', name: '成员出站', minWidth: 220 },
+  { key: 'members', name: '成员', minWidth: 220 },
   { key: 'enabled', name: '启用', width: 80, align: 'center' },
   { key: 'actions', name: '操作', width: 150, align: 'center', fixed: 'right' },
 ])
@@ -106,9 +106,9 @@ const form = reactive<{ name: string; mode: PolicyGroupPayload['mode']; members:
   members: [],
 })
 
-/** 成员候选：出站与其它策略组（排除拦截动作与自身，避免无效成员） */
+/** 成员候选：入站（客户端节点）、direct 与其它策略组（排除自身，避免无效成员） */
 const memberOptions = computed(() =>
-  props.outboundOptions.filter((o) => o.value !== 'block' && o.value !== editing.value?.name),
+  props.memberOptions.filter((o) => o.value !== editing.value?.name),
 )
 
 function openCreate(): void {
@@ -213,16 +213,16 @@ async function handleSave(): Promise<void> {
         </u-form-item>
       </FormGroupCard>
 
-      <FormGroupCard v-model:collapsed="memberCollapsed" title="成员出站">
+      <FormGroupCard v-model:collapsed="memberCollapsed" title="成员">
         <u-form-item
-          label="成员出站"
+          label="成员"
           span="full"
-          tips="成员顺序就是优先级：固定模式默认用首个成员，故障转移优先用靠前的可用成员，自动模式与顺序无关；可选 direct、自定义出站或其它策略组（不可选拦截）。订阅下发时会按每个用户的实际节点重算成员——自定义出站在客户端并不存在，组内因此没有可用代理出口时会自动换成该用户的节点，所以只选 direct 的组下发后也会包含节点"
+          tips="策略组只随订阅下发，用于客户端节点选择 / 测速；成员顺序就是优先级：固定模式默认用首个成员，故障转移优先用靠前的可用成员，自动模式与顺序无关。成员可选入站（客户端节点）、direct 或其它策略组；自定义出站是服务端出口，不能作为成员。服务器内核不使用这些分组，规则 / 兜底 / DNS 指向该组时按 direct 处理。自动选择 / 故障转移组不要放 direct：直连延迟近 0，会一直选中它"
         >
           <u-multi-select
             v-model="form.members"
             :options="memberOptions"
-            placeholder="选择成员（出站或其它策略组）"
+            placeholder="选择成员（入站 / direct / 策略组）"
             clearable
             filterable
           />

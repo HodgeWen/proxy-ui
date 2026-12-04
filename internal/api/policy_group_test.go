@@ -39,6 +39,16 @@ func TestCreateGroupValidatesMembers(t *testing.T) {
 	if _, err := a.createGroup(groupReq{Name: "outer", Mode: singbox.GroupModeFixed, Members: []string{"inner", "direct"}}); err != nil {
 		t.Errorf("合法成员应通过: %v", err)
 	}
+	// 自定义出站是服务端出口，不能作为客户端策略组成员
+	if _, err := a.createOutbound(outboundReq{
+		Name: "hk-out", Type: "socks", Config: []byte(`{"server":"127.0.0.1","server_port":1080}`),
+	}); err != nil {
+		t.Fatalf("创建出站失败: %v", err)
+	}
+	if _, err := a.createGroup(groupReq{Name: "bad-out", Mode: singbox.GroupModeAuto, Members: []string{"hk-out"}}); err == nil ||
+		!strings.Contains(err.Error(), "自定义出站") {
+		t.Errorf("自定义出站成员应被拒绝, got %v", err)
+	}
 	// 自引用
 	if _, err := a.createGroup(groupReq{Name: "self", Mode: singbox.GroupModeAuto, Members: []string{"self"}}); err == nil {
 		t.Error("自引用应报错")
@@ -53,6 +63,146 @@ func TestCreateGroupValidatesMembers(t *testing.T) {
 	for _, name := range []string{"direct", "block"} {
 		if _, err := a.createGroup(groupReq{Name: name, Mode: singbox.GroupModeAuto, Members: []string{"direct"}}); err == nil {
 			t.Errorf("名称 %s 为保留字，应报错", name)
+		}
+	}
+}
+
+// TestGroupAcceptsInboundMember 入站可作为策略组成员（客户端节点）；服务端内核不生成
+// 策略组出站，规则 / 兜底引用策略组时改走 direct。
+func TestGroupAcceptsInboundMember(t *testing.T) {
+	a := newGroupTestAPI(t)
+	in, err := a.createInbound(inboundReq{Name: "hk-in", Protocol: singbox.ProtoVLESS})
+	if err != nil {
+		t.Fatalf("创建入站失败: %v", err)
+	}
+	cred, err := singbox.NewCredential(singbox.ProtoVLESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawCred, _ := json.Marshal(cred)
+	if err := a.db.Create(&db.InboundUser{
+		InboundID: in.ID, Name: "u1", Credential: string(rawCred), Enabled: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	mustCreateGroup(t, a, groupReq{Name: "only-in", Mode: singbox.GroupModeAuto, Members: []string{"hk-in"}})
+	if _, err := a.createRule(ruleReq{
+		MatchType: db.RuleMatchDomain, MatchMethod: db.RuleMethodSuffix, Value: "x.com", Outbound: "only-in",
+	}); err != nil {
+		t.Fatalf("创建规则失败: %v", err)
+	}
+	if err := a.setSetting(db.SettingRouteFinal, "only-in"); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := a.buildKernelConfig()
+	if err != nil {
+		t.Fatalf("内核配置应可聚合: %v", err)
+	}
+	for _, outbound := range cfg.Outbounds {
+		if tag, _ := outbound["tag"].(string); tag == "only-in" {
+			t.Errorf("服务端内核不应生成客户端策略组出站: %v", outbound)
+		}
+	}
+	if cfg.Route == nil {
+		t.Fatal("规则应写入服务端配置")
+	}
+	foundDirect := false
+	for _, rule := range cfg.Route.Rules {
+		if rule["outbound"] == db.OutboundTypeDirect {
+			foundDirect = true
+		}
+	}
+	if !foundDirect {
+		t.Errorf("指向策略组的规则服务端应改走 direct: %+v", cfg.Route.Rules)
+	}
+	if cfg.Route.Final != db.OutboundTypeDirect {
+		t.Errorf("指向策略组的兜底服务端应改走 direct, got %q", cfg.Route.Final)
+	}
+	if err := a.core.CheckConfig(cfg); err != nil {
+		t.Fatalf("内核配置应通过校验: %v", err)
+	}
+}
+
+// TestGroupDNSDetourMapsToDirect 策略组只服务客户端；服务端 DNS detour 指向策略组时改走 direct。
+func TestGroupDNSDetourMapsToDirect(t *testing.T) {
+	a := newGroupTestAPI(t)
+	mustCreateGroup(t, a, groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"direct"}})
+	dns := singbox.DNSConfig{
+		Enabled: true,
+		Servers: []singbox.DNSServer{
+			{Tag: "doh", Type: singbox.DNSTypeHTTPS, Server: "1.1.1.1", Detour: "proxy"},
+		},
+		Final: "doh",
+	}
+	raw, _ := json.Marshal(dns)
+	if err := a.setSetting(db.SettingDNS, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := a.buildDNS()
+	if err != nil {
+		t.Fatalf("构建服务端 DNS 失败: %v", err)
+	}
+	if got := cfg.Servers[0].Detour; got != db.OutboundTypeDirect {
+		t.Errorf("服务端 DNS detour 指向策略组时应改走 direct, got %q", got)
+	}
+}
+
+// TestInboundRenameAndDeleteGroupRefs 入站改名要级联策略组成员；仍被引用时拒绝删除。
+func TestInboundRenameAndDeleteGroupRefs(t *testing.T) {
+	a := newGroupTestAPI(t)
+	in, err := a.createInbound(inboundReq{Name: "hk-in", Protocol: singbox.ProtoVLESS})
+	if err != nil {
+		t.Fatalf("创建入站失败: %v", err)
+	}
+	group := mustCreateGroup(t, a, groupReq{Name: "hk", Mode: singbox.GroupModeAuto, Members: []string{"hk-in"}})
+
+	if _, err := a.updateInbound(in.ID, inboundReq{Name: "hk2"}); err != nil {
+		t.Fatalf("入站改名失败: %v", err)
+	}
+	reloaded := a.groupByName(t, "hk")
+	if len(reloaded.Members) != 1 || reloaded.Members[0] != "hk2" {
+		t.Errorf("策略组成员应跟随入站改名: %+v", reloaded.Members)
+	}
+
+	if err := a.deleteInbound(in.ID); err == nil || !strings.Contains(err.Error(), "引用") {
+		t.Fatalf("被策略组引用的入站应拒绝删除, got %v", err)
+	}
+	if _, err := a.updateGroup(group.ID, groupReq{Members: []string{"direct"}}); err != nil {
+		t.Fatalf("移除入站成员失败: %v", err)
+	}
+	if err := a.deleteInbound(in.ID); err != nil {
+		t.Errorf("解除引用后应可删除入站: %v", err)
+	}
+}
+
+// TestInboundOutboundGroupNamesShareNamespace 入站名、出站名与策略组名共享唯一命名空间：
+// 成员按 tag 引用，跨表同名会让服务端/客户端指向不同对象，改名级联也会误改。
+func TestInboundOutboundGroupNamesShareNamespace(t *testing.T) {
+	a := newGroupTestAPI(t)
+	if _, err := a.createInbound(inboundReq{Name: "shared", Protocol: singbox.ProtoVLESS}); err != nil {
+		t.Fatalf("创建入站失败: %v", err)
+	}
+	if _, err := a.createOutbound(outboundReq{
+		Name: "shared", Type: "socks", Config: []byte(`{"server":"127.0.0.1","server_port":1080}`),
+	}); err == nil {
+		t.Error("出站与入站同名应被拒绝")
+	}
+	if _, err := a.createGroup(groupReq{Name: "shared", Mode: singbox.GroupModeAuto, Members: []string{"direct"}}); err == nil {
+		t.Error("策略组与入站同名应被拒绝")
+	}
+	if _, err := a.createOutbound(outboundReq{
+		Name: "out-1", Type: "socks", Config: []byte(`{"server":"127.0.0.1","server_port":1080}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.createInbound(inboundReq{Name: "out-1", Protocol: singbox.ProtoVLESS}); err == nil {
+		t.Error("入站与出站同名应被拒绝")
+	}
+	for _, name := range []string{"direct", "block"} {
+		if _, err := a.createInbound(inboundReq{Name: name, Protocol: singbox.ProtoVLESS}); err == nil {
+			t.Errorf("入站使用保留名 %s 应被拒绝", name)
 		}
 	}
 }
@@ -119,7 +269,7 @@ func TestDeleteGroupRejectsReferenced(t *testing.T) {
 	}
 }
 
-// TestRenameOutboundUpdatesReferences 自定义出站改名同样级联规则与策略组成员。
+// TestRenameOutboundUpdatesReferences 自定义出站改名级联规则与兜底出站。
 func TestRenameOutboundUpdatesReferences(t *testing.T) {
 	a := newGroupTestAPI(t)
 	ob, err := a.createOutbound(outboundReq{
@@ -128,13 +278,13 @@ func TestRenameOutboundUpdatesReferences(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建出站失败: %v", err)
 	}
-	if _, err := a.createGroup(groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"hk"}}); err != nil {
-		t.Fatalf("创建策略组失败: %v", err)
-	}
 	if _, err := a.createRule(ruleReq{
 		MatchType: db.RuleMatchDomain, MatchMethod: db.RuleMethodSuffix, Value: "x.com", Outbound: "hk",
 	}); err != nil {
 		t.Fatalf("创建规则失败: %v", err)
+	}
+	if err := a.setSetting(db.SettingRouteFinal, "hk"); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := a.updateOutbound(ob.ID, outboundReq{Name: "hk2"}); err != nil {
@@ -145,16 +295,15 @@ func TestRenameOutboundUpdatesReferences(t *testing.T) {
 	if len(rules) != 1 || rules[0].Outbound != "hk2" {
 		t.Errorf("规则出站应跟随改名: %+v", rules)
 	}
-	groups := a.groupByName(t, "proxy")
-	if len(groups.Members) != 1 || groups.Members[0] != "hk2" {
-		t.Errorf("策略组成员应跟随改名: %+v", groups.Members)
+	if got := a.getSetting(db.SettingRouteFinal); got != "hk2" {
+		t.Errorf("兜底出站应跟随改名, got %q", got)
 	}
 	if _, err := a.buildKernelConfig(); err != nil {
 		t.Errorf("改名后内核配置应可聚合: %v", err)
 	}
 }
 
-// TestDeleteOutboundRejectsReferenced 被规则或策略组引用的出站不得删除。
+// TestDeleteOutboundRejectsReferenced 被规则引用的出站不得删除。
 func TestDeleteOutboundRejectsReferenced(t *testing.T) {
 	a := newGroupTestAPI(t)
 	ob, err := a.createOutbound(outboundReq{
@@ -163,11 +312,13 @@ func TestDeleteOutboundRejectsReferenced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建出站失败: %v", err)
 	}
-	if _, err := a.createGroup(groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"hk"}}); err != nil {
-		t.Fatalf("创建策略组失败: %v", err)
+	if _, err := a.createRule(ruleReq{
+		MatchType: db.RuleMatchDomain, MatchMethod: db.RuleMethodSuffix, Value: "x.com", Outbound: "hk",
+	}); err != nil {
+		t.Fatalf("创建规则失败: %v", err)
 	}
 	if err := a.deleteOutbound(ob.ID); err == nil || !strings.Contains(err.Error(), "引用") {
-		t.Fatalf("被策略组引用的出站应拒绝删除, got %v", err)
+		t.Fatalf("被规则引用的出站应拒绝删除, got %v", err)
 	}
 }
 
@@ -179,7 +330,7 @@ func TestValidateRouteFinal(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("创建出站失败: %v", err)
 	}
-	mustCreateGroup(t, a, groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"hk"}})
+	mustCreateGroup(t, a, groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"direct"}})
 
 	for _, ok := range []string{"", "direct", "hk", "proxy"} {
 		if err := a.validateRouteFinal(ok); err != nil {
@@ -191,7 +342,7 @@ func TestValidateRouteFinal(t *testing.T) {
 			t.Errorf("兜底出站 %q 应被拒绝", bad)
 		}
 	}
-	// 停用的策略组不能作为兜底（内核里不存在该出站）
+	// 停用的策略组不能作为兜底（订阅里不存在该分组）
 	group := a.groupByName(t, "proxy")
 	if err := a.db.Model(&db.PolicyGroup{}).Where("id = ?", group.ID).Update("enabled", false).Error; err != nil {
 		t.Fatal(err)
@@ -249,9 +400,14 @@ func TestUpdatePathRejectsDisablingReferenced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建出站失败: %v", err)
 	}
-	group := mustCreateGroup(t, a, groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"hk"}})
+	group := mustCreateGroup(t, a, groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"direct"}})
 	if _, err := a.createRule(ruleReq{
 		MatchType: db.RuleMatchDomain, MatchMethod: db.RuleMethodSuffix, Value: "x.com", Outbound: "proxy",
+	}); err != nil {
+		t.Fatalf("创建规则失败: %v", err)
+	}
+	if _, err := a.createRule(ruleReq{
+		MatchType: db.RuleMatchDomain, MatchMethod: db.RuleMethodSuffix, Value: "y.com", Outbound: "hk",
 	}); err != nil {
 		t.Fatalf("创建规则失败: %v", err)
 	}
@@ -307,10 +463,17 @@ func TestTemplateApplyWithProxyNamedOutbound(t *testing.T) {
 		t.Fatal(err)
 	}
 	members := a.proxyMembers()
+	hasInbound := false
 	for _, m := range members {
 		if m == templateGroupName {
 			t.Fatalf("模板组成员不应包含同名出站 proxy: %v", members)
 		}
+		if m == "in-1" {
+			hasInbound = true
+		}
+	}
+	if !hasInbound {
+		t.Errorf("模板组成员应包含启用中的入站（客户端节点）: %v", members)
 	}
 }
 
@@ -400,10 +563,10 @@ func TestTemplateApplyRejectsOutboundNameCollision(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("创建出站失败: %v", err)
 	}
-	// proxyMembers 排除同名出站后，模板组只有一个 direct 成员，可以正常应用
+	// 没有任何入站时模板组只有一个 direct 成员，但仍会因与同名出站冲突被 applyGroupReq 拒绝
 	members := a.proxyMembers()
 	if len(members) != 1 || members[0] != "direct" {
-		t.Fatalf("proxyMembers 应排除同名出站: %v", members)
+		t.Fatalf("无入站时 proxyMembers 应回落 direct: %v", members)
 	}
 	group := db.PolicyGroup{Name: templateGroupName, Mode: singbox.GroupModeAuto, Members: marshalMembers(members)}
 	if err := a.applyGroupReq(a.db, &group, groupReq{
@@ -424,7 +587,7 @@ func TestGroupMembersDeduped(t *testing.T) {
 	}
 }
 
-// TestTagRefCount 引用计数口径：启用中的规则出站 + 启用中的策略组成员 + 兜底出站 + DNS detour。
+// TestTagRefCount 引用计数口径：启用中的规则出站 + 策略组成员 + 兜底出站 + DNS detour。
 func TestTagRefCount(t *testing.T) {
 	a := newGroupTestAPI(t)
 	if _, err := a.createOutbound(outboundReq{
@@ -432,26 +595,35 @@ func TestTagRefCount(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("创建出站失败: %v", err)
 	}
-	mustCreateGroup(t, a, groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"hk"}})
+	mustCreateGroup(t, a, groupReq{Name: "inner", Mode: singbox.GroupModeAuto, Members: []string{"direct"}})
+	mustCreateGroup(t, a, groupReq{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"inner"}})
 	rule, err := a.createRule(ruleReq{
 		MatchType: db.RuleMatchDomain, MatchMethod: db.RuleMethodSuffix, Value: "x.com", Outbound: "proxy",
 	})
 	if err != nil {
 		t.Fatalf("创建规则失败: %v", err)
 	}
+	if _, err := a.createRule(ruleReq{
+		MatchType: db.RuleMatchDomain, MatchMethod: db.RuleMethodSuffix, Value: "y.com", Outbound: "hk",
+	}); err != nil {
+		t.Fatalf("创建规则失败: %v", err)
+	}
 	if err := a.setSetting(db.SettingRouteFinal, "proxy"); err != nil {
 		t.Fatal(err)
 	}
 
-	// proxy：1 条规则 + 兜底出站 = 2；hk：1 个策略组成员 = 1
+	// proxy：1 条规则 + 兜底 = 2；inner：1 个策略组成员 = 1；hk：1 条规则 = 1
 	if refs, err := a.tagRefCount(a.db, "proxy"); err != nil || refs != 2 {
 		t.Errorf("proxy 引用数 = %d (err=%v), want 2", refs, err)
+	}
+	if refs, err := a.tagRefCount(a.db, "inner"); err != nil || refs != 1 {
+		t.Errorf("inner 引用数 = %d (err=%v), want 1", refs, err)
 	}
 	if refs, err := a.tagRefCount(a.db, "hk"); err != nil || refs != 1 {
 		t.Errorf("hk 引用数 = %d (err=%v), want 1", refs, err)
 	}
 
-	// 删规则、清兜底后两者引用都归零
+	// 删规则、清兜底后 proxy 归零；inner 仍被策略组成员引用，hk 仍被规则引用
 	if err := a.deleteRule(rule.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -461,8 +633,11 @@ func TestTagRefCount(t *testing.T) {
 	if refs, _ := a.tagRefCount(a.db, "proxy"); refs != 0 {
 		t.Errorf("解除引用后 proxy 引用数应为 0, got %d", refs)
 	}
+	if refs, _ := a.tagRefCount(a.db, "inner"); refs != 1 {
+		t.Errorf("inner 仍被策略组成员引用, got %d", refs)
+	}
 	if refs, _ := a.tagRefCount(a.db, "hk"); refs != 1 {
-		t.Errorf("hk 仍被策略组成员引用, got %d", refs)
+		t.Errorf("hk 仍被规则引用, got %d", refs)
 	}
 
 	// 停用的规则不参与聚合，因此不计入引用

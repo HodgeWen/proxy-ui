@@ -165,6 +165,51 @@ func TestOpenBacksUpLegacyDB(t *testing.T) {
 	}
 }
 
+// TestOpenCleansOrphanUserTraffic 启动时清理没有对应 InboundUser 的展示流量，
+// 但不影响 TokenTraffic 里的配额累计。
+func TestOpenCleansOrphanUserTraffic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orphan.db")
+	g, err := Open(path)
+	if err != nil {
+		t.Fatalf("打开库失败: %v", err)
+	}
+	user := InboundUser{InboundID: 1, Name: "alive", Credential: "{}", Enabled: true}
+	if err := g.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Create(&UserTraffic{Tag: "alive", TokenID: 1, UploadBytes: 10}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Create(&UserTraffic{Tag: "orphan", TokenID: 1, UploadBytes: 20}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Create(&TokenTraffic{TokenID: 1, UploadBytes: 30, DownloadBytes: 40}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := g.DB()
+	_ = sqlDB.Close()
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("重开库失败: %v", err)
+	}
+	var orphan int64
+	reopened.Model(&UserTraffic{}).Where("tag = ?", "orphan").Count(&orphan)
+	if orphan != 0 {
+		t.Errorf("孤儿展示流量应已清理, got %d", orphan)
+	}
+	var alive int64
+	reopened.Model(&UserTraffic{}).Where("tag = ?", "alive").Count(&alive)
+	if alive != 1 {
+		t.Errorf("有对应用户的流量不应被误删, got %d", alive)
+	}
+	var quota int64
+	reopened.Model(&TokenTraffic{}).Where("token_id = ?", 1).Count(&quota)
+	if quota != 1 {
+		t.Errorf("TokenTraffic 不应受影响, got %d", quota)
+	}
+}
+
 // TestOpenPragmaDSN 打开的库启用 WAL 与 busy_timeout（缓解并发读写冲突）。
 func TestOpenPragmaDSN(t *testing.T) {
 	g, err := Open(filepath.Join(t.TempDir(), "panel.db"))

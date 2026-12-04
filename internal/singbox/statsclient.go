@@ -26,10 +26,22 @@ func invokeStats(ctx context.Context, conn *grpc.ClientConn, method string, req,
 // userCounter 从按用户计数器名解析用户名。
 //
 //	user>>>alice>>>traffic>>>uplink  -> alice, true
-//	inbound>>>vless-in>>>traffic>>>... -> "", false（入站维度不参与按用户统计）
+//	inbound>>>vless-in>>>traffic>>>... -> "", false（入站维度走 inboundCounter）
 func userCounter(name string) (string, bool) {
 	parts := strings.Split(name, ">>>")
 	if len(parts) != 4 || parts[0] != "user" || parts[2] != "traffic" {
+		return "", false
+	}
+	return parts[1], true
+}
+
+// inboundCounter 从按入站计数器名解析入站 tag。
+//
+//	inbound>>>vless-in>>>traffic>>>uplink -> vless-in, true
+//	user>>>alice>>>traffic>>>...          -> "", false
+func inboundCounter(name string) (string, bool) {
+	parts := strings.Split(name, ">>>")
+	if len(parts) != 4 || parts[0] != "inbound" || parts[2] != "traffic" {
 		return "", false
 	}
 	return parts[1], true

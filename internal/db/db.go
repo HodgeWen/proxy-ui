@@ -43,11 +43,29 @@ func Open(path string) (*gorm.DB, error) {
 	if err := g.AutoMigrate(
 		&Admin{}, &Setting{}, &Inbound{}, &InboundUser{}, &Outbound{}, &PolicyGroup{}, &Rule{},
 		&RuleSet{}, &RuleSetItem{}, &SubscriptionToken{}, &SubscriptionNode{}, &UserTraffic{}, &TokenTraffic{},
-		&AIProvider{}, &AIModel{}, &Certificate{},
+		&TrafficBucket{}, &InboundEventBucket{}, &AIProvider{}, &AIModel{}, &Certificate{},
 	); err != nil {
 		return nil, fmt.Errorf("数据库迁移失败: %w", err)
 	}
+	if err := cleanupOrphanUserTraffic(g); err != nil {
+		return nil, fmt.Errorf("清理孤儿用户流量失败: %w", err)
+	}
 	return g, nil
+}
+
+// cleanupOrphanUserTraffic 删除没有对应 InboundUser 的展示流量行。
+// 这些行只影响节点明细展示，历史累计仍在 TokenTraffic；不清理会被未来同名用户继承。
+func cleanupOrphanUserTraffic(g *gorm.DB) error {
+	result := g.Exec(`DELETE FROM user_traffics WHERE NOT EXISTS (
+		SELECT 1 FROM inbound_users WHERE inbound_users.name = user_traffics.tag
+	)`)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		slog.Info("已清理无对应用户的孤儿流量行", "rows", result.RowsAffected)
+	}
+	return nil
 }
 
 // ensureSchema 校验库结构版本：全新库标记为当前版本，版本不符的旧库整体删除后重建空库。

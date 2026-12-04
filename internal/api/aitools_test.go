@@ -238,7 +238,11 @@ func TestResetTokenTrafficClearsCounters(t *testing.T) {
 	if err := a.db.Create(&db.TokenTraffic{TokenID: view.ID, UploadBytes: 100, DownloadBytes: 50}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := a.db.Create(&db.UserTraffic{Tag: tag, UploadBytes: 10, DownloadBytes: 5}).Error; err != nil {
+	if err := a.db.Create(&db.UserTraffic{Tag: tag, TokenID: view.ID, UploadBytes: 10, DownloadBytes: 5}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 已移除节点留下的孤儿行同样要按 token_id 清掉
+	if err := a.db.Create(&db.UserTraffic{Tag: "removed-node", TokenID: view.ID, UploadBytes: 9, DownloadBytes: 9}).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -247,7 +251,7 @@ func TestResetTokenTrafficClearsCounters(t *testing.T) {
 	}
 	var quota, display int64
 	a.db.Model(&db.TokenTraffic{}).Where("token_id = ?", view.ID).Count(&quota)
-	a.db.Model(&db.UserTraffic{}).Where("tag = ?", tag).Count(&display)
+	a.db.Model(&db.UserTraffic{}).Where("token_id = ?", view.ID).Count(&display)
 	if quota != 0 || display != 0 {
 		t.Errorf("流量应清零, quota=%d display=%d", quota, display)
 	}
@@ -517,8 +521,8 @@ func TestCertRuleSetTemplateAndTokenTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get_user_traffic 失败: %v", err)
 	}
-	rows := trafficRes.([]trafficRow)
-	if len(rows) != 1 || rows[0].Subscriber != "alice" || rows[0].InboundName != "vless-1" {
+	rows := trafficRes.([]userTrafficRow)
+	if len(rows) != 1 || rows[0].Name != "alice" || len(rows[0].Nodes) != 1 || rows[0].Nodes[0].InboundName != "vless-1" {
 		t.Errorf("get_user_traffic 应返回完整行视图，got %+v", rows)
 	}
 
@@ -575,11 +579,11 @@ func TestConfigGuideAndDiagnoseTools(t *testing.T) {
 	if _, err := a.applyRuleTemplate("cn-direct-adblock"); err != nil {
 		t.Fatal(err)
 	}
-	// 模板在无自定义出站时生成单成员 ["direct"] 的 auto 策略组：确认不被误报
+	// 模板组包含入站节点、未混入 direct：确认不被误报
 	reportBefore := a.diagnoseConfig()
 	for _, issue := range reportBefore.Issues {
 		if issue.Category == "routing" && strings.Contains(issue.Message, "混入了 direct") {
-			t.Errorf("无自定义出站时的单成员 direct 策略组不应误报: %+v", issue)
+			t.Errorf("模板组未混入 direct 时不应误报: %+v", issue)
 		}
 	}
 
@@ -603,7 +607,7 @@ func TestConfigGuideAndDiagnoseTools(t *testing.T) {
 	if err := a.reorderRules(badOrder); err != nil {
 		t.Fatal(err)
 	}
-	// 3) 策略组在多成员时混入 direct + 悬空兜底出站
+	// 3) 策略组混入 direct + 悬空兜底出站
 	if _, err := a.createGroup(groupReq{
 		Name: "mixed-auto", Mode: singbox.GroupModeAuto, Members: []string{"proxy", "direct"},
 	}); err != nil {
@@ -628,7 +632,7 @@ func TestConfigGuideAndDiagnoseTools(t *testing.T) {
 		"Cloudflare 不代理该端口（10443）",
 		"未设置节点直连地址（serverHost）",
 		"排在 geoip-cn（direct）之后",
-		"混入了 direct（多成员）",
+		"混入了 direct",
 		"兜底出站 missing-out 不存在",
 	} {
 		if !containsDiagSub(msgs, want) {

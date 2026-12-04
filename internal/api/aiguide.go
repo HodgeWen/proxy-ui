@@ -97,8 +97,10 @@ var guideTopics = []guideTopic{
    - 若规则引用了规则集，而该规则集没有启用中的内容项，配置聚合将报错。
 3. 策略组与兜底出站：
    - 策略组模式：fixed（固定代理 selector，默认选首个成员）、auto（自动选择 urltest）、failover（故障转移 urltest，高容差倾向靠前成员）。
-   - **auto / failover 禁止混入 direct**：direct 延迟近 0，urltest 必定选中它，导致整组变直连！例外：面板没有任何自定义出站时，服务端策略组可用 ["direct"] 占位（订阅下发给客户端时会自动替换为该用户的实际节点）。
-   - 策略组不可与出站同名，组间不可循环引用（A->B->A）；改名出站/策略组会自动级联重写引用，但停用或删除仍被引用的出站/策略组会被拒绝。
+   - 策略组只服务客户端订阅：成员可选 direct、启用中的入站名（客户端节点）或其它策略组，自定义出站是服务端出口、不能作为成员。客户端严格按所选成员下发，不再自动补全全部节点。
+   - 服务端内核不使用策略组成员：规则/兜底/DNS 指向策略组时按 direct 处理，避免把客户端节点带进服务端配置。
+   - **auto / failover 禁止混入 direct**：direct 延迟近 0，urltest 必定选中它，导致整组变直连！客户端渲染不会替你剔除 direct，请在成员里手动移除。
+   - 策略组不可与入站/出站同名，组间不可循环引用（A->B->A）；改名入站/出站/策略组会自动级联重写引用，但删除仍被策略组引用的入站、停用或删除仍被引用的出站/策略组会被拒绝。
    - 兜底出站（set_route_final）可选 direct、启用中的出站或策略组（空串=内核默认首个出站）；**不能设为 block**（block 是规则拦截动作而非出站）。`,
 	},
 	{
@@ -421,11 +423,11 @@ func (a *API) diagnoseRouting(add func(severity, category, target, msg string)) 
 	for _, g := range groups {
 		e := groupEntryOf(g)
 		entries = append(entries, e)
-		// 单成员 ["direct"] 是无自定义出站时模板生成的合法占位（订阅会自动替换为节点），仅多成员混入 direct 才告警
+		// 客户端渲染不再替用户剔除 direct；auto/failover 只要含 direct 就会一直选中直连
 		if (e.Mode == singbox.GroupModeAuto || e.Mode == singbox.GroupModeFailover) &&
-			len(e.Members) > 1 && slices.Contains(e.Members, "direct") {
+			slices.Contains(e.Members, "direct") {
 			add("warning", "routing", g.Name,
-				fmt.Sprintf("%s 模式策略组中混入了 direct（多成员），direct 延迟近 0 会夺走整组流量，建议移除 direct", e.Mode))
+				fmt.Sprintf("%s 模式策略组中混入了 direct，direct 延迟近 0 会夺走整组流量，建议移除 direct", e.Mode))
 		}
 	}
 	if cycle := singbox.FindGroupCycle(entries); cycle != nil {
@@ -433,18 +435,14 @@ func (a *API) diagnoseRouting(add func(severity, category, target, msg string)) 
 	}
 }
 
-// activeOutboundTags 返回当前可用的服务端出站 tag 集合（含内置 direct、启用自定义出站与启用策略组）。
+// activeOutboundTags 返回当前可用的服务端出站 tag 集合（含内置 direct 与启用中的自定义出站）。
+// 策略组只服务客户端，buildDNS 会把指向策略组的 detour 改写为 direct，因此这里不含策略组。
 func (a *API) activeOutboundTags() map[string]bool {
 	tags := map[string]bool{db.OutboundTypeDirect: true}
 	var outbounds []db.Outbound
 	_ = a.db.Where("enabled = ?", true).Select("name").Find(&outbounds).Error
 	for _, ob := range outbounds {
 		tags[ob.Name] = true
-	}
-	var groups []db.PolicyGroup
-	_ = a.db.Where("enabled = ?", true).Select("name").Find(&groups).Error
-	for _, g := range groups {
-		tags[g.Name] = true
 	}
 	return tags
 }
