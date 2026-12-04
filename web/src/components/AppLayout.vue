@@ -18,7 +18,7 @@ import {
 import { UScroll } from '@veltra/desktop'
 import type { ScrollExposed, ScrollPosition } from '@veltra/desktop'
 import type { Component } from 'vue'
-import { computed, nextTick, onMounted, provide, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
 
@@ -63,71 +63,59 @@ const pageIndex = computed(() => {
   return index >= 0 ? String(index + 1).padStart(2, '0') : '00'
 })
 
-// ---------- 页头吸顶：滚过顶部留白后，页头贴顶并收起为紧凑标题 ----------
+// ---------- 页头吸顶：滚过顶部留白后，页头随滚动距离连续收起 ----------
 
 const scrollView = useTemplateRef<ScrollExposed>('scrollView')
 const pageTopSpacer = useTemplateRef<HTMLElement>('pageTopSpacer')
 const pageHead = useTemplateRef<HTMLElement>('pageHead')
-const isStuck = shallowRef(false)
 
-/** 页头自然位置的滚动阈值：页头上方的留白高度 */
+/** 页头开始吸顶的滚动位置：页头上方的留白高度 */
 let stuckLine = 0
-/** 未贴顶时的页头高度：用于判断页面是否有足够的滚动余量 */
-let expandedHeadHeight = 0
-/** 迟滞区间：进入比阈值晚 4px，退出比阈值早 8px，避免贴顶收起高度时反复触发 */
-const STUCK_ENTER_DELAY = 4
-const STUCK_EXIT_DELAY = 8
+/** 从展开到完全收起所需的滚动距离，进度与滚动距离一一对应，可停在任意中间态 */
+const HEAD_COLLAPSE_DISTANCE = 96
+/** 当前收起进度（0~1），直接写 CSS 变量驱动样式，避免滚动时触发 Vue 重渲染 */
+let headProgress = 0
+
+function setHeadProgress(progress: number): void {
+  if (progress === headProgress) return
+  headProgress = progress
+  pageHead.value?.style.setProperty('--head-progress', progress.toFixed(4))
+}
 
 function measureStuckLine(): void {
   stuckLine = pageTopSpacer.value?.offsetHeight ?? 0
-  // 贴顶时量到的是收起高度，只在未贴顶时记录自然高度
-  if (!isStuck.value) expandedHeadHeight = pageHead.value?.offsetHeight ?? expandedHeadHeight
 }
 
-/**
- * 收起页头会减少 scrollHeight：页面可滚动余量太小时，滚到底部 scrollTop 会被钳回阈值以下，
- * 导致「贴顶 → 收起 → 被钳回 → 不贴顶 → 展开」的循环。要求余量至少覆盖一次页头收起高度。
- * 贴顶时把页头已收起的高度加回来，始终按未收起的页面高度判断。
- */
-function hasEnoughScrollRange(): boolean {
-  const container = scrollView.value?.containerRef
-  if (!container || !expandedHeadHeight) return true
-  const collapsedHeight = pageHead.value?.offsetHeight ?? expandedHeadHeight
-  const stableRange =
-    container.scrollHeight - container.clientHeight + (isStuck.value ? expandedHeadHeight - collapsedHeight : 0)
-  return stableRange >= expandedHeadHeight + 16
-}
-
-/** 用滚动位置而不是 IntersectionObserver 判定贴顶，页头几何变化不会反过来影响状态 */
+/** 滚动位置决定收起进度：没有阈值切换，页头高度变化也不会反过来影响状态 */
 function handleScroll(position: ScrollPosition): void {
   const y = position.y ?? 0
-  if (isStuck.value) {
-    if (y < stuckLine - STUCK_EXIT_DELAY || !hasEnoughScrollRange()) isStuck.value = false
-  } else if (y > stuckLine + STUCK_ENTER_DELAY && hasEnoughScrollRange()) {
-    isStuck.value = true
-  }
+  setHeadProgress(Math.min(1, Math.max(0, (y - stuckLine) / HEAD_COLLAPSE_DISTANCE)))
 }
 
-function syncStuckState(): void {
+function syncHeadProgress(): void {
   handleScroll({ y: scrollView.value?.containerRef?.scrollTop ?? 0 })
 }
 
-/** 视口 / 内容尺寸变化后重新量取留白高度（clamp 值随视口变化），再同步一次状态 */
+/** 视口宽度变化后重新量取留白高度（clamp 值随视口变化），再按当前位置同步进度 */
 function handleResize(): void {
   measureStuckLine()
-  syncStuckState()
+  syncHeadProgress()
 }
 
 onMounted(() => {
   measureStuckLine()
-  syncStuckState()
+  syncHeadProgress()
+  // 只监听视口尺寸；容器内容高度随页头收起变化，交给滚动事件维持进度，避免 ResizeObserver 回环
+  window.addEventListener('resize', handleResize)
 })
 
-// 切换页面时重置贴顶状态并回到顶部，避免继承上一页的滚动位置
+onBeforeUnmount(() => window.removeEventListener('resize', handleResize))
+
+// 切换页面时重置收起进度并回到顶部，避免继承上一页的滚动位置
 watch(
   () => route.fullPath,
   async () => {
-    isStuck.value = false
+    setHeadProgress(0)
     await nextTick()
     scrollView.value?.scrollTo({ y: 0 })
     measureStuckLine()
@@ -179,7 +167,7 @@ async function handleLogout(): Promise<void> {
 
 <template>
   <div class="app-shell">
-    <!-- overflow-anchor 关闭：贴顶切换会改变页头高度，避免滚动锚定反向改写 scrollTop 造成状态回环 -->
+    <!-- overflow-anchor 关闭：页头收起会改变内容高度，避免滚动锚定反向改写 scrollTop -->
     <u-scroll
       v-show="!aiMode"
       ref="scrollView"
@@ -188,12 +176,11 @@ async function handleLogout(): Promise<void> {
       height="100%"
       :container-style="{ overflowAnchor: 'none' }"
       @scroll="handleScroll"
-      @resize="handleResize"
     >
       <!-- 页头留在滚动内容里做成全宽 sticky：贴顶背景覆盖整个滚动视口，
            内部对齐容器再与下方内容共用 1560px 最大宽度和左右 clamp 内距 -->
       <div ref="pageTopSpacer" class="app-page-top" aria-hidden="true" />
-      <header ref="pageHead" class="app-page-head" :class="{ 'is-stuck': isStuck }">
+      <header ref="pageHead" class="app-page-head">
         <div class="app-page-head-inner">
           <div class="app-page-heading">
             <span class="app-page-index" aria-hidden="true">{{ pageIndex }}</span>
@@ -298,38 +285,38 @@ async function handleLogout(): Promise<void> {
 
 .app-page-head {
   /* 顶栏专用毛玻璃：不复用内容区 --u-bg-filter，模糊更重、饱和度更高；
-     表面用主题顶色的 68% 透明度，叠主色柔光，明暗主题都保留玻璃层次；
-     分隔线、内高光与阴影仍走主题令牌，随 12 套明暗主题自动适配 */
-  --app-head-filter: blur(30px) saturate(200%);
-  --app-head-surface: rgba(var(--u-bg-color-top-rgb), 0.68);
+     外观由 --head-progress（0=展开，1=收起，由滚动位置连续计算）插值，
+     明暗主题都保留玻璃层次，随 12 套明暗主题自动适配 */
+  --head-progress: 0;
+  --head-pad-top: clamp(8px, 1vw, 12px);
+  --head-pad-bottom: clamp(20px, 2.4vw, 28px);
+  --head-pad-stuck: 10px;
+  --head-title-size: clamp(27px, 2.8vw, 38px);
+  --head-title-size-stuck: 16px;
+  --head-heading-gap: 18px;
+  --head-heading-gap-stuck: 10px;
+  --head-index-size: 12px;
+  --head-index-pad: 6px;
+  --app-head-filter: blur(calc(30px * var(--head-progress))) saturate(calc(1 + var(--head-progress)));
+  --app-head-surface: rgba(var(--u-bg-color-top-rgb), calc(0.68 * var(--head-progress)));
   --app-head-overlay:
-    radial-gradient(85% 180% at 100% 0%, rgba(var(--u-color-primary-rgb), 0.1), transparent 58%),
-    linear-gradient(112deg, rgba(var(--u-color-primary-rgb), 0.08), transparent 50%);
-  --app-head-hairline: rgba(var(--u-border-color-rgb), 0.5);
+    radial-gradient(85% 180% at 100% 0%, rgba(var(--u-color-primary-rgb), calc(0.1 * var(--head-progress))), transparent 58%),
+    linear-gradient(112deg, rgba(var(--u-color-primary-rgb), calc(0.08 * var(--head-progress))), transparent 50%);
+  --app-head-hairline: rgba(var(--u-border-color-rgb), calc(0.5 * var(--head-progress)));
   --app-head-shadow:
-    inset 0 1px 0 rgba(var(--u-text-color-white-rgb), 0.24),
-    0 1px 0 rgba(var(--u-color-primary-rgb), 0.08),
-    0 20px 48px -34px rgba(var(--u-text-color-title-rgb), 0.55);
+    inset 0 1px 0 rgba(var(--u-text-color-white-rgb), calc(0.24 * var(--head-progress))),
+    0 1px 0 rgba(var(--u-color-primary-rgb), calc(0.08 * var(--head-progress))),
+    0 20px 48px -34px rgba(var(--u-text-color-title-rgb), calc(0.55 * var(--head-progress)));
 
   position: sticky;
   top: 0;
   z-index: 20;
-  padding: clamp(8px, 1vw, 12px) 0 clamp(20px, 2.4vw, 28px);
-  background-color: transparent;
-  border-bottom: 1px solid transparent;
-  transition:
-    padding 0.22s ease,
-    background-color 0.22s ease,
-    border-color 0.22s ease,
-    box-shadow 0.22s ease;
-}
-
-.app-page-head.is-stuck {
-  padding: 10px 0;
+  padding: calc(var(--head-pad-top) + (var(--head-pad-stuck) - var(--head-pad-top)) * var(--head-progress)) 0
+    calc(var(--head-pad-bottom) + (var(--head-pad-stuck) - var(--head-pad-bottom)) * var(--head-progress));
   background-color: var(--app-head-surface);
   background-image: var(--app-head-overlay);
   background-repeat: no-repeat;
-  border-bottom-color: var(--app-head-hairline);
+  border-bottom: 1px solid var(--app-head-hairline);
   box-shadow: var(--app-head-shadow);
   -webkit-backdrop-filter: var(--app-head-filter);
   backdrop-filter: var(--app-head-filter);
@@ -338,54 +325,37 @@ async function handleLogout(): Promise<void> {
 /* 页头内容对齐层：与 .app-inner 共用 1560px 最大宽度和左右 clamp 内距 */
 .app-page-head-inner {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 18px 28px;
+  gap: calc(18px + (12px - 18px) * var(--head-progress)) calc(28px + (20px - 28px) * var(--head-progress));
   width: 100%;
   max-width: 1560px;
   margin: 0 auto;
   padding: 0 clamp(18px, 3vw, 44px);
-  transition: gap 0.22s ease;
-}
-
-.app-page-head.is-stuck .app-page-head-inner {
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 12px 20px;
 }
 
 .app-page-heading {
   display: flex;
   align-items: flex-start;
-  gap: 18px;
-  min-width: 0;
-  transition: gap 0.22s ease;
-}
-
-.app-page-head.is-stuck .app-page-heading {
-  align-items: center;
   flex: 1;
-  gap: 10px;
+  gap: calc(
+    var(--head-heading-gap-stuck) + (var(--head-heading-gap) - var(--head-heading-gap-stuck)) *
+      (1 - var(--head-progress))
+  );
+  min-width: 0;
 }
 
 .app-page-index {
   flex-shrink: 0;
-  padding-top: 6px;
+  padding-top: calc(var(--head-index-pad) * (1 - var(--head-progress)));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: calc(9px + (var(--head-index-size) - 9px) * (1 - var(--head-progress)));
   font-weight: 600;
   line-height: 1;
-  letter-spacing: 0.22em;
+  letter-spacing: calc(0.16em + 0.06em * (1 - var(--head-progress)));
   color: var(--u-color-primary);
   opacity: 0.78;
-  transition: padding 0.22s ease, font-size 0.22s ease;
-}
-
-.app-page-head.is-stuck .app-page-index {
-  padding-top: 0;
-  font-size: 9px;
-  letter-spacing: 0.16em;
 }
 
 .app-page-copy {
@@ -394,35 +364,25 @@ async function handleLogout(): Promise<void> {
 
 .app-page-title {
   margin: 0;
-  font-size: clamp(27px, 2.8vw, 38px);
+  font-size: calc(
+    var(--head-title-size-stuck) + (var(--head-title-size) - var(--head-title-size-stuck)) *
+      (1 - var(--head-progress))
+  );
   font-weight: 720;
-  line-height: 1.08;
-  letter-spacing: -0.035em;
+  line-height: calc(1.08 + 0.12 * var(--head-progress));
+  letter-spacing: calc(-0.035em + 0.025em * var(--head-progress));
   color: var(--u-text-color-title);
-  transition: font-size 0.22s ease, letter-spacing 0.22s ease;
-}
-
-.app-page-head.is-stuck .app-page-title {
-  font-size: 16px;
-  line-height: 1.2;
-  letter-spacing: -0.01em;
 }
 
 .app-page-subtitle {
   max-width: 760px;
-  max-height: 48px;
-  margin: 9px 0 0;
+  max-height: calc(48px * (1 - var(--head-progress)));
+  margin: calc(9px * (1 - var(--head-progress))) 0 0;
   overflow: hidden;
   font-size: var(--u-font-size-main-small);
   line-height: 1.6;
   color: var(--u-text-color-second);
-  transition: max-height 0.22s ease, margin 0.22s ease, opacity 0.16s ease;
-}
-
-.app-page-head.is-stuck .app-page-subtitle {
-  max-height: 0;
-  margin-top: 0;
-  opacity: 0;
+  opacity: calc(1 - var(--head-progress));
 }
 
 .app-page-actions {
@@ -432,13 +392,7 @@ async function handleLogout(): Promise<void> {
   gap: 8px;
   min-width: 0;
   max-width: 100%;
-  padding-bottom: 2px;
-  transition: padding 0.22s ease;
-}
-
-.app-page-head.is-stuck .app-page-actions {
-  flex-shrink: 0;
-  padding-bottom: 0;
+  padding-bottom: calc(2px * (1 - var(--head-progress)));
 }
 
 /* ---------- 底部导航坞 ---------- */
@@ -566,14 +520,7 @@ async function handleLogout(): Promise<void> {
 
 @media (prefers-reduced-motion: reduce) {
   .app-dock-item,
-  .app-dock-tool,
-  .app-page-head,
-  .app-page-head-inner,
-  .app-page-heading,
-  .app-page-index,
-  .app-page-title,
-  .app-page-subtitle,
-  .app-page-actions {
+  .app-dock-tool {
     transition: none;
   }
 }
@@ -612,11 +559,6 @@ async function handleLogout(): Promise<void> {
   .app-dock-sep {
     margin: 0 2px;
   }
-
-  /* 窄屏贴顶时允许标题与操作分行，避免操作按钮把横幅撑出横向滚动 */
-  .app-page-head.is-stuck .app-page-head-inner {
-    flex-wrap: wrap;
-  }
 }
 
 /* 窄屏：导航坞贴住两侧，必要时横向滚动，不挤压图标 */
@@ -651,25 +593,13 @@ async function handleLogout(): Promise<void> {
     flex-shrink: 0;
   }
 
-  .app-page-heading {
-    gap: 12px;
-  }
-
-  .app-page-index {
-    font-size: 10px;
-    padding-top: 4px;
-  }
-
-  .app-page-head.is-stuck {
-    padding: 8px 0;
-  }
-
-  .app-page-head.is-stuck .app-page-heading {
-    gap: 8px;
-  }
-
-  .app-page-head.is-stuck .app-page-title {
-    font-size: 15px;
+  .app-page-head {
+    --head-pad-stuck: 8px;
+    --head-title-size-stuck: 15px;
+    --head-heading-gap: 12px;
+    --head-heading-gap-stuck: 8px;
+    --head-index-size: 10px;
+    --head-index-pad: 4px;
   }
 }
 
@@ -681,8 +611,8 @@ async function handleLogout(): Promise<void> {
     backdrop-filter: none;
   }
 
-  .app-page-head.is-stuck {
-    background-color: var(--u-bg-color-top);
+  .app-page-head {
+    background-color: rgba(var(--u-bg-color-top-rgb), var(--head-progress));
     background-image: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -696,8 +626,8 @@ async function handleLogout(): Promise<void> {
     backdrop-filter: none;
   }
 
-  .app-page-head.is-stuck {
-    background-color: var(--u-bg-color-top);
+  .app-page-head {
+    background-color: rgba(var(--u-bg-color-top-rgb), var(--head-progress));
     background-image: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
