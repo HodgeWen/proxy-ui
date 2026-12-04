@@ -38,6 +38,30 @@ func waitKernelRunning(t *testing.T, client *http.Client, srvURL string) kernelS
 	return status
 }
 
+// disableRuleSetRules 停用启动内置的远程 rule_set 规则，使内核生命周期测试不依赖外部公网下载。
+func disableRuleSetRules(t *testing.T, client *http.Client, srvURL string) {
+	t.Helper()
+	code, env := doJSON(t, client, http.MethodGet, srvURL+"/api/rules", nil)
+	if code != http.StatusOK {
+		t.Fatalf("查询规则失败: code=%d msg=%s", code, env.Msg)
+	}
+	var rules []struct {
+		ID        uint   `json:"id"`
+		MatchType string `json:"matchType"`
+		Enabled   bool   `json:"enabled"`
+	}
+	decodeData(t, env, &rules)
+	for _, r := range rules {
+		if r.MatchType != "rule_set" || !r.Enabled {
+			continue
+		}
+		if code, env := doJSON(t, client, http.MethodPatch, srvURL+"/api/rules/"+itoa(r.ID)+"/enabled",
+			map[string]any{"enabled": false}); code != http.StatusOK {
+			t.Fatalf("停用规则 %d 失败: code=%d msg=%s", r.ID, code, env.Msg)
+		}
+	}
+}
+
 // TestKernelAutoStarts 面板启动后无需任何操作内核即处于运行状态，且库里没有入站时以最小配置启动。
 func TestKernelAutoStarts(t *testing.T) {
 	srv, _ := newTestServer(t)
@@ -55,6 +79,7 @@ func TestKernelHotApplyOnWrite(t *testing.T) {
 	srv, _ := newTestServer(t)
 	client := setupAdmin(t, srv.URL)
 	waitKernelRunning(t, client, srv.URL)
+	disableRuleSetRules(t, client, srv.URL)
 
 	// 新建入站（带一个用户）→ 请求成功即说明新配置已能启动
 	certID := createTestCert(t, client, srv.URL)
@@ -140,6 +165,7 @@ func TestKernelPendingChangesFlag(t *testing.T) {
 	srv, _ := newTestServer(t)
 	client := setupAdmin(t, srv.URL)
 	waitKernelRunning(t, client, srv.URL)
+	disableRuleSetRules(t, client, srv.URL)
 
 	// Hysteria2 强制 TLS 但证书缺失：入站有用户后聚合失败，数据已保存、内核跑回滚配置
 	in := createInbound(t, client, srv.URL, map[string]any{
@@ -163,7 +189,7 @@ func TestKernelPendingChangesFlag(t *testing.T) {
 			"tls": map[string]any{"enabled": true, "certMode": "managed", "certId": certID},
 		},
 	})
-	if code != http.StatusOK || !env.Success {
+	if code != http.StatusOK || !env.Success || env.Msg != "ok" {
 		t.Fatalf("修正入站失败: code=%d msg=%s", code, env.Msg)
 	}
 	status = waitKernelRunning(t, client, srv.URL)
