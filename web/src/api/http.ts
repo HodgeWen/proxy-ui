@@ -8,6 +8,34 @@ export interface Envelope<T> {
   data: T
 }
 
+/** 分页查询参数 */
+export interface PageQuery {
+  page?: number
+  pageSize?: number
+}
+
+/** 通用分页响应 */
+export interface PageResult<T> {
+  items: T[]
+  total: number
+  page: number
+  pageSize: number
+  enabledTotal?: number
+}
+
+/** 拼装列表接口的分页 query 字符串（all=true 时返回全量，供下拉选择用） */
+export function pageQuerySuffix(query?: PageQuery, all = false): string {
+  const params = new URLSearchParams()
+  if (all) {
+    params.set('all', 'true')
+  } else {
+    if (query?.page) params.set('page', String(query.page))
+    if (query?.pageSize) params.set('pageSize', String(query.pageSize))
+  }
+  const str = params.toString()
+  return str ? `?${str}` : ''
+}
+
 /** 请求错误：携带 HTTP 状态码与后端 msg */
 export class ApiError extends Error {
   status: number

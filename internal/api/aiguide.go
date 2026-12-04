@@ -87,17 +87,18 @@ var guideTopics = []guideTopic{
 		Title:   "路由规则顺序、内置规则集与策略组防坑",
 		Summary: "海外域名规则须排在 geoip-cn 之前；启用规则集项必须含 singBoxUrl；auto/failover 策略组勿混入 direct；兜底出站不能是 block。",
 		Guide: `1. 规则匹配与顺序坑点：
+   - 面板内置默认分流（国内直连 + 海外代理 + 广告拦截）：anti-ad(block) -> geosite-cn(direct) -> geosite-geolocation-!cn(proxy) -> geoip-cn(direct) -> final(proxy)。
+   - 默认规则可编辑/停用/调整顺序但不可删除；可用 reset_default_rules 将内置默认规则、内置规则集默认源、默认 proxy 策略组与兜底出站恢复默认（自行新增的规则与规则集保留）。
    - 规则按 order 自上而下依次匹配（可用 reorder_rules 重排）。
-   - 典型分流正确顺序：anti-ad(block) -> geosite-cn(direct) -> geosite-geolocation-!cn(proxy) -> geoip-cn(direct) -> final(proxy)。
    - **常见顺序坑**：geosite-geolocation-!cn（海外域名）必须排在 geoip-cn（国内 IP）之前！若 geoip-cn 在前，域名流量未匹配前就需要先做本地 DNS 解析以判断目标 IP 是否归属 CN，既拖慢速度又可能被本地 DNS 污染误判。
-   - 可用 list_rule_templates 查看预设模板，apply_rule_template 一键应用（注意：会覆盖全部现有规则与策略组并重置兜底出站，且不能与名为 proxy 的自定义出站冲突）。
 2. 规则集（list_rule_sets / create_rule_set / create_rule_set_item）：
-   - 面板内置 4 个规则集（anti-ad、geosite-cn、geosite-geolocation-!cn、geoip-cn），不可删除、不可占用其名称，但可新增或切换其内容项源地址（如切换镜像源）。
+   - 面板内置 4 个规则集（anti-ad、geosite-cn、geosite-geolocation-!cn、geoip-cn），不可删除、不可改名、不可占用其名称，但可新增或切换其内容项源地址（如切换镜像源）。
+   - 仍被任何路由规则（含已停用规则）引用的自定义规则集不可删除，需先修改或删除引用它的规则。
    - 每个规则集同时只能启用 1 条内容项；**启用中的内容项必须填写 singBoxUrl（.srs）**，否则服务端内置内核无法加载。
    - 若规则引用了规则集，而该规则集没有启用中的内容项，配置聚合将报错。
 3. 策略组与兜底出站：
    - 策略组模式：fixed（固定代理 selector，默认选首个成员）、auto（自动选择 urltest）、failover（故障转移 urltest，高容差倾向靠前成员）。
-   - 策略组只服务客户端订阅：成员可选 direct、启用中的入站名（客户端节点）或其它策略组，自定义出站是服务端出口、不能作为成员。客户端严格按所选成员下发，不再自动补全全部节点。
+   - 策略组只服务客户端订阅：成员可选 direct、启用中的入站名（客户端节点）或其它策略组，自定义出站是服务端出口、不能作为成员。**成员留空时自动包含该订阅用户的全部节点**；显式指定成员时严格按所选成员下发。
    - 服务端内核不使用策略组成员：规则/兜底/DNS 指向策略组时按 direct 处理，避免把客户端节点带进服务端配置。
    - **auto / failover 禁止混入 direct**：direct 延迟近 0，urltest 必定选中它，导致整组变直连！客户端渲染不会替你剔除 direct，请在成员里手动移除。
    - 策略组不可与入站/出站同名，组间不可循环引用（A->B->A）；改名入站/出站/策略组会自动级联重写引用，但删除仍被策略组引用的入站、停用或删除仍被引用的出站/策略组会被拒绝。

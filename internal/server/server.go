@@ -51,9 +51,9 @@ func New(opt Options) *gin.Engine {
 	go stats.Run(ctx) // 统计常驻采集（按用户累计流量），随生命周期退出
 	subs := subscription.New(opt.DB, opt.DataDir)
 	a := api.New(opt.DB, store, core, selfUpdates, stats, opt.DataDir)
-	// 启动时补齐内置规则集并同步旧库未改动的默认源，保证重启后直接拉取订阅即可生效
-	if err := a.EnsureBuiltinRuleSets(); err != nil {
-		slog.Warn("初始化内置规则集失败", "err", err)
+	// 启动时补齐内置规则集、默认分流规则、默认策略组及兜底出站，保证重启后直接拉取订阅即可生效
+	if err := a.EnsureDefaultRouting(); err != nil {
+		slog.Warn("初始化默认路由配置失败", "err", err)
 	}
 	// 内核随面板自动运行：库里有可用入站则按聚合配置启动，没有则以最小配置启动。
 	// 失败只告警，不阻塞 HTTP 服务——面板必须能打开，用户才能修改配置。
@@ -106,8 +106,6 @@ func New(opt Options) *gin.Engine {
 	g.POST("/certs/self-signed", a.HandleCertSelfSigned)
 	g.PUT("/certs/:id", a.HandleCertUpdate)
 	g.DELETE("/certs/:id", a.HandleCertDelete)
-	g.GET("/rule-templates", a.HandleRuleTemplates)
-	g.POST("/rule-templates/:id/apply", a.HandleRuleTemplateApply)
 	g.GET("/rule-sets", a.HandleRuleSetsList)
 	g.POST("/rule-sets", a.HandleRuleSetCreate)
 	g.PUT("/rule-sets/items/:id", a.HandleRuleSetItemUpdate)
@@ -121,6 +119,7 @@ func New(opt Options) *gin.Engine {
 	g.PUT("/rules/order", a.HandleRulesOrder)
 	g.GET("/rules/final", a.HandleRouteFinalGet)
 	g.PUT("/rules/final", a.HandleRouteFinalSet)
+	g.POST("/rules/reset-default", a.HandleRulesResetDefault)
 	g.PUT("/rules/:id", a.HandleRuleUpdate)
 	g.PATCH("/rules/:id/enabled", a.HandleRuleSetEnabled)
 	g.DELETE("/rules/:id", a.HandleRuleDelete)

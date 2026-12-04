@@ -15,6 +15,7 @@ import {
   UInput,
   UMultiSelect,
   UNumberInput,
+  UPaginator,
   USelect,
   UTable,
   UTag,
@@ -23,7 +24,7 @@ import {
   message,
 } from '@veltra/desktop'
 import type { FormExposed } from '@veltra/desktop'
-import { nextTick, onMounted, reactive, shallowRef, useTemplateRef } from 'vue'
+import { nextTick, onMounted, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 
 import EmptyState from '../components/EmptyState.vue'
 import DialogFooter from '../components/DialogFooter.vue'
@@ -39,6 +40,10 @@ const pageActionsTarget = usePageActionsTarget()
 const certs = shallowRef<Certificate[]>([])
 const loading = shallowRef(true)
 const deletingId = shallowRef(0)
+const pageNumber = shallowRef(1)
+const pageSize = shallowRef(20)
+const total = shallowRef(0)
+let reqSeq = 0
 
 const columns = defineTableColumns([
   { key: 'name', name: '名称', minWidth: 140 },
@@ -50,13 +55,21 @@ const columns = defineTableColumns([
 ])
 
 async function refresh(): Promise<void> {
+  const seq = ++reqSeq
   loading.value = true
   try {
-    certs.value = await listCerts()
+    const res = await listCerts({ page: pageNumber.value, pageSize: pageSize.value })
+    if (seq !== reqSeq) return
+    if (res.items.length === 0 && pageNumber.value > 1 && res.total > 0) {
+      pageNumber.value = Math.max(1, Math.ceil(res.total / pageSize.value))
+      return
+    }
+    certs.value = res.items
+    total.value = res.total
   } catch {
     // 错误已由请求封装统一提示
   } finally {
-    loading.value = false
+    if (seq === reqSeq) loading.value = false
   }
 }
 
@@ -205,17 +218,18 @@ async function handleDelete(row: Certificate): Promise<void> {
   }
 }
 
+watch([pageNumber, pageSize], refresh)
 onMounted(refresh)
 </script>
 
 <template>
   <Teleport defer :to="pageActionsTarget">
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-    <u-button v-if="certs.length" type="primary" @click="openCreate">新增证书</u-button>
+    <u-button v-if="total > 0" type="primary" @click="openCreate">新增证书</u-button>
   </Teleport>
 
   <ListSurface :loading="loading">
-    <template #meta>共 {{ certs.length }} 张证书</template>
+    <template #meta>共 {{ total }} 张证书</template>
 
     <u-table :columns="columns" :data="certs" row-key="id" :stripe="false">
       <template #empty>
@@ -251,6 +265,15 @@ onMounted(refresh)
         </u-action-group>
       </template>
     </u-table>
+
+    <template v-if="total > 0" #footer>
+      <u-paginator
+        v-model:page-number="pageNumber"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-size-options="[10, 20, 50, 100]"
+      />
+    </template>
   </ListSurface>
 
   <u-dialog v-model="formVisible" :title="editing ? `编辑证书 · ${editing.name}` : '新增证书'" :style="dialogStyle(1120)">

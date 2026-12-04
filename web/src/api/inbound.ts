@@ -1,6 +1,7 @@
 // 入站接口：真实监听的入站（协议 + 端口 + TLS 等）。
 // 入站用户统一在「订阅用户」页管理（勾选入站即生成、取消勾选即删除），入站只带用户数。
-import { request } from './http'
+import { pageQuerySuffix, request } from './http'
+import type { PageQuery, PageResult } from './http'
 
 /** 监听地址语义 */
 export type ListenAddress = '::' | '0.0.0.0' | '127.0.0.1'
@@ -46,9 +47,15 @@ export interface InboundPayload {
   config: Record<string, unknown> & Partial<InboundStreamConfig>
 }
 
-/** 查询入站列表 */
-export function listInbounds(): Promise<Inbound[]> {
-  return request<Inbound[]>('/api/inbounds')
+/** 分页查询入站列表 */
+export function listInbounds(query?: PageQuery): Promise<PageResult<Inbound>> {
+  return request<PageResult<Inbound>>(`/api/inbounds${pageQuerySuffix(query)}`)
+}
+
+/** 查询全部入站（供策略组与订阅勾选下拉使用） */
+export async function listAllInbounds(): Promise<Inbound[]> {
+  const res = await request<PageResult<Inbound>>(`/api/inbounds${pageQuerySuffix(undefined, true)}`)
+  return res.items
 }
 
 /** 按协议取新建默认配置模板（后端 NewTemplateConfig 单一来源，含预生成的 Reality 密钥与 SS PSK）；

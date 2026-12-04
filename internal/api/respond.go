@@ -1,11 +1,28 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
+
+// statusErr 带 HTTP 状态码的业务错误，供 REST handler 精确映射 400/404/500，同时给 AI 工具返回可读文案。
+type statusErr struct {
+	status int
+	msg    string
+}
+
+func (e *statusErr) Error() string { return e.msg }
+
+func failStatusErr(c *gin.Context, err error) {
+	if se, ok := errors.AsType[*statusErr](err); ok {
+		Fail(c, se.status, se.msg)
+		return
+	}
+	Fail(c, http.StatusInternalServerError, err.Error())
+}
 
 // envelope 统一响应结构。
 type envelope struct {
@@ -48,4 +65,43 @@ func idParam(c *gin.Context) (uint, bool) {
 		return 0, false
 	}
 	return uint(id), true
+}
+
+const (
+	defaultPageSize = 20  // 列表分页默认每页条数
+	maxPageSize     = 200 // 单页最大条数上限
+)
+
+// pageQuery 列表分页请求参数。
+type pageQuery struct {
+	Page     int  // 页码（从 1 开始）
+	PageSize int  // 每页条数
+	All      bool // 是否返回全部（下拉选项等场景用）
+}
+
+// parsePageQuery 解析 query 中的 page / pageSize / all 参数。
+func parsePageQuery(c *gin.Context) pageQuery {
+	if raw := c.Query("all"); raw == "true" || raw == "1" {
+		return pageQuery{Page: 1, All: true}
+	}
+	page, _ := strconv.Atoi(c.Query("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(c.Query("pageSize"))
+	if pageSize <= 0 {
+		pageSize = defaultPageSize
+	} else if pageSize > maxPageSize {
+		pageSize = maxPageSize
+	}
+	return pageQuery{Page: page, PageSize: pageSize}
+}
+
+// pageResp 通用分页列表响应。
+type pageResp[T any] struct {
+	Items        []T    `json:"items"`                  // 当前页记录
+	Total        int64  `json:"total"`                  // 总记录数
+	Page         int    `json:"page"`                   // 当前页码
+	PageSize     int    `json:"pageSize"`               // 每页条数
+	EnabledTotal *int64 `json:"enabledTotal,omitempty"` // 启用总数（部分资源统计用）
 }

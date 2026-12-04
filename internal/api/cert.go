@@ -74,27 +74,53 @@ type certView struct {
 	ReferencedBy []string   `json:"referencedBy"`        // 引用该证书的入站名称（AI 工具视图填充）
 }
 
-// HandleCertsList GET /api/certs 证书列表（含到期时间与剩余天数）。
+// HandleCertsList GET /api/certs 证书列表（支持 page/pageSize/all 分页，含到期时间与剩余天数）。
 func (a *API) HandleCertsList(c *gin.Context) {
-	views, err := a.certViews()
+	res, err := a.certViewsPage(parsePageQuery(c))
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "查询证书列表失败: "+err.Error())
 		return
 	}
-	OK(c, views)
+	OK(c, res)
 }
 
-// certViews 查询全部证书并组装视图（含被入站引用情况之外的基础信息）。
+// certViews 查询全部证书并组装视图（AI 工具与配置体检复用）。
 func (a *API) certViews() ([]certView, error) {
-	var certs []db.Certificate
-	if err := a.db.Order("id").Find(&certs).Error; err != nil {
+	res, err := a.certViewsPage(pageQuery{Page: 1, All: true})
+	if err != nil {
 		return nil, err
+	}
+	return res.Items, nil
+}
+
+// certViewsPage 分页查询证书并组装视图。
+func (a *API) certViewsPage(q pageQuery) (pageResp[certView], error) {
+	var total int64
+	if err := a.db.Model(&db.Certificate{}).Count(&total).Error; err != nil {
+		return pageResp[certView]{}, err
+	}
+	query := a.db.Order("id")
+	if !q.All {
+		query = query.Offset((q.Page - 1) * q.PageSize).Limit(q.PageSize)
+	}
+	var certs []db.Certificate
+	if err := query.Find(&certs).Error; err != nil {
+		return pageResp[certView]{}, err
 	}
 	views := make([]certView, len(certs))
 	for i, cert := range certs {
 		views[i] = a.certViewOf(cert)
 	}
-	return views, nil
+	pageSize := q.PageSize
+	if q.All {
+		pageSize = len(views)
+	}
+	return pageResp[certView]{
+		Items:    views,
+		Total:    total,
+		Page:     q.Page,
+		PageSize: pageSize,
+	}, nil
 }
 
 // HandleCertSelfSigned POST /api/certs/self-signed 一键生成自签证书（managed 存储口径落 certs/）。

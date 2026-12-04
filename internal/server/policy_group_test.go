@@ -16,12 +16,8 @@ func TestFixedGroupSubscriptionIncludesNodes(t *testing.T) {
 	view := createToken(t, client, srv.URL, map[string]any{
 		"name": "fixed-user", "nodeInbounds": []uint{in.ID},
 	})
-	if code, env := doJSON(t, client, http.MethodPost,
-		srv.URL+"/api/rule-templates/cn-direct-adblock/apply", nil); code != http.StatusOK {
-		t.Fatalf("应用规则模板失败: code=%d msg=%s", code, env.Msg)
-	}
 
-	// 找到模板生成的 proxy 组，把模式改成固定代理
+	// 找到启动默认生成的 proxy 组，把模式改成固定代理
 	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/policy-groups", nil)
 	if code != http.StatusOK {
 		t.Fatalf("查询策略组失败: %s", env.Msg)

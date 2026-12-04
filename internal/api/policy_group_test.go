@@ -447,33 +447,20 @@ func TestRenameAndMemberChangeInOneRequest(t *testing.T) {
 	}
 }
 
-// TestTemplateApplyWithProxyNamedOutbound 存在名为 proxy 的自定义出站时，应用模板
-// 不能生成「组与出站同名 / 组引用自身」的坏数据。
-func TestTemplateApplyWithProxyNamedOutbound(t *testing.T) {
+// TestEnsureDefaultRoutingSkipsProxyWhenInboundCollides 已存在名为 proxy 的入站时，
+// 默认路由初始化跳过新建同名策略组，避免策略组与入站冲突。
+func TestEnsureDefaultRoutingSkipsProxyWhenInboundCollides(t *testing.T) {
 	a := newGroupTestAPI(t)
-	if _, err := a.createOutbound(outboundReq{
-		Name: "proxy", Type: "socks", Config: []byte(`{"server":"127.0.0.1","server_port":1080}`),
-	}); err != nil {
-		t.Fatalf("创建出站失败: %v", err)
-	}
-	if _, err := a.createInbound(inboundReq{Name: "in-1", Protocol: singbox.ProtoVLESS}); err != nil {
+	if _, err := a.createInbound(inboundReq{Name: "proxy", Protocol: singbox.ProtoVLESS}); err != nil {
 		t.Fatalf("创建入站失败: %v", err)
 	}
-	if err := a.EnsureBuiltinRuleSets(); err != nil {
-		t.Fatal(err)
+	if err := a.EnsureDefaultRouting(); err != nil {
+		t.Fatalf("初始化默认路由失败: %v", err)
 	}
-	members := a.proxyMembers()
-	hasInbound := false
-	for _, m := range members {
-		if m == templateGroupName {
-			t.Fatalf("模板组成员不应包含同名出站 proxy: %v", members)
-		}
-		if m == "in-1" {
-			hasInbound = true
-		}
-	}
-	if !hasInbound {
-		t.Errorf("模板组成员应包含启用中的入站（客户端节点）: %v", members)
+	var count int64
+	a.db.Model(&db.PolicyGroup{}).Where("name = ?", defaultGroupName).Count(&count)
+	if count != 0 {
+		t.Errorf("存在同名入站 proxy 时不应强行创建同名策略组, count=%d", count)
 	}
 }
 
@@ -554,25 +541,17 @@ func TestRenameTagRefsDedupesMembers(t *testing.T) {
 	}
 }
 
-// TestTemplateApplyRejectsOutboundNameCollision 已存在名为 proxy 的自定义出站时，
-// 模板应用必须报出可读错误，而不是写出同名组让配置永久起不来。
-func TestTemplateApplyRejectsOutboundNameCollision(t *testing.T) {
+// TestResetDefaultRejectsOutboundNameCollision 已存在名为 proxy 的自定义出站时，
+// 重置默认必须报出可读错误，而不是写出同名组让配置永久起不来。
+func TestResetDefaultRejectsOutboundNameCollision(t *testing.T) {
 	a := newGroupTestAPI(t)
 	if _, err := a.createOutbound(outboundReq{
 		Name: "proxy", Type: "socks", Config: []byte(`{"server":"127.0.0.1","server_port":1080}`),
 	}); err != nil {
 		t.Fatalf("创建出站失败: %v", err)
 	}
-	// 没有任何入站时模板组只有一个 direct 成员，但仍会因与同名出站冲突被 applyGroupReq 拒绝
-	members := a.proxyMembers()
-	if len(members) != 1 || members[0] != "direct" {
-		t.Fatalf("无入站时 proxyMembers 应回落 direct: %v", members)
-	}
-	group := db.PolicyGroup{Name: templateGroupName, Mode: singbox.GroupModeAuto, Members: marshalMembers(members)}
-	if err := a.applyGroupReq(a.db, &group, groupReq{
-		Name: group.Name, Mode: group.Mode, Members: groupEntryOf(group).Members,
-	}, 0); err == nil {
-		t.Error("模板组与同名出站冲突时应被 applyGroupReq 拒绝")
+	if _, err := a.resetDefaultRouting(); err == nil {
+		t.Error("默认策略组与同名出站冲突时重置默认应被拒绝")
 	}
 }
 

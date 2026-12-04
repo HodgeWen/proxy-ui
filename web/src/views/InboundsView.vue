@@ -11,13 +11,14 @@ import {
   UActionGroup,
   UButton,
   UDialog,
+  UPaginator,
   USwitch,
   UTable,
   UTag,
   defineTableColumns,
   message,
 } from '@veltra/desktop'
-import { onMounted, shallowRef, useTemplateRef } from 'vue'
+import { onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 
 import { useAppNavigate } from '../app-navigation'
 import EmptyState from '../components/EmptyState.vue'
@@ -39,6 +40,11 @@ const inbounds = shallowRef<Inbound[]>([])
 const loading = shallowRef(true)
 const deletingId = shallowRef(0)
 const pickerVisible = shallowRef(false)
+const pageNumber = shallowRef(1)
+const pageSize = shallowRef(20)
+const total = shallowRef(0)
+const enabledTotal = shallowRef(0)
+let reqSeq = 0
 
 const inboundForm = useTemplateRef<InstanceType<typeof InboundForm>>('inboundForm')
 
@@ -54,13 +60,22 @@ const columns = defineTableColumns([
 ])
 
 async function refresh(): Promise<void> {
+  const seq = ++reqSeq
   loading.value = true
   try {
-    inbounds.value = await listInbounds()
+    const res = await listInbounds({ page: pageNumber.value, pageSize: pageSize.value })
+    if (seq !== reqSeq) return
+    if (res.items.length === 0 && pageNumber.value > 1 && res.total > 0) {
+      pageNumber.value = Math.max(1, Math.ceil(res.total / pageSize.value))
+      return
+    }
+    inbounds.value = res.items
+    total.value = res.total
+    enabledTotal.value = res.enabledTotal ?? 0
   } catch {
     // 错误已由请求封装统一提示
   } finally {
-    loading.value = false
+    if (seq === reqSeq) loading.value = false
   }
 }
 
@@ -74,6 +89,7 @@ const { rowEnabled, togglingId, toggle: handleToggle } = useEnabledOverride(
   async (row, enabled) => {
     await setInboundEnabled(row.id, enabled)
     inbounds.value = inbounds.value.map((item) => (item.id === row.id ? { ...item, enabled } : item))
+    enabledTotal.value = Math.max(0, enabledTotal.value + (enabled ? 1 : -1))
     message.success(enabled ? '入站已启用并已生效' : '入站已停用，其下全部用户已随之下线')
   },
 )
@@ -102,6 +118,7 @@ async function handleDelete(row: Inbound): Promise<void> {
   }
 }
 
+watch([pageNumber, pageSize], refresh)
 onMounted(refresh)
 </script>
 
@@ -109,12 +126,12 @@ onMounted(refresh)
   <Teleport defer :to="pageActionsTarget">
     <u-button @click="appNavigate('/certs')">证书管理</u-button>
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-    <u-button v-if="inbounds.length" type="primary" @click="pickerVisible = true">新建入站</u-button>
+    <u-button v-if="total > 0" type="primary" @click="pickerVisible = true">新建入站</u-button>
   </Teleport>
 
   <ListSurface :loading="loading">
     <template #meta>
-      共 {{ inbounds.length }} 个入站 · {{ inbounds.filter((item) => item.enabled).length }} 个已启用
+      共 {{ total }} 个入站 · {{ enabledTotal }} 个已启用
     </template>
 
     <u-table :columns="columns" :data="inbounds" row-key="id" :stripe="false">
@@ -159,6 +176,15 @@ onMounted(refresh)
         </u-action-group>
       </template>
     </u-table>
+
+    <template v-if="total > 0" #footer>
+      <u-paginator
+        v-model:page-number="pageNumber"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-size-options="[10, 20, 50, 100]"
+      />
+    </template>
   </ListSurface>
 
   <!-- 新建入口：推荐组排前分组展示 -->

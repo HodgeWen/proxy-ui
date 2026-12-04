@@ -1,4 +1,4 @@
-<!-- 仪表盘：内核只读状态、实时速率与 60 秒曲线、用户统计、分时流量/热力图、入站趋势与连接健康度、按订阅用户累计流量 -->
+<!-- 仪表盘：内核只读状态、实时速率与 60 秒曲线、用户统计、分时流量/热力图、入站趋势与入站稳定性 -->
 <script setup lang="ts">
 import {
   UAlert,
@@ -6,16 +6,15 @@ import {
   UCard,
   UCardContent,
   UCardHeader,
+  UIcon,
   USegment,
-  UTable,
   UTag,
-  defineTableColumns,
+  UTip,
   vLoading,
 } from '@veltra/desktop'
-import { ChartPie } from '@veltra/icons/normal'
+import { QuestionFilled } from '@veltra/icons/normal'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 
-import { useAppNavigate } from '../app-navigation'
 import { fetchKernelStatus } from '../api/kernel'
 import type { KernelStatus } from '../api/kernel'
 import {
@@ -30,20 +29,19 @@ import type {
   RealtimeStats,
   TrafficSeriesPoint,
   TrafficSeriesResp,
-  UserTrafficNode,
   UserTrafficRow,
 } from '../api/stats'
 import ChartCanvas from '../components/ChartCanvas.vue'
-import EmptyState from '../components/EmptyState.vue'
 import KernelLogDialog from '../components/KernelLogDialog.vue'
-import { protocolDef } from '../inbound-schema'
 import type { ChartConfiguration, ChartDataset, TooltipItem } from '../utils/chart'
 import { useChartPalette, withAlpha } from '../utils/chart-theme'
 import type { ChartPalette } from '../utils/chart-theme'
 import { formatBytes, formatUptime } from '../utils/format'
 
-const appNavigate = useAppNavigate()
 const palette = useChartPalette()
+const tipStyle = { maxWidth: '340px', lineHeight: '1.6' }
+const inboundHealthTip =
+  '握手失败、认证失败、异常断开与公网端口扫描都会被计入错误，用于反映入站连接健康度。'
 
 // ---------- 内核状态（只读） ----------
 
@@ -120,27 +118,15 @@ const sparklineConfig = computed<ChartConfiguration<'line'>>(() => {
   }
 })
 
-// ---------- 按订阅用户累计流量 ----------
+// ---------- 订阅用户统计（供顶部「用户统计」卡片展示） ----------
 
 const trafficRows = shallowRef<UserTrafficRow[]>([])
-const trafficLoading = shallowRef(true)
-const trafficColumns = defineTableColumns([
-  { key: 'name', name: '用户', minWidth: 220 },
-  { key: 'status', name: '状态', width: 150 },
-  { key: 'uploadBytes', name: '累计上传', width: 130, align: 'right' },
-  { key: 'downloadBytes', name: '累计下载', width: 130, align: 'right' },
-  { key: 'totalBytes', name: '合计', width: 130, align: 'right' },
-  { key: 'nodeCount', name: '节点数', width: 90, align: 'center' },
-])
 
 async function refreshTraffic() {
-  trafficLoading.value = true
   try {
     trafficRows.value = await fetchUserTraffic()
   } catch {
-    // 错误已由请求封装统一提示
-  } finally {
-    trafficLoading.value = false
+    // 静默：下轮轮询重试
   }
 }
 
@@ -150,33 +136,6 @@ const userStats = computed(() => ({
   expired: trafficRows.value.filter((row) => row.expired && !row.revoked).length,
   overQuota: trafficRows.value.filter((row) => row.overQuota && !row.revoked && !row.expired).length,
 }))
-
-interface StatusTag {
-  label: string
-  type: 'success' | 'warning' | 'danger' | 'info'
-}
-
-function statusTags(row: Record<string, any>): StatusTag[] {
-  const tags: StatusTag[] = []
-  if (row.revoked) tags.push({ label: '已停用', type: 'danger' })
-  if (row.expired) tags.push({ label: '已到期', type: 'warning' })
-  if (row.overQuota) tags.push({ label: '超额', type: 'danger' })
-  if (!tags.length) tags.push(row.nodeCount > 0 ? { label: '正常', type: 'success' } : { label: '无节点', type: 'info' })
-  return tags
-}
-
-function nodeStatus(node: UserTrafficNode): StatusTag {
-  if (node.suspended) return { label: '已暂停', type: 'warning' }
-  if (!node.enabled) return { label: '未启用', type: 'info' }
-  return { label: '正常', type: 'success' }
-}
-
-function formatExpiry(value: string | null): string {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
-}
 
 // ---------- 流量时段分布（今天 / 近 7 天热力） ----------
 
@@ -660,19 +619,19 @@ function formatRate(n: number): string {
         </u-card-header>
         <u-card-content>
           <div class="kernel-head">
+            <strong class="kernel-name">sing-box</strong>
             <u-tag :type="status ? (status.running ? 'success' : 'info') : 'info'">
               {{ status ? (status.running ? '运行中' : '已停止') : '加载中…' }}
             </u-tag>
-            <span class="kernel-version">v{{ status?.version || '-' }}</span>
           </div>
           <div class="kernel-meta-grid">
             <div>
-              <span>运行时长</span>
-              <strong>{{ formatUptime(status?.uptimeSeconds) }}</strong>
+              <span>版本</span>
+              <strong>v{{ status?.version || '-' }}</strong>
             </div>
             <div>
-              <span>运行模式</span>
-              <strong>内置内核</strong>
+              <span>运行时长</span>
+              <strong>{{ formatUptime(status?.uptimeSeconds) }}</strong>
             </div>
           </div>
           <div
@@ -764,7 +723,7 @@ function formatRate(n: number): string {
     </u-card>
 
     <div class="dashboard-grid charts-grid">
-      <u-card class="dash-card">
+      <u-card class="dash-card dash-card--chart">
         <u-card-header>
           <div class="card-header-row">
             <div class="card-title-group">
@@ -774,7 +733,7 @@ function formatRate(n: number): string {
             <u-segment v-model="inboundRange" :items="inboundRangeItems" />
           </div>
         </u-card-header>
-        <u-card-content>
+        <u-card-content class="chart-card-content">
           <div class="kpi-strip kpi-strip--compact">
             <div class="kpi-item">
               <span>区间总量</span>
@@ -790,21 +749,24 @@ function formatRate(n: number): string {
             </div>
           </div>
           <div v-loading="inboundLoading && !inboundSeries" class="chart-host">
-            <ChartCanvas :config="inboundChartConfig" :height="320" />
+            <ChartCanvas :config="inboundChartConfig" :height="320" fill />
           </div>
         </u-card-content>
       </u-card>
 
-      <u-card class="dash-card">
+      <u-card class="dash-card dash-card--chart">
         <u-card-header>
           <div class="card-header-row">
             <div class="card-title-group">
               <span>入站稳定性</span>
-              <span class="title-note">连接错误率，不是网络层丢包率</span>
+              <u-tip :content="inboundHealthTip" direction="bottom" alignment="start" :style="tipStyle">
+                <u-icon :size="14" class="title-tip"><QuestionFilled /></u-icon>
+              </u-tip>
+              <span class="title-note">近 24 小时连接错误统计</span>
             </div>
           </div>
         </u-card-header>
-        <u-card-content>
+        <u-card-content class="chart-card-content">
           <div class="kpi-strip kpi-strip--compact">
             <div class="kpi-item">
               <span>连接尝试</span>
@@ -820,106 +782,11 @@ function formatRate(n: number): string {
             </div>
           </div>
           <div v-loading="inboundHealthLoading && !inboundHealth" class="chart-host">
-            <ChartCanvas :config="inboundHealthChartConfig" :height="250" />
+            <ChartCanvas :config="inboundHealthChartConfig" :height="320" fill />
           </div>
-          <p class="hint">
-            握手失败、认证失败、异常断开、公网端口扫描都会被计入错误，因此这里反映的是「连接健康度」，不是链路丢包。
-          </p>
         </u-card-content>
       </u-card>
     </div>
-
-    <u-card class="dash-card">
-      <u-card-header>
-        <div class="card-header-row">
-          <div class="card-title-group">
-            <span>按用户累计流量</span>
-            <span class="title-note">订阅用户一行，点击行首箭头展开当前节点明细</span>
-          </div>
-          <u-button :loading="trafficLoading" @click="refreshTraffic">刷新</u-button>
-        </div>
-      </u-card-header>
-      <u-card-content>
-        <div v-loading="trafficLoading && !trafficRows.length" class="table-wrap">
-          <u-table
-            :columns="trafficColumns"
-            :data="trafficRows"
-            row-key="tokenId"
-            stripe
-            expandable
-          >
-            <template #column:name="{ rowData }">
-              <div class="user-cell">
-                <div class="user-line">
-                  <span class="mono">{{ rowData.name || '未命名用户' }}</span>
-                  <span v-if="rowData.removedBytes > 0" class="traffic-note">
-                    另有 {{ formatBytes(rowData.removedBytes) }} 已移除节点历史流量
-                  </span>
-                </div>
-                <div class="user-meta">
-                  <span v-if="rowData.trafficLimitBytes > 0">配额 {{ formatBytes(rowData.trafficLimitBytes) }}</span>
-                  <span v-if="rowData.expiresAt">到期 {{ formatExpiry(rowData.expiresAt) }}</span>
-                  <span v-if="!rowData.trafficLimitBytes && !rowData.expiresAt">不限配额 · 永久有效</span>
-                </div>
-              </div>
-            </template>
-            <template #column:status="{ rowData }">
-              <div class="tag-row">
-                <u-tag v-for="tag in statusTags(rowData)" :key="tag.label" :type="tag.type">
-                  {{ tag.label }}
-                </u-tag>
-              </div>
-            </template>
-            <template #column:uploadBytes="{ rowData }">
-              {{ formatBytes(rowData.uploadBytes) }}
-            </template>
-            <template #column:downloadBytes="{ rowData }">
-              {{ formatBytes(rowData.downloadBytes) }}
-            </template>
-            <template #column:totalBytes="{ rowData }">
-              <strong>{{ formatBytes(rowData.totalBytes) }}</strong>
-            </template>
-            <template #column:nodeCount="{ rowData }">
-              {{ rowData.nodeCount }}
-            </template>
-            <template #row:expand="{ rowData }">
-              <div class="node-detail">
-                <div v-if="!rowData.nodes.length" class="node-empty">该用户当前没有绑定入站节点</div>
-                <div v-else class="node-table">
-                  <div class="node-row node-head">
-                    <span>入站</span>
-                    <span>协议</span>
-                    <span>节点状态</span>
-                    <span class="is-right">上传</span>
-                    <span class="is-right">下载</span>
-                  </div>
-                  <div v-for="node in rowData.nodes" :key="node.userId" class="node-row">
-                    <span>{{ node.inboundName }}</span>
-                    <span>{{ protocolDef(node.protocol)?.name ?? node.protocol }}</span>
-                    <span>
-                      <u-tag :type="nodeStatus(node).type">{{ nodeStatus(node).label }}</u-tag>
-                    </span>
-                    <span class="is-right">{{ formatBytes(node.uploadBytes) }}</span>
-                    <span class="is-right">{{ formatBytes(node.downloadBytes) }}</span>
-                  </div>
-                </div>
-              </div>
-            </template>
-            <template #empty>
-              <EmptyState
-                v-if="!trafficLoading"
-                :icon="ChartPie"
-                title="暂无订阅用户"
-                description="创建订阅用户并勾选入站后，这里按用户累计上传与下载，节点明细可展开查看"
-                cta-text="前往订阅用户页"
-                cta-plain
-                @cta="appNavigate({ name: 'subscription' })"
-              />
-            </template>
-          </u-table>
-        </div>
-      </u-card-content>
-    </u-card>
 
     <KernelLogDialog v-model:visible="logVisible" />
   </div>
@@ -958,10 +825,15 @@ function formatRate(n: number): string {
 
 .card-title-group {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
   flex-wrap: wrap;
+}
+
+.title-tip {
+  color: var(--u-text-color-assist);
+  cursor: help;
 }
 
 .title-note {
@@ -1058,13 +930,14 @@ function formatRate(n: number): string {
 .kernel-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
 }
 
-.kernel-version {
-  color: var(--u-text-color-second);
+.kernel-name {
+  font-size: 16px;
+  font-weight: 650;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: var(--u-font-size-main-small);
 }
 
 .kernel-meta-grid {
@@ -1140,13 +1013,28 @@ function formatRate(n: number): string {
   font-variant-numeric: tabular-nums;
 }
 
+.dash-card--chart {
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-card-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .chart-block {
   min-height: 300px;
 }
 
 .chart-host {
   position: relative;
-  min-height: 210px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 320px;
 }
 
 /* ---------- 热力图 ---------- */
@@ -1226,94 +1114,6 @@ function formatRate(n: number): string {
   color: var(--u-text-color-assist);
 }
 
-/* ---------- 用户表 ---------- */
-
-.table-wrap {
-  position: relative;
-  min-height: 120px;
-}
-
-.user-cell {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  vertical-align: middle;
-}
-
-.user-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.traffic-note {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(var(--u-color-warning-rgb), 0.12);
-  color: var(--u-color-warning);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.user-meta {
-  display: flex;
-  gap: 10px;
-  color: var(--u-text-color-assist);
-  font-size: 10px;
-}
-
-.tag-row {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.node-detail {
-  padding: 8px 16px 12px;
-  background: var(--u-bg-color-middle);
-}
-
-.node-empty {
-  padding: 10px 0;
-  color: var(--u-text-color-second);
-  font-size: var(--u-font-size-main-small);
-}
-
-.node-table {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.node-row {
-  display: grid;
-  grid-template-columns: minmax(120px, 1.2fr) 120px 110px minmax(100px, 0.8fr) minmax(100px, 0.8fr);
-  gap: 12px;
-  align-items: center;
-  padding: 6px 8px;
-  border-radius: var(--u-radius-small);
-  font-size: var(--u-font-size-main-small);
-}
-
-.node-row:nth-child(even) {
-  background: rgba(var(--u-text-color-title-rgb), 0.025);
-}
-
-.node-head {
-  color: var(--u-text-color-second);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.node-row .is-right {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-
 /* ---------- 响应式 ---------- */
 
 @media (max-width: 1280px) {
@@ -1348,14 +1148,6 @@ function formatRate(n: number): string {
 
   .rate-head {
     grid-template-columns: 1fr;
-  }
-
-  .node-row {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .node-row .is-right {
-    text-align: left;
   }
 }
 

@@ -1,5 +1,6 @@
 // TLS 证书管理接口：一键自签、上传/粘贴存储（managed）与服务器本地路径引用（path）三种来源。
-import { request } from './http'
+import { pageQuerySuffix, request } from './http'
+import type { PageQuery, PageResult } from './http'
 
 /** 证书记录（后端已补充从证书内容解析出的域名与到期信息） */
 export interface Certificate {
@@ -49,9 +50,15 @@ export interface SelfSignPayload {
   keyType?: CertKeyType
 }
 
-/** 查询证书列表（含到期时间与剩余天数） */
-export function listCerts(): Promise<Certificate[]> {
-  return request<Certificate[]>('/api/certs')
+/** 分页查询证书列表（含到期时间与剩余天数） */
+export function listCerts(query?: PageQuery): Promise<PageResult<Certificate>> {
+  return request<PageResult<Certificate>>(`/api/certs${pageQuerySuffix(query)}`)
+}
+
+/** 查询全部证书（供入站 TLS 下拉选择使用） */
+export async function listAllCerts(): Promise<Certificate[]> {
+  const res = await request<PageResult<Certificate>>(`/api/certs${pageQuerySuffix(undefined, true)}`)
+  return res.items
 }
 
 /** 新增证书（上传/粘贴存储或本地路径引用） */

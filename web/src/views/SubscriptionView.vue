@@ -6,6 +6,7 @@ import {
   UAction,
   UActionGroup,
   UButton,
+  UPaginator,
   UProgress,
   UTable,
   UTag,
@@ -13,7 +14,7 @@ import {
   message,
 } from '@veltra/desktop'
 import { UserGroup } from '@veltra/icons/normal'
-import { onMounted, shallowRef } from 'vue'
+import { onMounted, shallowRef, watch } from 'vue'
 
 import { useAppNavigate } from '../app-navigation'
 import EmptyState from '../components/EmptyState.vue'
@@ -41,6 +42,11 @@ const appNavigate = useAppNavigate()
 const users = shallowRef<SubscriptionToken[]>([])
 const loading = shallowRef(true)
 const actingID = shallowRef(0)
+const pageNumber = shallowRef(1)
+const pageSize = shallowRef(20)
+const total = shallowRef(0)
+const enabledTotal = shallowRef(0)
+let reqSeq = 0
 
 const columns = defineTableColumns([
   { key: 'name', name: '名称', minWidth: 140 },
@@ -55,13 +61,22 @@ const columns = defineTableColumns([
 ])
 
 async function refresh(): Promise<void> {
+  const seq = ++reqSeq
   loading.value = true
   try {
-    users.value = await getSubscription()
+    const res = await getSubscription({ page: pageNumber.value, pageSize: pageSize.value })
+    if (seq !== reqSeq) return
+    if (res.items.length === 0 && pageNumber.value > 1 && res.total > 0) {
+      pageNumber.value = Math.max(1, Math.ceil(res.total / pageSize.value))
+      return
+    }
+    users.value = res.items
+    total.value = res.total
+    enabledTotal.value = res.enabledTotal ?? 0
   } catch {
     // 错误已由请求封装统一提示
   } finally {
-    loading.value = false
+    if (seq === reqSeq) loading.value = false
   }
 }
 
@@ -199,6 +214,7 @@ async function handleDelete(user: SubscriptionToken): Promise<void> {
   }
 }
 
+watch([pageNumber, pageSize], refresh)
 onMounted(refresh)
 </script>
 
@@ -207,12 +223,12 @@ onMounted(refresh)
     <!-- 发布地址 / IPv6 入口是全局设置，收进设置页；这里留入口保证可发现性 -->
     <u-button @click="appNavigate({ name: 'settings', query: { tab: 'publish' } })">发布设置</u-button>
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-    <u-button v-if="users.length" type="primary" @click="openEditor(null)">新建订阅用户</u-button>
+    <u-button v-if="total > 0" type="primary" @click="openEditor(null)">新建订阅用户</u-button>
   </Teleport>
 
   <ListSurface :loading="loading">
     <template #meta>
-      共 {{ users.length }} 位订阅用户 · {{ users.filter((item) => !item.revoked).length }} 位启用中
+      共 {{ total }} 位订阅用户 · {{ enabledTotal }} 位启用中
     </template>
 
     <u-table :columns="columns" :data="users" row-key="id" :stripe="false">
@@ -283,6 +299,15 @@ onMounted(refresh)
         </u-action-group>
       </template>
     </u-table>
+
+    <template v-if="total > 0" #footer>
+      <u-paginator
+        v-model:page-number="pageNumber"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-size-options="[10, 20, 50, 100]"
+      />
+    </template>
   </ListSurface>
 
   <SubscriptionEditorDialog v-model:visible="editorVisible" :token="editorUser" @saved="handleEditorSaved" />

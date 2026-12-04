@@ -155,7 +155,7 @@ async function handleSave(): Promise<void> {
         <EmptyState
           v-if="!loading"
           title="暂无策略组"
-          description="策略组会随订阅下发，在手机/电脑客户端上呈现为「节点选择 / 自动选择」这类分组；可先在「兜底与模板」页签应用预设模板生成，或新建一个"
+          description="策略组会随订阅下发，在手机/电脑客户端上呈现为「节点选择 / 自动选择」这类分组；可在「兜底与默认」页签重置默认恢复 proxy 组，或新建一个"
           cta-text="新建策略组"
           @cta="openCreate"
         />
@@ -164,7 +164,8 @@ async function handleSave(): Promise<void> {
         <u-tag type="info">{{ modeLabel(rowData.mode) }}</u-tag>
       </template>
       <template #column:members="{ rowData }">
-        {{ rowData.members.join('，') || '—' }}
+        <span v-if="rowData.members.length">{{ rowData.members.join('，') }}</span>
+        <span v-else class="cell-dim">全部节点</span>
       </template>
       <template #column:enabled="{ rowData }">
         <!-- USwitch 没有 loading，用 disabled 在请求期间挡住重复点击 -->
@@ -210,7 +211,7 @@ async function handleSave(): Promise<void> {
         <u-form-item
           label="成员"
           span="full"
-          tips="策略组只随订阅下发，用于客户端节点选择 / 测速；成员顺序就是优先级：固定模式默认用首个成员，故障转移优先用靠前的可用成员，自动模式与顺序无关。成员可选入站（客户端节点）、direct 或其它策略组；自定义出站是服务端出口，不能作为成员。服务器内核不使用这些分组，规则 / 兜底 / DNS 指向该组时按 direct 处理。自动选择 / 故障转移组不要放 direct：直连延迟近 0，会一直选中它"
+          tips="策略组只随订阅下发，用于客户端节点选择 / 测速；留空表示自动包含该订阅用户的全部节点（含 IPv6 派生节点）。显式勾选时成员顺序就是优先级：固定模式默认用首个成员，故障转移优先用靠前的可用成员，自动模式与顺序无关。成员可选入站（客户端节点）、direct 或其它策略组；自定义出站是服务端出口，不能作为成员。自动选择 / 故障转移组不要放 direct：直连延迟近 0，会一直选中它"
         >
           <u-multi-select
             v-model="form.members"

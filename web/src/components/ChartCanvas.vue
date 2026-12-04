@@ -9,8 +9,10 @@ const props = withDefaults(
   defineProps<{
     config: ChartConfiguration
     height?: number
+    /** 撑满父级 flex 容器剩余高度（height 作为最小高度兜底） */
+    fill?: boolean
   }>(),
-  { height: 240 },
+  { height: 240, fill: false },
 )
 
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
@@ -50,7 +52,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="chart-canvas" :style="{ height: `${height}px` }">
+  <div
+    class="chart-canvas"
+    :class="{ 'is-fill': fill }"
+    :style="fill ? { minHeight: `${height}px` } : { height: `${height}px` }"
+  >
     <canvas ref="canvas" />
   </div>
 </template>
@@ -60,6 +66,11 @@ onBeforeUnmount(() => {
   position: relative;
   width: 100%;
   min-width: 0;
+}
+
+.chart-canvas.is-fill {
+  flex: 1;
+  height: 100%;
 }
 
 .chart-canvas canvas {

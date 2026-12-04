@@ -73,14 +73,14 @@ type tokenReq struct {
 	NodeInbounds      *[]uint    `json:"nodeInbounds"`      // 勾选的入站 ID 列表（缺省不改）
 }
 
-// HandleSubscriptionGet GET /api/subscription 订阅用户列表。
+// HandleSubscriptionGet GET /api/subscription 订阅用户列表（支持 page/pageSize/all 分页）。
 func (a *API) HandleSubscriptionGet(c *gin.Context) {
-	views, err := a.tokenViews()
+	res, err := a.tokenViewsPage(parsePageQuery(c))
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "查询订阅用户失败: "+err.Error())
 		return
 	}
-	OK(c, views)
+	OK(c, res)
 }
 
 // HandleSubscriptionSettingsGet GET /api/subscription/settings 查询订阅节点直连地址、附加 IPv6 入口设置与本机公网 IPv6 探测结果。
@@ -143,29 +143,65 @@ func previewFormatLabel(format subscription.Format) string {
 	return "sing-box"
 }
 
-// tokenViews 组装全部订阅用户视图（节点与用量一轮批量查询，避免逐用户往返）。
+// tokenViews 查询全部订阅用户视图（AI 工具与配置体检复用）。
 func (a *API) tokenViews() ([]tokenView, error) {
+	res, err := a.tokenViewsPage(pageQuery{Page: 1, All: true})
+	if err != nil {
+		return nil, err
+	}
+	return res.Items, nil
+}
+
+// tokenViewsPage 分页组装订阅用户视图（仅对当前页 ID 批量查询节点与用量）。
+func (a *API) tokenViewsPage(q pageQuery) (pageResp[tokenView], error) {
+	var total, enabledTotal int64
+	if err := a.db.Model(&db.SubscriptionToken{}).Count(&total).Error; err != nil {
+		return pageResp[tokenView]{}, err
+	}
+	if err := a.db.Model(&db.SubscriptionToken{}).Where("revoked = ?", false).Count(&enabledTotal).Error; err != nil {
+		return pageResp[tokenView]{}, err
+	}
+	query := a.db.Order("id")
+	if !q.All {
+		query = query.Offset((q.Page - 1) * q.PageSize).Limit(q.PageSize)
+	}
 	var records []db.SubscriptionToken
-	if err := a.db.Order("id").Find(&records).Error; err != nil {
-		return nil, err
-	}
-	nodesByToken, err := a.tokenNodesByToken()
-	if err != nil {
-		return nil, err
-	}
-	usedByToken, err := a.usedBytesByToken()
-	if err != nil {
-		return nil, err
+	if err := query.Find(&records).Error; err != nil {
+		return pageResp[tokenView]{}, err
 	}
 	views := make([]tokenView, 0, len(records))
-	for _, r := range records {
-		nodes := nodesByToken[r.ID]
-		if nodes == nil {
-			nodes = []tokenNodeView{}
+	if len(records) > 0 {
+		tokenIDs := make([]uint, 0, len(records))
+		for _, r := range records {
+			tokenIDs = append(tokenIDs, r.ID)
 		}
-		views = append(views, tokenViewOf(r, nodes, usedByToken[r.ID]))
+		nodesByToken, err := a.tokenNodesByToken(tokenIDs...)
+		if err != nil {
+			return pageResp[tokenView]{}, err
+		}
+		usedByToken, err := a.usedBytesByTokens(tokenIDs)
+		if err != nil {
+			return pageResp[tokenView]{}, err
+		}
+		for _, r := range records {
+			nodes := nodesByToken[r.ID]
+			if nodes == nil {
+				nodes = []tokenNodeView{}
+			}
+			views = append(views, tokenViewOf(r, nodes, usedByToken[r.ID]))
+		}
 	}
-	return views, nil
+	pageSize := q.PageSize
+	if q.All {
+		pageSize = len(views)
+	}
+	return pageResp[tokenView]{
+		Items:        views,
+		Total:        total,
+		Page:         q.Page,
+		PageSize:     pageSize,
+		EnabledTotal: &enabledTotal,
+	}, nil
 }
 
 // HandleTokenCreate POST /api/subscription/tokens 新建订阅用户（可同时勾选入站）。

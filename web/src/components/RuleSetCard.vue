@@ -97,8 +97,13 @@ async function handleSave(): Promise<void> {
   }
 }
 
-/** 删除：按钮已按内置/引用状态禁用，这里只做一次弹窗确认 */
+/** 删除：按钮已按内置/引用状态禁用，这里做防御校验与弹窗确认 */
 async function handleDelete(row: RuleSet): Promise<void> {
+  const reason = deleteBlockReason(row)
+  if (reason) {
+    message.warn(reason)
+    return
+  }
   const ok = await confirmAction('删除规则集', `确认删除规则集「${row.name}」及其全部内容项吗？`, true, '删除')
   if (!ok) return
   deletingId.value = row.id
@@ -180,11 +185,11 @@ async function handleDelete(row: RuleSet): Promise<void> {
         :rules="{ required: '请输入名称' }"
         :tips="
           editing?.builtin
-            ? '内置规则集的名称是模板与订阅沿用的固定 tag，不可修改；如需自定义用途请另建规则集'
+            ? '内置规则集的名称是默认规则与订阅沿用的固定 tag，不可修改；如需自定义用途请另建规则集'
             : '规则集 tag，规则引用它时下载此规则集；只能包含字母、数字、下划线、点与短横线，且不可与已有规则集重名'
         "
       >
-        <!-- 内置集合改名后模板会指向新建的同名集合，来源配置随之丢失，故锁死名称 -->
+        <!-- 内置集合改名后默认规则与订阅引用会失去默认 tag，故锁死名称 -->
         <u-input
           v-model="form.name"
           :disabled="!!editing?.builtin"

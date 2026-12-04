@@ -86,6 +86,7 @@ const { rowEnabled, togglingId, toggle: handleToggle } = useEnabledOverride(
 )
 
 async function handleDelete(row: RuleRecord): Promise<void> {
+  if (row.builtin) return
   deletingId.value = row.id
   try {
     await deleteRule(row.id)
@@ -128,7 +129,7 @@ function openEdit(row: RuleRecord): void {
         <EmptyState
           v-if="!loading"
           title="暂无规则"
-          description="规则决定什么流量走哪个出站。可先在「兜底与模板」页签应用预设模板一键生成常用规则（会覆盖现有），再逐条增改"
+          description="规则决定什么流量走哪个出站，也可在「兜底与默认」页签点击重置默认恢复内置分流规则"
           cta-text="新建规则"
           @cta="openCreate"
         />
@@ -145,13 +146,16 @@ function openEdit(row: RuleRecord): void {
         </u-button>
       </template>
       <template #column:match="{ rowData }">
-        <span
-          class="match-text"
-          :class="{ 'is-off': !rowData.enabled, 'is-ruleset': rowData.matchType === 'rule_set' }"
-          :title="matchText(rowData as RuleRecord)"
-        >
-          {{ matchText(rowData as RuleRecord) }}
-        </span>
+        <div class="match-cell">
+          <span
+            class="match-text"
+            :class="{ 'is-off': !rowData.enabled, 'is-ruleset': rowData.matchType === 'rule_set' }"
+            :title="matchText(rowData as RuleRecord)"
+          >
+            {{ matchText(rowData as RuleRecord) }}
+          </span>
+          <u-tag v-if="rowData.builtin" type="info" size="small">内置</u-tag>
+        </div>
       </template>
       <template #column:outbound="{ rowData }">
         <u-tag :type="rowData.outbound === 'block' ? 'danger' : 'success'">{{ outboundLabel(rowData.outbound) }}</u-tag>
@@ -166,10 +170,18 @@ function openEdit(row: RuleRecord): void {
         />
       </template>
       <template #column:actions="{ rowData }">
-        <!-- 删除用气泡确认，不在 run 里再叠 messageConfirm，保持一次确认 -->
+        <!-- 删除用气泡确认，不在 run 里再叠 messageConfirm，保持一次确认；默认规则禁用删除 -->
         <u-action-group :max="2" :loading="deletingId === rowData.id">
           <u-action @run="openEdit(rowData as RuleRecord)">编辑</u-action>
-          <u-action type="danger" need-confirm @run="handleDelete(rowData as RuleRecord)">删除</u-action>
+          <u-action
+            type="danger"
+            :need-confirm="!rowData.builtin"
+            :disabled="rowData.builtin"
+            :title="rowData.builtin ? '默认路由规则不可删除，可编辑或停用' : undefined"
+            @run="handleDelete(rowData as RuleRecord)"
+          >
+            删除
+          </u-action>
         </u-action-group>
       </template>
     </u-table>
@@ -187,8 +199,15 @@ function openEdit(row: RuleRecord): void {
 
 <style scoped>
 /* 匹配条件列：单行截断，完整值靠 title 悬浮查看（表格级 text-ellipsis 会污染操作列） */
+.match-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .match-text {
-  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

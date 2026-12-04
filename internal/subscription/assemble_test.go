@@ -183,6 +183,21 @@ func TestAssembleGroupMemberMapping(t *testing.T) {
 	if len(d.Groups[1].Members) != 2 || d.Groups[1].Members[0] != "inner" || d.Groups[1].Members[1] != "direct" {
 		t.Errorf("策略组引用规则不符（应保留组名与 direct、剔除自引用）: %+v", d.Groups[1])
 	}
+
+	// 空成员策略组自动展开为用户全部节点；显式无效成员仍丢弃
+	d, err = Assemble("example.com", specs, []singbox.GroupEntry{
+		{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{}},
+		{Name: "broken", Mode: singbox.GroupModeAuto, Members: []string{"ghost-only"}},
+	}, nil, "proxy", nil)
+	if err != nil {
+		t.Fatalf("组装订阅失败: %v", err)
+	}
+	if len(d.Groups) != 1 || d.Groups[0].Name != "proxy" {
+		t.Fatalf("空成员组应保留、无效显式成员组应丢弃, got %+v", d.Groups)
+	}
+	if len(d.Groups[0].Members) != 2 || d.Groups[0].Members[0] != "n1" || d.Groups[0].Members[1] != "n2" {
+		t.Errorf("空成员组应包含全部节点, got %+v", d.Groups[0].Members)
+	}
 }
 
 // TestAssembleFinalMapping 兜底出站映射：未知 tag 回落到默认组。

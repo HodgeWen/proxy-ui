@@ -131,6 +131,13 @@ func Assemble(server string, nodes []NodeSpec, groups []singbox.GroupEntry, rule
 	}
 
 	definedGroups := len(groups) > 0
+	// 面板成员留空表示自动包含该订阅用户的全部节点（含派生 -ipv6 节点）；
+	// 必须在 BreakGroupCycles 之前展开，避免断环后被清空的组误当成空成员组。
+	for i := range groups {
+		if len(groups[i].Members) == 0 {
+			groups[i].Members = append([]string(nil), nodeTags...)
+		}
+	}
 	// 策略组之间可以互相引用，但成环（A→B→A）会让客户端拒绝加载整份配置。先剔除闭合环的那条
 	// 引用（保留其余引用与声明顺序），再由下面的收敛循环处理因此变空的组。
 	candidates := singbox.BreakGroupCycles(groups)

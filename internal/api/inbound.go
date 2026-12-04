@@ -45,41 +45,80 @@ type inboundReq struct {
 	Config     json.RawMessage `json:"config"`     // 连接层配置 JSON
 }
 
-// HandleInboundsList GET /api/inbounds 入站列表（含各自用户）。
+// HandleInboundsList GET /api/inbounds 入站列表（支持 page/pageSize/all 分页，含各自用户数与启用总数）。
 func (a *API) HandleInboundsList(c *gin.Context) {
-	views, err := a.inboundViews()
+	res, err := a.inboundViewsPage(parsePageQuery(c))
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "查询入站列表失败: "+err.Error())
 		return
 	}
-	OK(c, views)
+	OK(c, res)
 }
 
-// inboundViews 查询全部入站并组装视图。
+// inboundViews 查询全部入站并组装视图（AI 工具等内部调用）。
 func (a *API) inboundViews() ([]inboundView, error) {
-	var records []db.Inbound
-	if err := a.db.Order("id").Find(&records).Error; err != nil {
-		return nil, err
-	}
-	counts, err := a.inboundUserCounts()
+	res, err := a.inboundViewsPage(pageQuery{Page: 1, All: true})
 	if err != nil {
 		return nil, err
 	}
-	views := make([]inboundView, 0, len(records))
-	for _, in := range records {
-		views = append(views, a.inboundToView(in, counts[in.ID]))
-	}
-	return views, nil
+	return res.Items, nil
 }
 
-// inboundUserCounts 一轮分组统计各入站下的用户数（键为入站 ID）。
-func (a *API) inboundUserCounts() (map[uint]int64, error) {
+// inboundViewsPage 分页查询入站并组装视图。
+func (a *API) inboundViewsPage(q pageQuery) (pageResp[inboundView], error) {
+	var total, enabledTotal int64
+	if err := a.db.Model(&db.Inbound{}).Count(&total).Error; err != nil {
+		return pageResp[inboundView]{}, err
+	}
+	if err := a.db.Model(&db.Inbound{}).Where("enabled = ?", true).Count(&enabledTotal).Error; err != nil {
+		return pageResp[inboundView]{}, err
+	}
+	query := a.db.Order("id")
+	if !q.All {
+		query = query.Offset((q.Page - 1) * q.PageSize).Limit(q.PageSize)
+	}
+	var records []db.Inbound
+	if err := query.Find(&records).Error; err != nil {
+		return pageResp[inboundView]{}, err
+	}
+	views := make([]inboundView, 0, len(records))
+	if len(records) > 0 {
+		ids := make([]uint, 0, len(records))
+		for _, r := range records {
+			ids = append(ids, r.ID)
+		}
+		counts, err := a.inboundUserCounts(ids...)
+		if err != nil {
+			return pageResp[inboundView]{}, err
+		}
+		for _, in := range records {
+			views = append(views, a.inboundToView(in, counts[in.ID]))
+		}
+	}
+	pageSize := q.PageSize
+	if q.All {
+		pageSize = len(views)
+	}
+	return pageResp[inboundView]{
+		Items:        views,
+		Total:        total,
+		Page:         q.Page,
+		PageSize:     pageSize,
+		EnabledTotal: &enabledTotal,
+	}, nil
+}
+
+// inboundUserCounts 分组统计各入站下的用户数（键为入站 ID）；传入 ids 时仅统计指定入站。
+func (a *API) inboundUserCounts(ids ...uint) (map[uint]int64, error) {
 	var rows []struct {
 		InboundID uint
 		Count     int64
 	}
-	if err := a.db.Model(&db.InboundUser{}).
-		Select("inbound_id, COUNT(*) AS count").Group("inbound_id").Scan(&rows).Error; err != nil {
+	query := a.db.Model(&db.InboundUser{}).Select("inbound_id, COUNT(*) AS count")
+	if len(ids) > 0 {
+		query = query.Where("inbound_id IN ?", ids)
+	}
+	if err := query.Group("inbound_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	counts := make(map[uint]int64, len(rows))

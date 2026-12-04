@@ -105,16 +105,17 @@ const (
 
 // Rule 全局路由规则：匹配对象（域名 / IP / 规则集）× 匹配方式。
 type Rule struct {
-	ID          uint      `gorm:"primaryKey" json:"id"`           // 主键
-	MatchType   string    `gorm:"size:16;index" json:"matchType"` // 匹配对象：domain / ip / rule_set
-	MatchMethod string    `gorm:"size:16" json:"matchMethod"`     // 匹配方式：exact/suffix/keyword/regex/cidr（rule_set 留空）
-	Value       string    `gorm:"size:512" json:"value"`          // 匹配值（英文逗号分隔多值；rule_set 留空）
-	RuleSetID   uint      `gorm:"index" json:"ruleSetId"`         // rule_set 类型引用的规则集
-	Outbound    string    `gorm:"size:64" json:"outbound"`        // 动作出站 tag：direct、block、策略组或自定义出站
-	Order       int       `json:"order"`                          // 排序，值小者靠前
-	Enabled     bool      `gorm:"default:true" json:"enabled"`    // 是否启用
-	CreatedAt   time.Time `json:"createdAt"`                      // 创建时间
-	UpdatedAt   time.Time `json:"updatedAt"`                      // 更新时间
+	ID          uint      `gorm:"primaryKey" json:"id"`                      // 主键
+	MatchType   string    `gorm:"size:16;index" json:"matchType"`            // 匹配对象：domain / ip / rule_set
+	MatchMethod string    `gorm:"size:16" json:"matchMethod"`                // 匹配方式：exact/suffix/keyword/regex/cidr（rule_set 留空）
+	Value       string    `gorm:"size:512" json:"value"`                     // 匹配值（英文逗号分隔多值；rule_set 留空）
+	RuleSetID   uint      `gorm:"index" json:"ruleSetId"`                    // rule_set 类型引用的规则集
+	BuiltinKey  string    `gorm:"size:32;index" json:"builtinKey,omitempty"` // 内置默认规则标识（非空即为默认内置规则，不可删除、重置时按标识恢复）
+	Outbound    string    `gorm:"size:64" json:"outbound"`                   // 动作出站 tag：direct、block、策略组或自定义出站
+	Order       int       `json:"order"`                                     // 排序，值小者靠前
+	Enabled     bool      `gorm:"default:true" json:"enabled"`               // 是否启用
+	CreatedAt   time.Time `json:"createdAt"`                                 // 创建时间
+	UpdatedAt   time.Time `json:"updatedAt"`                                 // 更新时间
 }
 
 // RuleSet 规则集：一个 tag + 多条内容项；规则引用它，各客户端按内容项里对应内核的源地址下载。
@@ -136,6 +137,7 @@ type RuleSetItem struct {
 	MihomoURL      string    `gorm:"size:512" json:"mihomoUrl"`     // mihomo 规则源（.mrs / .yaml）
 	MihomoBehavior string    `gorm:"size:16" json:"mihomoBehavior"` // mihomo 行为：domain / ipcidr / classical
 	Enabled        bool      `json:"enabled"`                       // 是否启用（每规则集最多一条）
+	Builtin        bool      `json:"builtin"`                       // 是否为内置规则集的默认内容项（重置默认时按此标记恢复，不改动自定义项）
 	CreatedAt      time.Time `json:"createdAt"`                     // 创建时间
 	UpdatedAt      time.Time `json:"updatedAt"`                     // 更新时间
 }

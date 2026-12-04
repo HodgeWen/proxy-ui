@@ -32,7 +32,7 @@ export const router = createRouter({
           path: 'dashboard',
           name: 'dashboard',
           component: DashboardView,
-          meta: { title: '仪表盘', subtitle: '内核运行状态、实时速率与按用户流量' },
+          meta: { title: '仪表盘', subtitle: '内核运行状态、实时速率与流量趋势' },
         },
         {
           path: 'inbounds',

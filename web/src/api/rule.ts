@@ -1,4 +1,4 @@
-// 全局规则接口：预设模板、路由规则、规则集、策略组与兜底出站。
+// 全局规则接口：路由规则、规则集、策略组、重置默认与兜底出站。
 import { request } from './http'
 
 /** 规则匹配对象 */
@@ -18,6 +18,7 @@ export interface RuleRecord {
   outbound: string
   order: number
   enabled: boolean
+  builtin: boolean
   createdAt: string
   updatedAt: string
 }
@@ -90,11 +91,12 @@ export interface PolicyGroupPayload {
   members: string[]
 }
 
-/** 预设规则模板 */
-export interface RuleTemplate {
-  id: string
-  name: string
-  description: string
+/** 恢复默认分流配置响应 */
+export interface ResetDefaultRulesResp {
+  rules: number
+  ruleSets: number
+  groups: number
+  final: string
 }
 
 /** 查询规则列表 */
@@ -162,14 +164,9 @@ export function deleteRuleSetItem(itemId: number): Promise<void> {
   return request<void>(`/api/rule-sets/items/${itemId}`, { method: 'DELETE' })
 }
 
-/** 查询预设模板列表 */
-export function listRuleTemplates(): Promise<RuleTemplate[]> {
-  return request<RuleTemplate[]>('/api/rule-templates')
-}
-
-/** 一键应用预设模板（覆盖现有全部规则与策略组） */
-export function applyRuleTemplate(id: string): Promise<{ template: string; rules: number; groups: number; final: string }> {
-  return request(`/api/rule-templates/${id}/apply`, { method: 'POST', body: {} })
+/** 将内置默认分流规则、内置规则集默认源、默认 proxy 策略组与兜底出站恢复默认（保留自定义规则与规则集） */
+export function resetDefaultRules(): Promise<ResetDefaultRulesResp> {
+  return request<ResetDefaultRulesResp>('/api/rules/reset-default', { method: 'POST', body: {} })
 }
 
 /** 查询策略组列表 */

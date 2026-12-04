@@ -372,10 +372,13 @@ func TestCreateInboundDefaults(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("查询入站列表失败: %s", env.Msg)
 	}
-	var list []inboundResp
-	decodeData(t, env, &list)
-	if len(list) != 1 || list[0].ID != created.ID {
-		t.Fatalf("入站列表不符: %+v", list)
+	var page struct {
+		Items []inboundResp `json:"items"`
+		Total int64         `json:"total"`
+	}
+	decodeData(t, env, &page)
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != created.ID {
+		t.Fatalf("入站列表不符: %+v", page)
 	}
 }
 

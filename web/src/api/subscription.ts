@@ -1,5 +1,6 @@
 // 订阅接口：订阅用户（配额/到期）与其在各入站下的节点。
-import { request } from './http'
+import { pageQuerySuffix, request } from './http'
+import type { PageQuery, PageResult } from './http'
 
 /** 订阅用户的一个节点（= 该用户在某入站下的身份，共享入站端口） */
 export interface TokenNode {
@@ -45,9 +46,9 @@ export interface SubscriptionPayload {
   nodeInbounds?: number[]
 }
 
-/** 查询订阅用户列表 */
-export function getSubscription(): Promise<SubscriptionToken[]> {
-  return request('/api/subscription')
+/** 分页查询订阅用户列表 */
+export function getSubscription(query?: PageQuery): Promise<PageResult<SubscriptionToken>> {
+  return request(`/api/subscription${pageQuerySuffix(query)}`)
 }
 
 /** 新建订阅用户 */

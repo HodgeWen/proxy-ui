@@ -22,6 +22,10 @@ defineProps<{
     <div v-loading="loading" class="list-surface__body" :class="{ 'is-loading': loading }">
       <slot />
     </div>
+
+    <div v-if="$slots.footer" class="list-surface__footer">
+      <slot name="footer" />
+    </div>
   </section>
 </template>
 
@@ -85,6 +89,14 @@ defineProps<{
 .list-surface__body {
   position: relative;
   min-height: 120px;
+}
+
+.list-surface__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 10px 16px;
+  border-top: 1px solid rgba(var(--u-border-color-rgb), 0.5);
 }
 
 /* 库的 v-loading 只给了宽高没有定位偏移，默认会排在表格下方；这里拉回表面内。

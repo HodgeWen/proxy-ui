@@ -68,12 +68,18 @@ func TestHandleRuleSetUpdateRejectsBuiltinName(t *testing.T) {
 		t.Errorf("重命名后名称 = %q, want renamed", got.Name)
 	}
 
-	// 内置规则集保持同名更新说明不受挡板影响
+	// 内置规则集不可修改名称，保持同名更新说明不受挡板影响
 	builtin := db.RuleSet{Name: "anti-ad", Description: "旧说明", Builtin: true}
 	if err := a.db.Create(&builtin).Error; err != nil {
 		t.Fatal(err)
 	}
 	builtinTarget := "/api/rule-sets/" + strconv.Itoa(int(builtin.ID))
+	c, w = ginCtx(http.MethodPut, builtinTarget, `{"name":"anti-ad-renamed","description":"新说明"}`,
+		gin.Params{{Key: "id", Value: strconv.Itoa(int(builtin.ID))}})
+	a.HandleRuleSetUpdate(c)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "不可修改") {
+		t.Fatalf("内置规则集改名应返回 400, got %d: %s", w.Code, w.Body.String())
+	}
 	c, w = ginCtx(http.MethodPut, builtinTarget, `{"name":"anti-ad","description":"新说明"}`,
 		gin.Params{{Key: "id", Value: strconv.Itoa(int(builtin.ID))}})
 	a.HandleRuleSetUpdate(c)

@@ -3,7 +3,7 @@
      入站是真实监听：协议 + 监听地址/端口 + 连接层参数；用户凭据由后端为入站内每个用户生成 -->
 <script setup lang="ts">
 import type { Certificate } from '../api/cert'
-import { listCerts } from '../api/cert'
+import { listAllCerts } from '../api/cert'
 import { createInbound, fetchInboundTemplate, updateInbound } from '../api/inbound'
 import type { Inbound, InboundPayload, ListenAddress } from '../api/inbound'
 import {
@@ -221,7 +221,7 @@ function openEdit(row: Inbound): void {
 async function reloadCerts(seq = loadSeq): Promise<void> {
   certsLoading.value = true
   try {
-    const list = await listCerts()
+    const list = await listAllCerts()
     if (seq === loadSeq) certs.value = list
   } catch {
     // 静默：证书列表加载失败时选择区为空，表单内已有引导提示

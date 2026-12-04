@@ -17,7 +17,7 @@ import {
 import type { FormExposed } from '@veltra/desktop'
 import { computed, nextTick, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 
-import { listInbounds } from '../api/inbound'
+import { listAllInbounds } from '../api/inbound'
 import type { Inbound } from '../api/inbound'
 import { createSubscriptionToken, updateSubscriptionToken } from '../api/subscription'
 import type { SubscriptionPayload, SubscriptionToken } from '../api/subscription'
@@ -140,7 +140,7 @@ watch(visible, async (open) => {
   void nextTick(() => formRef.value?.clearValidate())
   inboundsLoading.value = true
   try {
-    const list = await listInbounds()
+    const list = await listAllInbounds()
     if (seq === loadSeq) inbounds.value = list
   } catch {
     // 错误已由请求封装统一提示，入站列表为空时弹窗内会提示先去创建

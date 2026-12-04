@@ -85,7 +85,7 @@ func (a *API) registerAITools() {
 	a.registerOutboundAITools()
 	a.registerRuleSetAITools()
 	a.registerRuleAITools()
-	a.registerTemplateAITools()
+	a.registerDefaultRoutingAITools()
 	a.registerGroupAITools()
 	a.registerTokenAITools()
 	a.registerDNSAITools()

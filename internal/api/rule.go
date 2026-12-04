@@ -20,10 +20,11 @@ import (
 // maxRulePatternLen 单个匹配值（含正则）的最大长度。
 const maxRulePatternLen = 256
 
-// ruleView 规则响应视图（附规则集名称供列表展示）。
+// ruleView 规则响应视图（附规则集名称与内置标识供列表展示）。
 type ruleView struct {
 	db.Rule
 	RuleSetName string `json:"ruleSetName"` // 引用的规则集名称
+	Builtin     bool   `json:"builtin"`     // 是否为内置默认规则（可编辑、不可删除）
 }
 
 // ruleReq 创建/更新规则请求。
@@ -173,14 +174,14 @@ func (a *API) HandleRuleSetEnabled(c *gin.Context) {
 	a.applyThenOK(c, ruleToView(rule, names))
 }
 
-// HandleRuleDelete DELETE /api/rules/:id 删除规则。
+// HandleRuleDelete DELETE /api/rules/:id 删除规则（内置默认规则不可删除）。
 func (a *API) HandleRuleDelete(c *gin.Context) {
 	id, ok := idParam(c)
 	if !ok {
 		return
 	}
 	if err := a.deleteRule(id); err != nil {
-		Fail(c, http.StatusInternalServerError, err.Error())
+		failStatusErr(c, err)
 		return
 	}
 	a.applyThenOK(c, deletedResp{Deleted: id})
@@ -220,10 +221,17 @@ func (a *API) updateRule(id uint, req ruleReq) (ruleView, error) {
 	return ruleToView(rule, names), nil
 }
 
-// deleteRule 按 ID 删除规则。
+// deleteRule 按 ID 删除规则（内置默认规则不可删除）。
 func (a *API) deleteRule(id uint) error {
+	var rule db.Rule
+	if err := a.db.First(&rule, id).Error; err != nil {
+		return &statusErr{http.StatusNotFound, "规则不存在"}
+	}
+	if rule.BuiltinKey != "" {
+		return &statusErr{http.StatusBadRequest, "默认路由规则不可删除，可编辑或停用"}
+	}
 	if err := a.db.Delete(&db.Rule{}, id).Error; err != nil {
-		return fmt.Errorf("删除规则失败: %w", err)
+		return &statusErr{http.StatusInternalServerError, "删除规则失败: " + err.Error()}
 	}
 	return nil
 }
@@ -325,9 +333,9 @@ func (a *API) validateOutboundTag(tag string) error {
 	return fmt.Errorf("出站 %s 不存在或已停用（可选 block、direct 或启用中的出站 / 策略组）", tag)
 }
 
-// ruleToView 规则记录转视图（补规则集名称）。
+// ruleToView 规则记录转视图（补规则集名称与内置标识）。
 func ruleToView(r db.Rule, names map[uint]string) ruleView {
-	return ruleView{Rule: r, RuleSetName: names[r.RuleSetID]}
+	return ruleView{Rule: r, RuleSetName: names[r.RuleSetID], Builtin: r.BuiltinKey != ""}
 }
 
 // ---------- 兜底出站 ----------
@@ -465,7 +473,7 @@ func (a *API) registerRuleAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_rule",
-		Description:  "按 ID 删除规则",
+		Description:  "按 ID 删除规则（默认内置规则不可删除，可编辑或停用）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "规则 ID")}, "id"),
 		NeedsConfirm: true,
 		Exec: func(_ context.Context, args json.RawMessage) (any, error) {

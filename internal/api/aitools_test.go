@@ -299,8 +299,7 @@ func TestAIToolsRegistryCompleteness(t *testing.T) {
 		{"delete_rule", true},
 		{"get_route_final", false},
 		{"set_route_final", false},
-		{"list_rule_templates", false},
-		{"apply_rule_template", true},
+		{"reset_default_rules", true},
 		{"list_policy_groups", false},
 		{"create_policy_group", false},
 		{"update_policy_group", false},
@@ -467,13 +466,9 @@ func TestCertRuleSetTemplateAndTokenTools(t *testing.T) {
 		t.Fatalf("delete_rule_set 失败: %v", err)
 	}
 
-	// 3. 预设规则模板与规则排序
-	tplList, err := a.ai.Call(ctx, "list_rule_templates", nil)
-	if err != nil || len(tplList.([]ruleTemplate)) != 3 {
-		t.Fatalf("list_rule_templates 异常: %v, %+v", err, tplList)
-	}
-	if _, err := a.ai.Call(ctx, "apply_rule_template", json.RawMessage(`{"id":"cn-direct-adblock"}`)); err != nil {
-		t.Fatalf("apply_rule_template 失败: %v", err)
+	// 3. 重置默认规则与规则排序
+	if _, err := a.ai.Call(ctx, "reset_default_rules", nil); err != nil {
+		t.Fatalf("reset_default_rules 失败: %v", err)
 	}
 	rulesRes, err := a.ai.Call(ctx, "list_rules", nil)
 	if err != nil {
@@ -575,8 +570,8 @@ func TestConfigGuideAndDiagnoseTools(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 2) 应用模板后再倒置 geoip-cn 与 geosite-geolocation-!cn 顺序
-	if _, err := a.applyRuleTemplate("cn-direct-adblock"); err != nil {
+	// 2) 初始化默认规则后再倒置 geoip-cn 与 geosite-geolocation-!cn 顺序
+	if err := a.EnsureDefaultRouting(); err != nil {
 		t.Fatal(err)
 	}
 	// 模板组包含入站节点、未混入 direct：确认不被误报

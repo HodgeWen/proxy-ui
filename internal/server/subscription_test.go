@@ -145,10 +145,13 @@ func TestSubscriptionNodeCreation(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("查询入站列表失败: %s", env.Msg)
 	}
-	var list []inboundResp
-	decodeData(t, env, &list)
-	if len(list) != 1 || list[0].UserCount != 1 {
-		t.Fatalf("入站下应有 1 个用户: %+v", list)
+	var inPage struct {
+		Items []inboundResp `json:"items"`
+		Total int64         `json:"total"`
+	}
+	decodeData(t, env, &inPage)
+	if inPage.Total != 1 || len(inPage.Items) != 1 || inPage.Items[0].UserCount != 1 {
+		t.Fatalf("入站下应有 1 个用户: %+v", inPage)
 	}
 
 	// GET /api/subscription 里节点带该入站端口
@@ -156,13 +159,16 @@ func TestSubscriptionNodeCreation(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("查询订阅用户失败: %s", env.Msg)
 	}
-	var tokens []tokenResp
-	decodeData(t, env, &tokens)
-	if len(tokens) != 1 || len(tokens[0].Nodes) != 1 {
-		t.Fatalf("订阅用户列表不符: %+v", tokens)
+	var tokPage struct {
+		Items []tokenResp `json:"items"`
+		Total int64       `json:"total"`
 	}
-	if tokens[0].Nodes[0].ListenPort != in.ListenPort {
-		t.Errorf("订阅节点端口 = %d, want %d", tokens[0].Nodes[0].ListenPort, in.ListenPort)
+	decodeData(t, env, &tokPage)
+	if tokPage.Total != 1 || len(tokPage.Items) != 1 || len(tokPage.Items[0].Nodes) != 1 {
+		t.Fatalf("订阅用户列表不符: %+v", tokPage)
+	}
+	if tokPage.Items[0].Nodes[0].ListenPort != in.ListenPort {
+		t.Errorf("订阅节点端口 = %d, want %d", tokPage.Items[0].Nodes[0].ListenPort, in.ListenPort)
 	}
 
 	// 订阅端点返回该节点，且响应头带订阅用户名而非 config.json/config.yaml
@@ -514,9 +520,9 @@ func TestSubscriptionTokenLifecycle(t *testing.T) {
 	}
 }
 
-// TestSubscriptionWithRuleTemplate 应用「国内直连 + 海外代理」模板（无自定义出站）后，
+// TestSubscriptionWithDefaultRouting 默认内置「国内直连 + 海外代理 + 广告拦截」（无自定义出站）后，
 // 订阅的 proxy 策略组必须自动填入用户节点而非仅剩 DIRECT。
-func TestSubscriptionWithRuleTemplate(t *testing.T) {
+func TestSubscriptionWithDefaultRouting(t *testing.T) {
 	srv, _ := newTestServer(t)
 	client := setupAdmin(t, srv.URL)
 
@@ -524,9 +530,6 @@ func TestSubscriptionWithRuleTemplate(t *testing.T) {
 	view := createToken(t, client, srv.URL, map[string]any{
 		"name": "tpl-user", "nodeInbounds": []uint{in.ID},
 	})
-	if code, env := doJSON(t, client, http.MethodPost, srv.URL+"/api/rule-templates/cn-direct-adblock/apply", nil); code != http.StatusOK {
-		t.Fatalf("应用规则模板失败: code=%d msg=%s", code, env.Msg)
-	}
 	code, _, body := getSub(t, srv.URL+"/sub/"+view.Token+"?format=clash", "clash-verge-rev")
 	if code != http.StatusOK {
 		t.Fatalf("拉取 clash 订阅失败: code=%d body=%s", code, body)
@@ -559,9 +562,6 @@ func TestStartupSyncLegacyAntiADForSubscription(t *testing.T) {
 	view := createToken(t, client, srv1.URL, map[string]any{
 		"name": "legacy-user", "nodeInbounds": []uint{in.ID},
 	})
-	if code, env := doJSON(t, client, http.MethodPost, srv1.URL+"/api/rule-templates/direct-adblock/apply", nil); code != http.StatusOK {
-		t.Fatalf("应用规则模板失败: code=%d msg=%s", code, env.Msg)
-	}
 	srv1.Close()
 
 	// 把库里的 anti-ad 回退为旧版 clash.yaml 并删掉新内置规则集，模拟老版本升级前数据库

@@ -23,7 +23,7 @@ export interface AiPageTarget {
 
 const RULES_SUBTITLE = '决定什么流量走哪个出站：自上而下逐条匹配，未命中走兜底出站'
 const SETTINGS_SUBTITLE = '账号、订阅发布、面板更新、AI 供应商、DNS（主题在底部导航的主题抽屉）'
-const DASHBOARD_SUBTITLE = '内核运行状态、实时速率与按用户流量'
+const DASHBOARD_SUBTITLE = '内核运行状态、实时速率与流量趋势'
 
 export const AI_PAGE_MAP: Partial<Record<string, AiPageTarget>> = {
   list_inbounds: {
@@ -68,17 +68,10 @@ export const AI_PAGE_MAP: Partial<Record<string, AiPageTarget>> = {
     subtitle: RULES_SUBTITLE,
     props: { initialTab: 'groups' },
   },
-  list_rule_templates: {
-    component: RulesView,
-    panelTitle: '兜底与模板',
-    title: '规则 · 兜底与模板',
-    subtitle: RULES_SUBTITLE,
-    props: { initialTab: 'final' },
-  },
   get_route_final: {
     component: RulesView,
-    panelTitle: '兜底与模板',
-    title: '规则 · 兜底与模板',
+    panelTitle: '兜底与默认',
+    title: '规则 · 兜底与默认',
     subtitle: RULES_SUBTITLE,
     props: { initialTab: 'final' },
   },
@@ -104,10 +97,10 @@ export const AI_PAGE_MAP: Partial<Record<string, AiPageTarget>> = {
     props: {},
   },
   get_user_traffic: {
-    component: DashboardView,
-    panelTitle: '用户流量',
-    title: '仪表盘',
-    subtitle: DASHBOARD_SUBTITLE,
+    component: SubscriptionView,
+    panelTitle: '订阅用户',
+    title: '订阅用户',
+    subtitle: '为每台设备创建订阅用户，导出客户端订阅链接',
     props: {},
   },
   get_dns_config: {

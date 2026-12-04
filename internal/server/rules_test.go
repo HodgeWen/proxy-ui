@@ -127,15 +127,23 @@ func TestRuleValidation(t *testing.T) {
 		}
 	}
 
-	// 列表按排序返回
+	// 列表按排序返回（含启动默认内置的 4 条规则 + 本测试新建的 2 条）
 	code, env = doJSON(t, client, http.MethodGet, srv.URL+"/api/rules", nil)
 	if code != http.StatusOK {
 		t.Fatalf("查询规则失败: %s", env.Msg)
 	}
-	var rules []map[string]any
+	var rules []struct {
+		ID      uint `json:"id"`
+		Builtin bool `json:"builtin"`
+	}
 	decodeData(t, env, &rules)
-	if len(rules) != 2 {
-		t.Fatalf("应有 2 条规则, got %d: %v", len(rules), rules)
+	if len(rules) != 6 {
+		t.Fatalf("应有 6 条规则（4 条默认 + 2 条新建）, got %d: %+v", len(rules), rules)
+	}
+	// 删除默认规则 → 400
+	code, env = doJSON(t, client, http.MethodDelete, srv.URL+"/api/rules/"+itoa(rules[0].ID), nil)
+	if code != http.StatusBadRequest {
+		t.Fatalf("删除默认规则应 400, got %d: %s", code, env.Msg)
 	}
 
 	// 删除内置规则集 → 400
@@ -431,40 +439,24 @@ func TestRuleSetCreateValidation(t *testing.T) {
 	}
 }
 
-// TestRuleTemplateApply 模板应用生成规则与策略组，并设置兜底出站。
-func TestRuleTemplateApply(t *testing.T) {
+// TestDefaultRoutingAndReset 启动即默认内置国内直连+海外代理+广告拦截，支持编辑与重置默认（保留自定义规则与规则集）。
+func TestDefaultRoutingAndReset(t *testing.T) {
 	srv, _ := newTestServer(t)
 	client := setupAdmin(t, srv.URL)
 
-	code, env := doJSON(t, client, http.MethodPost, srv.URL+"/api/rule-templates/cn-direct-adblock/apply", nil)
+	// 1. 启动即带 4 条默认规则、proxy 策略组与兜底出站 proxy
+	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/rules", nil)
 	if code != http.StatusOK {
-		t.Fatalf("应用模板失败: code=%d msg=%s", code, env.Msg)
+		t.Fatalf("查询规则失败: code=%d msg=%s", code, env.Msg)
 	}
-	var result struct {
-		Template string `json:"template"`
-		Rules    int    `json:"rules"`
-		Groups   int    `json:"groups"`
-		Final    string `json:"final"`
-	}
-	decodeData(t, env, &result)
-	if result.Template != "cn-direct-adblock" || result.Rules == 0 || result.Groups == 0 {
-		t.Errorf("模板应用结果不符: %+v", result)
-	}
-	if result.Final != "proxy" {
-		t.Errorf("兜底出站 = %q, want proxy", result.Final)
-	}
-
-	// 规则与策略组确实落库，且顺序为 anti-ad → geosite-cn → geosite-geolocation-!cn → geoip-cn
-	code, env = doJSON(t, client, http.MethodGet, srv.URL+"/api/rules", nil)
 	var rules []struct {
+		ID          uint   `json:"id"`
 		MatchType   string `json:"matchType"`
 		RuleSetName string `json:"ruleSetName"`
 		Outbound    string `json:"outbound"`
+		Builtin     bool   `json:"builtin"`
 	}
 	decodeData(t, env, &rules)
-	if code != http.StatusOK || len(rules) != result.Rules {
-		t.Errorf("规则数量不符: got %d, want %d", len(rules), result.Rules)
-	}
 	wantOrder := []struct {
 		ruleSet  string
 		outbound string
@@ -475,18 +467,19 @@ func TestRuleTemplateApply(t *testing.T) {
 		{"geoip-cn", "direct"},
 	}
 	if len(rules) != len(wantOrder) {
-		t.Fatalf("cn-direct-adblock 应生成 %d 条规则, got %d: %+v", len(wantOrder), len(rules), rules)
+		t.Fatalf("启动默认应生成 %d 条规则, got %d: %+v", len(wantOrder), len(rules), rules)
 	}
 	for i, want := range wantOrder {
-		if rules[i].MatchType != "rule_set" || rules[i].RuleSetName != want.ruleSet || rules[i].Outbound != want.outbound {
-			t.Errorf("第 %d 条规则 = %+v, want rule_set/%s -> %s", i+1, rules[i], want.ruleSet, want.outbound)
+		if !rules[i].Builtin || rules[i].MatchType != "rule_set" || rules[i].RuleSetName != want.ruleSet || rules[i].Outbound != want.outbound {
+			t.Errorf("第 %d 条默认规则 = %+v, want builtin rule_set/%s -> %s", i+1, rules[i], want.ruleSet, want.outbound)
 		}
 	}
+
 	code, env = doJSON(t, client, http.MethodGet, srv.URL+"/api/policy-groups", nil)
 	var groups []map[string]any
 	decodeData(t, env, &groups)
-	if code != http.StatusOK || len(groups) != result.Groups {
-		t.Errorf("策略组数量不符: got %d, want %d", len(groups), result.Groups)
+	if code != http.StatusOK || len(groups) != 1 || groups[0]["name"] != "proxy" {
+		t.Errorf("默认策略组应为 1 个 proxy 组: %+v", groups)
 	}
 	code, env = doJSON(t, client, http.MethodGet, srv.URL+"/api/rules/final", nil)
 	var final struct {
@@ -494,12 +487,75 @@ func TestRuleTemplateApply(t *testing.T) {
 	}
 	decodeData(t, env, &final)
 	if final.Final != "proxy" {
-		t.Errorf("兜底出站设置 = %q, want proxy", final.Final)
+		t.Errorf("默认兜底出站 = %q, want proxy", final.Final)
 	}
 
-	// 未知模板 → 404
-	if code, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/rule-templates/nope/apply", nil); code != http.StatusNotFound {
-		t.Errorf("未知模板应 404, got %d", code)
+	// 2. 编辑默认规则 + 新建自定义规则集与自定义规则 + 修改兜底出站
+	if code, env := doJSON(t, client, http.MethodPut, srv.URL+"/api/rules/"+itoa(rules[0].ID), map[string]any{
+		"outbound": "direct",
+	}); code != http.StatusOK {
+		t.Fatalf("编辑默认规则失败: %s", env.Msg)
+	}
+	code, env = doJSON(t, client, http.MethodPost, srv.URL+"/api/rule-sets", map[string]any{
+		"name": "custom-extra", "description": "额外规则集",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("新建自定义规则集失败: %s", env.Msg)
+	}
+	var customSet ruleSetResp
+	decodeData(t, env, &customSet)
+	if code, env := doJSON(t, client, http.MethodPost, srv.URL+"/api/rule-sets/"+itoa(customSet.ID)+"/items", map[string]any{
+		"remark": "自定义源", "singBoxUrl": "https://example.com/extra.srs", "enabled": true,
+	}); code != http.StatusOK {
+		t.Fatalf("添加自定义内容项失败: %s", env.Msg)
+	}
+	if code, env := doJSON(t, client, http.MethodPost, srv.URL+"/api/rules", map[string]any{
+		"matchType": "rule_set", "ruleSetId": customSet.ID, "outbound": "direct",
+	}); code != http.StatusOK {
+		t.Fatalf("新建自定义规则失败: %s", env.Msg)
+	}
+	if code, env := doJSON(t, client, http.MethodPut, srv.URL+"/api/rules/final", map[string]any{
+		"final": "direct",
+	}); code != http.StatusOK {
+		t.Fatalf("修改兜底出站失败: %s", env.Msg)
+	}
+
+	// 3. 重置默认：默认项恢复，自定义规则与自定义规则集保留
+	code, env = doJSON(t, client, http.MethodPost, srv.URL+"/api/rules/reset-default", map[string]any{})
+	if code != http.StatusOK {
+		t.Fatalf("重置默认失败: code=%d msg=%s", code, env.Msg)
+	}
+	var result struct {
+		Rules    int    `json:"rules"`
+		RuleSets int    `json:"ruleSets"`
+		Groups   int    `json:"groups"`
+		Final    string `json:"final"`
+	}
+	decodeData(t, env, &result)
+	if result.Rules != len(wantOrder) || result.Final != "proxy" {
+		t.Errorf("重置默认响应不符: %+v", result)
+	}
+
+	code, env = doJSON(t, client, http.MethodGet, srv.URL+"/api/rules", nil)
+	decodeData(t, env, &rules)
+	if len(rules) != len(wantOrder)+1 {
+		t.Fatalf("重置后应保留自定义规则: got %d, want %d", len(rules), len(wantOrder)+1)
+	}
+	if rules[0].Outbound != "block" || !rules[0].Builtin {
+		t.Errorf("首条默认规则应恢复为 block: %+v", rules[0])
+	}
+	if rules[len(rules)-1].RuleSetName != "custom-extra" || rules[len(rules)-1].Builtin {
+		t.Errorf("自定义规则应保留: %+v", rules[len(rules)-1])
+	}
+	sets := listRuleSets(t, client, srv.URL)
+	findRuleSet(t, sets, "custom-extra")
+
+	// 旧模板端点已移除 → 404
+	if code, _ := doJSON(t, client, http.MethodGet, srv.URL+"/api/rule-templates", nil); code != http.StatusNotFound {
+		t.Errorf("旧模板接口应 404, got %d", code)
+	}
+	if code, _ := doJSON(t, client, http.MethodPost, srv.URL+"/api/rule-templates/cn-direct-adblock/apply", nil); code != http.StatusNotFound {
+		t.Errorf("旧模板应用接口应 404, got %d", code)
 	}
 }
 
@@ -561,7 +617,7 @@ func TestStatsEndpoints(t *testing.T) {
 	}
 }
 
-// TestJSONFields 确保 envelope 结构可被前端消费（success/msg/data）。
+// TestJSONFields 确保 envelope 结构可被前端消费（success/msg/data + 分页包装）。
 func TestJSONFields(t *testing.T) {
 	srv, _ := newTestServer(t)
 	client := setupAdmin(t, srv.URL)
@@ -570,12 +626,63 @@ func TestJSONFields(t *testing.T) {
 	if code != http.StatusOK || !env.Success || env.Msg != "ok" {
 		t.Fatalf("envelope 不符: code=%d %+v", code, env)
 	}
-	var list []json.RawMessage
-	if err := json.Unmarshal(env.Data, &list); err != nil {
-		t.Fatalf("data 应为数组: %v", err)
+	var page struct {
+		Items        []json.RawMessage `json:"items"`
+		Total        int64             `json:"total"`
+		Page         int               `json:"page"`
+		PageSize     int               `json:"pageSize"`
+		EnabledTotal int64             `json:"enabledTotal"`
 	}
-	// 无入站时返回空数组而非 null
-	if len(list) != 0 {
-		t.Errorf("新建前应有空入站列表: %s", env.Data)
+	if err := json.Unmarshal(env.Data, &page); err != nil {
+		t.Fatalf("data 应为分页对象: %v", err)
+	}
+	// 无入站时 items 返回空数组而非 null
+	if page.Items == nil || len(page.Items) != 0 || page.Total != 0 {
+		t.Errorf("新建前应有空入站分页列表: %s", env.Data)
+	}
+}
+
+// TestPaginationEndpoints 验证入站、证书与订阅用户列表分页参数与 all=true 语义。
+func TestPaginationEndpoints(t *testing.T) {
+	srv, _ := newTestServer(t)
+	client := setupAdmin(t, srv.URL)
+
+	// 创建 3 个入站、3 张证书、3 个订阅用户
+	for i := range 3 {
+		suffix := strconv.Itoa(i + 1)
+		createInbound(t, client, srv.URL, map[string]any{"name": "pg-in-" + suffix, "protocol": "vless"})
+		if code, env := doJSON(t, client, http.MethodPost, srv.URL+"/api/certs/self-signed", map[string]any{
+			"name": "pg-cert-" + suffix, "domain": "pg" + suffix + ".example.com", "days": 30,
+		}); code != http.StatusOK {
+			t.Fatalf("创建自签证书失败: %s", env.Msg)
+		}
+		createToken(t, client, srv.URL, map[string]any{"name": "pg-user-" + suffix})
+	}
+
+	for _, ep := range []string{"/api/inbounds", "/api/certs", "/api/subscription"} {
+		code, env := doJSON(t, client, http.MethodGet, srv.URL+ep+"?page=2&pageSize=2", nil)
+		if code != http.StatusOK {
+			t.Fatalf("%s 分页查询失败: %s", ep, env.Msg)
+		}
+		var page struct {
+			Items    []json.RawMessage `json:"items"`
+			Total    int64             `json:"total"`
+			Page     int               `json:"page"`
+			PageSize int               `json:"pageSize"`
+		}
+		decodeData(t, env, &page)
+		if page.Total != 3 || page.Page != 2 || page.PageSize != 2 || len(page.Items) != 1 {
+			t.Errorf("%s page=2&pageSize=2 不符: total=%d page=%d size=%d len=%d",
+				ep, page.Total, page.Page, page.PageSize, len(page.Items))
+		}
+
+		code, env = doJSON(t, client, http.MethodGet, srv.URL+ep+"?all=true", nil)
+		if code != http.StatusOK {
+			t.Fatalf("%s all=true 查询失败: %s", ep, env.Msg)
+		}
+		decodeData(t, env, &page)
+		if page.Total != 3 || len(page.Items) != 3 {
+			t.Errorf("%s all=true 不符: total=%d len=%d", ep, page.Total, len(page.Items))
+		}
 	}
 }
