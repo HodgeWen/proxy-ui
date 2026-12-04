@@ -3,6 +3,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -190,6 +192,9 @@ func guard(a *api.API, store *SessionStore) gin.HandlerFunc {
 }
 
 // spa SPA 静态资源回退：命中嵌入文件直接返回，否则回退 index.html 由前端路由接管。
+//
+// 缓存策略：Vite 产物在 assets/ 下带内容哈希，可长缓存；index.html 等未哈希文件必须
+// 每次协商，否则单二进制升级后浏览器会继续用旧入口，引用已删除的旧哈希资源。
 func spa(dist fs.FS) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
@@ -204,12 +209,35 @@ func spa(dist fs.FS) gin.HandlerFunc {
 		if name == "" {
 			name = "index.html"
 		}
-		if _, err := fs.Stat(dist, name); err != nil {
+		info, err := fs.Stat(dist, name)
+		if err != nil || info.IsDir() {
+			// 缺失的构建产物不能回退 index.html：HTML 会被浏览器当作脚本解析，还可能被长缓存
+			if name == "assets" || strings.HasPrefix(name, "assets/") {
+				c.Status(http.StatusNotFound)
+				return
+			}
 			name = "index.html"
+		}
+		if strings.HasPrefix(name, "assets/") {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			// 用内容哈希做 ETag，浏览器每次协商可拿 304，升级后内容一变立即失效
+			setContentETag(c, dist, name)
+			c.Header("Cache-Control", "no-cache")
 		}
 		// 不走 http.FileServer：其对 *\/index.html 会重定向到 "./" 造成回退循环
 		http.ServeFileFS(c.Writer, c.Request, dist, name)
 	}
+}
+
+// setContentETag 按文件内容生成 ETag（嵌入文件无修改时间，无法依赖 Last-Modified 协商）。
+func setContentETag(c *gin.Context, dist fs.FS, name string) {
+	data, err := fs.ReadFile(dist, name)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(data)
+	c.Header("ETag", `"`+hex.EncodeToString(sum[:])+`"`)
 }
 
 // requestLog 以 slog 记录访问日志（订阅路径脱敏，避免令牌落盘）。

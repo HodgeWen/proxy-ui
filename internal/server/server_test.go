@@ -17,10 +17,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"proxy-ui/internal/db"
 	"proxy-ui/internal/singbox"
@@ -402,4 +405,80 @@ func TestSpaFallback(t *testing.T) {
 	if code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/nope", nil); code != http.StatusNotFound {
 		t.Fatalf("未知 API 状态码 = %d, msg=%s", code, env.Msg)
 	}
+}
+
+// TestSpaCacheHeaders 静态资源缓存策略：哈希产物长缓存，入口文件每次协商，缺失产物不回落 HTML。
+func TestSpaCacheHeaders(t *testing.T) {
+	dist := fstest.MapFS{
+		"index.html":           &fstest.MapFile{Data: []byte("<html>proxy-ui</html>")},
+		"favicon.svg":          &fstest.MapFile{Data: []byte("<svg/>")},
+		"assets/app-abc123.js": &fstest.MapFile{Data: []byte("console.log('app')")},
+	}
+	engine := gin.New()
+	engine.NoRoute(spa(dist))
+
+	do := func(target, ifNoneMatch string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		return rec
+	}
+
+	t.Run("入口文件协商缓存", func(t *testing.T) {
+		rec := do("/", "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "proxy-ui") {
+			t.Fatalf("首页响应不符: code=%d body=%q", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("index.html Cache-Control = %q, want no-cache", got)
+		}
+		etag := rec.Header().Get("ETag")
+		if etag == "" {
+			t.Fatal("index.html 应带 ETag")
+		}
+		// SPA 路由回退同样走协商缓存
+		if rec = do("/inbounds/3", ""); rec.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(rec.Body.String(), "proxy-ui") {
+			t.Errorf("回退路由缓存头或内容不符: %v", rec.Header())
+		}
+		// 内容未变时，携带 ETag 应命中 304
+		if rec = do("/", etag); rec.Code != http.StatusNotModified {
+			t.Errorf("ETag 协商状态码 = %d, want 304", rec.Code)
+		}
+		if rec.Body.Len() != 0 {
+			t.Errorf("304 响应不应带 body: %q", rec.Body.String())
+		}
+	})
+
+	t.Run("哈希资源长缓存", func(t *testing.T) {
+		rec := do("/assets/app-abc123.js", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("哈希资源状态码 = %d", rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+			t.Errorf("哈希资源 Cache-Control = %q", got)
+		}
+	})
+
+	t.Run("缺失哈希资源返回 404", func(t *testing.T) {
+		rec := do("/assets/missing.js", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("缺失资源状态码 = %d, want 404", rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), "proxy-ui") {
+			t.Errorf("缺失资源不应回退 index.html: %q", rec.Body.String())
+		}
+	})
+
+	t.Run("根静态文件协商缓存", func(t *testing.T) {
+		rec := do("/favicon.svg", "")
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("favicon.svg Cache-Control = %q, want no-cache", got)
+		}
+		if rec.Header().Get("ETag") == "" {
+			t.Error("favicon.svg 应带 ETag")
+		}
+	})
 }
