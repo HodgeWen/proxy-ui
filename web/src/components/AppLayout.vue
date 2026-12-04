@@ -1,6 +1,7 @@
 <!-- 应用布局：去掉传统侧栏与顶栏，整页即内容画布。
      导航收进底部居中的悬浮导航坞（品牌 / 页面 / AI·主题·退出），页面标题与副标题作为内容页头，
-     各视图通过 Teleport 把页级操作投进 #page-actions。颜色/圆角/阴影全部走 --u-* 主题令牌。 -->
+     各视图通过 Teleport 把页级操作投进 #page-actions。颜色/圆角/阴影全部走 --u-* 主题令牌。
+     AI 模式用全屏工作台覆盖经典布局并隐藏 Dock，首次进入才挂载工作台、之后保持挂载以保留对话 -->
 <script setup lang="ts">
 import {
   AiChat,
@@ -20,7 +21,7 @@ import type { Component } from 'vue'
 import { computed, nextTick, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import AiChatDialog from './AiChatDialog.vue'
+import AiWorkspace from './AiWorkspace.vue'
 import ThemeDrawer from './ThemeDrawer.vue'
 import { confirmAction } from '../confirm-action'
 import { useAuthStore } from '../stores/auth'
@@ -131,11 +132,26 @@ watch(
   },
 )
 
-// ---------- 导航坞动作 ----------
+// ---------- AI 模式与导航坞动作 ----------
 
-const aiVisible = shallowRef(false)
+const AI_MODE_STORAGE_KEY = 'proxy-ui-ai-mode'
+/** AI 原生模式：经典布局之上铺满工作台，Dock 不再渲染；刷新按 localStorage 恢复 */
+const aiMode = shallowRef(localStorage.getItem(AI_MODE_STORAGE_KEY) === '1')
+/** 工作台首次进入才挂载，之后只用 v-show 切换，保住同一页面会话内的对话与工具卡片 */
+const aiWorkspaceMounted = shallowRef(aiMode.value)
 const themeVisible = shallowRef(false)
 const loggingOut = shallowRef(false)
+
+function enterAiMode(): void {
+  aiWorkspaceMounted.value = true
+  aiMode.value = true
+  localStorage.setItem(AI_MODE_STORAGE_KEY, '1')
+}
+
+function exitAiMode(): void {
+  aiMode.value = false
+  localStorage.setItem(AI_MODE_STORAGE_KEY, '0')
+}
 
 async function handleLogout(): Promise<void> {
   if (loggingOut.value) return
@@ -155,6 +171,7 @@ async function handleLogout(): Promise<void> {
   <div class="app-shell">
     <!-- overflow-anchor 关闭：贴顶切换会改变页头高度，避免滚动锚定反向改写 scrollTop 造成状态回环 -->
     <u-scroll
+      v-show="!aiMode"
       ref="scrollView"
       tag="main"
       class="app-scroll"
@@ -186,7 +203,7 @@ async function handleLogout(): Promise<void> {
 
     <!-- 底部导航坞：唯一的全局导航入口；不显示品牌 logo、内核状态、账号名与版本号。
          导航坞固定用浅色变体：亮色主题浅底，暗色主题取比内容区亮一档的深色面板 -->
-    <nav class="app-dock" data-nav-variant="light" aria-label="主导航">
+    <nav v-if="!aiMode" class="app-dock" data-nav-variant="light" aria-label="主导航">
       <button
         v-for="item in menus"
         :key="item.path"
@@ -203,7 +220,7 @@ async function handleLogout(): Promise<void> {
 
       <span class="app-dock-sep" aria-hidden="true" />
 
-      <button class="app-dock-tool" type="button" title="AI 助手" aria-label="打开 AI 助手" @click="aiVisible = true">
+      <button class="app-dock-tool" type="button" title="AI 模式" aria-label="进入 AI 工作台" @click="enterAiMode">
         <AiChat class="app-dock-tool-icon" />
       </button>
       <button class="app-dock-tool" type="button" title="主题" aria-label="打开主题设置" @click="themeVisible = true">
@@ -221,7 +238,7 @@ async function handleLogout(): Promise<void> {
       </button>
     </nav>
 
-    <AiChatDialog v-model="aiVisible" />
+    <AiWorkspace v-if="aiWorkspaceMounted" v-show="aiMode" @switch-classic="exitAiMode" />
     <ThemeDrawer v-model="themeVisible" />
   </div>
 </template>

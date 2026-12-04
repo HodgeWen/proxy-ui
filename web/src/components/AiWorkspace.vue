@@ -1,34 +1,31 @@
-<!-- AI 助手弹框：底部导航坞按钮打开的近全屏 UDialog，内部承载 UAiChat；
-     transport 元数据与工具来自后端（api-key 只存服务端，对话经面板代理流式转发），
-     供应商/模型与推理等级选择由组件原生选择器承担；
-     关闭弹框即卸载内容、重置当前对话；无可用供应商时给出直达设置页的引导 -->
+<!-- AI 原生模式全屏工作台：承载 UAiChat，transport 元数据与工具来自后端（api-key 只存服务端，
+     对话经面板代理流式转发），供应商/模型与推理等级选择由组件原生选择器承担；
+     无可用供应商时给出回经典设置页的引导；模式切换由 AppLayout 控制，工作台只首次进入时挂载 -->
 <script setup lang="ts">
 import type { ChatTool, OpenAITransport } from '@veltra/ai'
-import { UButton, UDialog, message, vLoading } from '@veltra/desktop'
-import { AiChat, TriangleAlert } from '@veltra/icons/normal'
+import { UButton, message, vLoading } from '@veltra/desktop'
+import { AiChat, Monitor, TriangleAlert } from '@veltra/icons/normal'
 import type { Component } from 'vue'
-import { shallowRef, watch } from 'vue'
+import { onMounted, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { callAITool, fetchAITools, fetchAITransport } from '../api/ai'
 import type { AiToolSchema } from '../api/ai'
-import { dialogStyle } from '../dialog-style'
 import EmptyState from './EmptyState.vue'
 
-const visible = defineModel<boolean>({ default: false })
+const emit = defineEmits<{ 'switch-classic': [] }>()
 
 const router = useRouter()
 
-const loading = shallowRef(false)
+const loading = shallowRef(true)
 /** 无可用供应商（未配置或均无模型）时展示引导 */
 const notReady = shallowRef(false)
 const configError = shallowRef('')
 const transport = shallowRef<OpenAITransport | null>(null)
 const model = shallowRef('')
 const tools = shallowRef<ChatTool[]>([])
-/** 按需加载的对话组件本体（打开弹框时才拉取 @veltra/ai chunk） */
+/** 按需加载的对话组件本体（进入工作台时才拉取 @veltra/ai chunk） */
 const chatComponent = shallowRef<Component | null>(null)
-let initSeq = 0
 
 const systemPrompt = [
   '你是 proxy-ui（内置 sing-box 内核的代理面板）的 AI 助手，帮助用户查询、诊断与配置面板的全部功能。',
@@ -63,7 +60,6 @@ function toChatTool(schema: AiToolSchema): ChatTool {
 }
 
 async function init(): Promise<void> {
-  const seq = ++initSeq
   loading.value = true
   configError.value = ''
   notReady.value = false
@@ -73,7 +69,6 @@ async function init(): Promise<void> {
       fetchAITransport(),
       fetchAITools(),
     ])
-    if (seq !== initSeq || !visible.value) return
     chatComponent.value = aiMod.UAiChat
     // createOpenAITransport 要求每个供应商至少 1 个模型，无模型的供应商不参与对话
     const usable = transportRes.providers.filter((provider) => provider.models.length > 0)
@@ -83,38 +78,27 @@ async function init(): Promise<void> {
       tools.value = []
       return
     }
-    notReady.value = false
     const t = aiMod.createOpenAITransport({ providers: usable })
     transport.value = t
     model.value = t.defaultModel
     tools.value = toolSchemas.map(toChatTool)
   } catch (error) {
-    if (seq !== initSeq || !visible.value) return
     transport.value = null
     tools.value = []
     configError.value = error instanceof Error ? error.message : String(error)
   } finally {
-    if (seq === initSeq) loading.value = false
+    loading.value = false
   }
 }
 
-/** 每次打开（含首次即刻打开）都并发加载对话模块与最新供应商配置；关闭时作废在途请求 */
-watch(
-  visible,
-  (open) => {
-    if (open) {
-      void init()
-    } else {
-      initSeq++
-      loading.value = false
-    }
-  },
-  { immediate: true },
-)
+onMounted(() => {
+  void init()
+})
 
+/** 回经典布局；无可用供应商的引导同时打开设置页 AI 供应商页签 */
 function gotoSettings(): void {
-  visible.value = false
-  router.push('/settings')
+  emit('switch-classic')
+  void router.push({ path: '/settings', query: { tab: 'ai' } })
 }
 
 function retry(): void {
@@ -124,15 +108,26 @@ function retry(): void {
 </script>
 
 <template>
-  <u-dialog v-model="visible" title="AI 助手" :style="dialogStyle(1280, 94)">
-    <template #default="{ maximized }">
-      <!-- 未就绪三态（加载中/加载失败/无可用供应商）与对话本体占满弹框内容区 -->
-      <div
-        v-if="loading || configError || notReady || !transport || !chatComponent"
-        v-loading="loading"
-        class="ai-dialog-status"
-        :style="{ height: maximized ? '100%' : 'calc(90vh - 82px)' }"
-      >
+  <section class="ai-workspace" aria-label="AI 工作台">
+    <header class="ai-workspace-head">
+      <div class="ai-workspace-heading">
+        <span class="ai-workspace-mark" aria-hidden="true">
+          <AiChat />
+        </span>
+        <div class="ai-workspace-copy">
+          <h1 class="ai-workspace-title">AI 工作台</h1>
+          <p class="ai-workspace-subtitle">以对话查看与修改面板配置</p>
+        </div>
+      </div>
+      <u-button plain @click="emit('switch-classic')">
+        <Monitor class="ai-workspace-switch-icon" />
+        切换经典模式
+      </u-button>
+    </header>
+
+    <!-- 未就绪三态（加载中/加载失败/无可用供应商）与对话本体占满剩余工作区 -->
+    <div v-loading="loading" class="ai-workspace-body">
+      <div v-if="loading || configError || notReady || !transport || !chatComponent" class="ai-workspace-status">
         <EmptyState v-if="loading" title="正在加载 AI 配置…" />
         <EmptyState
           v-else-if="configError"
@@ -150,12 +145,10 @@ function retry(): void {
             cta-text="前往设置配置 AI 供应商"
             @cta="gotoSettings"
           />
-          <div class="ai-dialog-ops">
-            <u-button @click="retry">我已配置，刷新</u-button>
-          </div>
+          <u-button class="ai-workspace-retry" @click="retry">我已配置，刷新</u-button>
         </template>
       </div>
-      <!-- 组件根节点 height: 100%，高度由外层显式给出；内部自带消息滚动 -->
+      <!-- 组件根节点 height: 100%，高度由工作区剩余空间显式给出；内部自带消息滚动 -->
       <component
         :is="chatComponent"
         v-else
@@ -165,22 +158,106 @@ function retry(): void {
         v-model:model="model"
         :system-prompt="systemPrompt"
         :max-tool-rounds="20"
-        :style="{ height: maximized ? '100%' : 'calc(90vh - 82px)' }"
+        style="height: 100%"
       />
-    </template>
-  </u-dialog>
+    </div>
+  </section>
 </template>
 
 <style scoped>
-/* 状态区在弹框内居中；对话本体自身管理布局，这里只铺高度 */
-.ai-dialog-status {
+/* 铺满经典布局之上的整块工作台；背景自带不透明底色 + 主题光斑，盖住后方保留挂载的经典页面 */
+.ai-workspace {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--u-bg-color-bottom);
+  background-image:
+    radial-gradient(52% 40% at 8% -10%, rgba(var(--u-color-primary-rgb), 0.14), transparent 64%),
+    radial-gradient(40% 34% at 102% 2%, rgba(var(--u-color-primary-rgb), 0.07), transparent 70%);
+  background-repeat: no-repeat;
+}
+
+.ai-workspace-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  flex-shrink: 0;
+  padding: 12px clamp(18px, 3vw, 44px);
+  border-bottom: 1px solid rgba(var(--u-border-color-rgb), 0.5);
+  background-color: rgba(var(--u-bg-color-top-rgb), 0.68);
+  box-shadow: 0 18px 44px -36px rgba(var(--u-text-color-title-rgb), 0.55);
+  -webkit-backdrop-filter: var(--u-bg-filter);
+  backdrop-filter: var(--u-bg-filter);
+}
+
+.ai-workspace-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ai-workspace-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  color: var(--u-color-primary);
+  background: rgba(var(--u-color-primary-rgb), 0.1);
+  border-radius: 12px;
+}
+
+.ai-workspace-mark svg {
+  width: 19px;
+  height: 19px;
+}
+
+.ai-workspace-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 680;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--u-text-color-title);
+}
+
+.ai-workspace-subtitle {
+  margin: 2px 0 0;
+  font-size: var(--u-font-size-assist-default);
+  line-height: 1.4;
+  color: var(--u-text-color-second);
+}
+
+.ai-workspace-switch-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+.ai-workspace-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.ai-workspace-status {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  height: 100%;
+  padding: 24px;
 }
 
-.ai-dialog-ops {
+.ai-workspace-retry {
   margin-top: 16px;
 }
 </style>
