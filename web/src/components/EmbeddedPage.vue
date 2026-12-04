@@ -32,11 +32,14 @@ provide(EMBEDDED_PAGE_KEY, { actionsTarget: `#${actionsId}` })
 
 <style scoped>
 .embedded-page {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 14px;
   width: 100%;
   min-width: 0;
+  box-sizing: border-box;
+  padding: 0 var(--u-gap-default) var(--u-gap-default);
 }
 
 .embedded-page-head {

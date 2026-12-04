@@ -14,8 +14,8 @@ import {
 } from '@veltra/desktop'
 import { UserGroup } from '@veltra/icons/normal'
 import { onMounted, shallowRef } from 'vue'
-import { useRouter } from 'vue-router'
 
+import { useAppNavigate } from '../app-navigation'
 import EmptyState from '../components/EmptyState.vue'
 import ListSurface from '../components/ListSurface.vue'
 import SubscriptionEditorDialog from '../components/SubscriptionEditorDialog.vue'
@@ -36,8 +36,8 @@ import { formatBytes, formatDateTime } from '../utils/format'
 
 // ---------- 列表 ----------
 
-const router = useRouter()
 const pageActionsTarget = usePageActionsTarget()
+const appNavigate = useAppNavigate()
 const users = shallowRef<SubscriptionToken[]>([])
 const loading = shallowRef(true)
 const actingID = shallowRef(0)
@@ -205,7 +205,7 @@ onMounted(refresh)
 <template>
   <Teleport defer :to="pageActionsTarget">
     <!-- 发布地址 / IPv6 入口是全局设置，收进设置页；这里留入口保证可发现性 -->
-    <u-button @click="router.push({ name: 'settings', query: { tab: 'publish' } })">发布设置</u-button>
+    <u-button @click="appNavigate({ name: 'settings', query: { tab: 'publish' } })">发布设置</u-button>
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
     <u-button v-if="users.length" type="primary" @click="openEditor(null)">新建订阅用户</u-button>
   </Teleport>

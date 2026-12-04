@@ -14,8 +14,8 @@ import {
 } from '@veltra/desktop'
 import { ChartPie } from '@veltra/icons/normal'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
 
+import { useAppNavigate } from '../app-navigation'
 import { fetchKernelStatus } from '../api/kernel'
 import type { KernelStatus } from '../api/kernel'
 import {
@@ -42,7 +42,7 @@ import { useChartPalette, withAlpha } from '../utils/chart-theme'
 import type { ChartPalette } from '../utils/chart-theme'
 import { formatBytes, formatUptime } from '../utils/format'
 
-const router = useRouter()
+const appNavigate = useAppNavigate()
 const palette = useChartPalette()
 
 // ---------- 内核状态（只读） ----------
@@ -913,7 +913,7 @@ function formatRate(n: number): string {
                 description="创建订阅用户并勾选入站后，这里按用户累计上传与下载，节点明细可展开查看"
                 cta-text="前往订阅用户页"
                 cta-plain
-                @cta="router.push({ name: 'subscription' })"
+                @cta="appNavigate({ name: 'subscription' })"
               />
             </template>
           </u-table>
@@ -952,6 +952,7 @@ function formatRate(n: number): string {
 
 /* 布局取全局 card-header-row，这里只补本页的宽松间距与标题说明 */
 .card-header-row {
+  flex-wrap: wrap;
   gap: var(--u-gap-large);
 }
 
@@ -1355,6 +1356,40 @@ function formatRate(n: number): string {
 
   .node-row .is-right {
     text-align: left;
+  }
+}
+
+/* 嵌入 AI 右侧面板时按容器宽度收窄：视口可能很宽，media query 不反映面板实际宽度 */
+@container (max-width: 900px) {
+  .top-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .top-grid > .dash-card:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container (max-width: 560px) {
+  .top-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .top-grid > .dash-card:first-child {
+    grid-column: auto;
+  }
+
+  .kpi-strip,
+  .kpi-strip--compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rate-head {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -18,11 +18,13 @@ import {
 import { UScroll } from '@veltra/desktop'
 import type { ScrollExposed, ScrollPosition } from '@veltra/desktop'
 import type { Component } from 'vue'
-import { computed, nextTick, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, provide, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import type { RouteLocationRaw } from 'vue-router'
 
 import AiWorkspace from './AiWorkspace.vue'
 import ThemeDrawer from './ThemeDrawer.vue'
+import { APP_NAVIGATE_KEY } from '../app-navigation'
 import { confirmAction } from '../confirm-action'
 import { useAuthStore } from '../stores/auth'
 
@@ -152,6 +154,14 @@ function exitAiMode(): void {
   aiMode.value = false
   localStorage.setItem(AI_MODE_STORAGE_KEY, '0')
 }
+
+/** 跨页入口（含 AI 右侧面板里的嵌入页面）：AI 模式先切回经典，再导航到目标页 */
+function appNavigate(to: RouteLocationRaw): void {
+  if (aiMode.value) exitAiMode()
+  void router.push(to)
+}
+
+provide(APP_NAVIGATE_KEY, appNavigate)
 
 async function handleLogout(): Promise<void> {
   if (loggingOut.value) return

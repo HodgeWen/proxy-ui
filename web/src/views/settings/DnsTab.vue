@@ -530,6 +530,7 @@ onMounted(loadDNS)
 /* 预设行：下拉选预设 + 应用按钮 */
 .preset-line {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

@@ -25,10 +25,10 @@ import type { FormExposed } from '@veltra/desktop'
 import type { Component, PropType } from 'vue'
 import { copy, o } from '@cat-kit/core'
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useTemplateRef } from 'vue'
-import { useRouter } from 'vue-router'
 
 import DialogFooter from './DialogFooter.vue'
 import FormGroupCard from './FormGroupCard.vue'
+import { useAppNavigate } from '../app-navigation'
 import { dialogStyle } from '../dialog-style'
 import {
   LISTEN_OPTIONS,
@@ -46,7 +46,7 @@ import {
 import type { FieldDef, FieldType, ProtocolDef } from '../inbound-schema'
 
 const emit = defineEmits<{ saved: [inbound: Inbound] }>()
-const router = useRouter()
+const appNavigate = useAppNavigate()
 
 /** 控件类型映射 */
 const CONTROLS: Record<FieldType, Component> = {
@@ -248,7 +248,7 @@ onBeforeUnmount(() => clearTimeout(tlsHighlightTimer))
 /** 前往证书页：关闭当前弹框并跳转（证书上传 / 一键自签都在证书页完成） */
 function goCerts(): void {
   visible.value = false
-  void router.push('/certs')
+  appNavigate('/certs')
 }
 
 async function handleSave(): Promise<void> {
