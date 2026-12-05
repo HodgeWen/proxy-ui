@@ -2,7 +2,7 @@
      链接、复制按钮与对应二维码；停用/到期/超额时在顶部提示链接当前不可用 -->
 <script setup lang="ts">
 import { qrcode } from 'etiket/qr'
-import { UAlert, UButton, UDialog, UTabs } from '@veltra/desktop'
+import { UAlert, UButton, UDialog, UTabsHorizontal } from '@veltra/desktop'
 import type { TabItem } from '@veltra/desktop'
 import { computed, shallowRef, watch } from 'vue'
 
@@ -48,9 +48,13 @@ watch(visible, (open) => {
   if (open) activeFormat.value = 'auto'
 })
 
+const activeTab = computed(
+  () => formats.value.find((f) => f.key === activeFormat.value) ?? formats.value[0] ?? null,
+)
+
 /** 当前 tab 的二维码 SVG（etiket 生成，内容为面板自身链接，可信） */
 const qrSVG = computed(() => {
-  const link = formats.value.find((f) => f.key === activeFormat.value)?.link
+  const link = activeTab.value?.link
   return link ? qrcode(link, { size: 200, margin: 2 }) : ''
 })
 
@@ -81,20 +85,20 @@ const blockedReasons = computed(() => {
         show-icon
       />
 
-      <u-tabs v-model="activeFormat" :items="tabs">
-        <template v-for="fmt in formats" :key="fmt.key" #[fmt.key]>
-          <div class="link-head">
-            <code class="link-value">{{ fmt.link }}</code>
-            <u-button size="small" text type="primary" @click="copyText(fmt.link)">复制</u-button>
-          </div>
-          <div class="qr">
-            <!-- etiket 生成的订阅二维码 SVG（内容为面板自身链接，可信），当前 tab 才渲染 -->
-            <!-- eslint-disable-next-line vue/no-v-html -->
-            <div class="qr-svg" v-html="fmt.key === activeFormat ? qrSVG : ''"></div>
-            <p class="qr-tip">{{ fmt.tip }}</p>
-          </div>
-        </template>
-      </u-tabs>
+      <!-- 只需要标签栏：用 UTabs 的轻量版，内容区自己固定高度，避免组件自动包一层滚动容器 -->
+      <u-tabs-horizontal v-model="activeFormat" :items="tabs" class="format-tabs" />
+      <div v-if="activeTab" class="tab-panel">
+        <div class="link-head">
+          <code class="link-value">{{ activeTab.link }}</code>
+          <u-button size="small" text type="primary" @click="copyText(activeTab.link)">复制</u-button>
+        </div>
+        <div class="qr">
+          <!-- etiket 生成的订阅二维码 SVG（内容为面板自身链接，可信） -->
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <div class="qr-svg" v-html="qrSVG"></div>
+          <p class="qr-tip">{{ activeTab.tip }}</p>
+        </div>
+      </div>
     </template>
 
     <template #footer="{ close }">
@@ -106,6 +110,19 @@ const blockedReasons = computed(() => {
 <style scoped>
 .blocked {
   margin-bottom: 14px;
+}
+
+.format-tabs {
+  margin-bottom: 14px;
+}
+
+/* 固定内容区高度：各格式提示文案长度不同，切换 tab 时弹框高度不跳动，
+   内容也不放入滚动容器（二维码固定 200px，留出链接行与间距）。 */
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 280px;
 }
 
 .link-head {
@@ -128,8 +145,9 @@ const blockedReasons = computed(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  flex: 1;
   gap: 16px;
-  margin-top: 14px;
+  min-height: 0;
 }
 
 .qr-svg {
