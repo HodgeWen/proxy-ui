@@ -117,6 +117,7 @@ defineProps<{
   --u-table-stripe-bg: transparent;
   --u-table-header-bg: transparent;
   --u-table-hover-bg: rgba(var(--u-color-primary-rgb), 0.055);
+  --u-table-fixed-hover-bg: color-mix(in srgb, var(--u-color-primary) 5.5%, var(--u-bg-color-top));
   border: 0;
   border-radius: 0;
   background-color: transparent;
@@ -159,7 +160,9 @@ defineProps<{
   white-space: nowrap;
 }
 
-/* 固定列必须自带不透明表面色：否则横向滚动时下方单元格会直接透视 */
+/* 固定列必须自带不透明表面色：否则横向滚动时下方单元格会直接透视。
+   叠色一律预混进 background-color，不用 background-image 叠层——库给单元格的过渡只作用于
+   background-color，走 background-image 会让固定列的高亮瞬间切换，与普通列的淡入不同步 */
 .list-surface__body :deep(.u-table__cell.is-fixed-left),
 .list-surface__body :deep(.u-table__cell.is-fixed-right) {
   background-color: var(--u-bg-color-top);
@@ -168,16 +171,11 @@ defineProps<{
 .list-surface__body :deep(.u-table__head .u-table__cell.is-fixed-left),
 .list-surface__body :deep(.u-table__head .u-table__cell.is-fixed-right) {
   padding-inline: 8px;
-  background-color: var(--u-bg-color-top);
-  background-image: linear-gradient(
-    rgba(var(--u-text-color-title-rgb), 0.025),
-    rgba(var(--u-text-color-title-rgb), 0.025)
-  );
+  background-color: color-mix(in srgb, var(--u-text-color-title) 2.5%, var(--u-bg-color-top));
 }
 
 .list-surface__body :deep(.u-table__row:hover > .u-table__cell.is-fixed-left),
 .list-surface__body :deep(.u-table__row:hover > .u-table__cell.is-fixed-right) {
-  background-color: var(--u-bg-color-top);
-  background-image: linear-gradient(var(--u-table-hover-bg), var(--u-table-hover-bg));
+  background-color: var(--u-table-fixed-hover-bg);
 }
 </style>
