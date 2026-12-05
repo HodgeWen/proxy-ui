@@ -817,6 +817,53 @@ function formatRate(n: number): string {
   min-width: 0;
 }
 
+/* 卡片入场：按阅读顺序逐卡错峰轻抬；路由切回仪表盘重新挂载时会再次播放 */
+.dash-card {
+  animation: dash-card-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.top-grid > .dash-card:nth-child(1) {
+  animation-delay: 0ms;
+}
+
+.top-grid > .dash-card:nth-child(2) {
+  animation-delay: 60ms;
+}
+
+.top-grid > .dash-card:nth-child(3) {
+  animation-delay: 120ms;
+}
+
+.dashboard > .dash-card {
+  animation-delay: 180ms;
+}
+
+.charts-grid > .dash-card:nth-child(1) {
+  animation-delay: 240ms;
+}
+
+.charts-grid > .dash-card:nth-child(2) {
+  animation-delay: 300ms;
+}
+
+@keyframes dash-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-card {
+    animation: none;
+  }
+}
+
 /* 布局取全局 card-header-row，这里只补本页的宽松间距与标题说明 */
 .card-header-row {
   flex-wrap: wrap;

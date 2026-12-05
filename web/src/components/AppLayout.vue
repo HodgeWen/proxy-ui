@@ -19,7 +19,7 @@ import {
 import { UScroll } from '@veltra/desktop'
 import type { ScrollExposed, ScrollPosition } from '@veltra/desktop'
 import type { Component } from 'vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
 
@@ -112,16 +112,16 @@ onMounted(() => {
 
 onBeforeUnmount(() => window.removeEventListener('resize', handleResize))
 
-// 切换页面时重置收起进度并回到顶部，避免继承上一页的滚动位置
+// 切换页面时先复位页头收起态；滚动归零放到新页入场前，避免旧页在淡出过程中先跳回顶部
 watch(
   () => route.fullPath,
-  async () => {
-    setHeadProgress(0)
-    await nextTick()
-    scrollView.value?.scrollTo({ y: 0 })
-    measureStuckLine()
-  },
+  () => setHeadProgress(0),
 )
+
+function handlePageBeforeEnter(): void {
+  scrollView.value?.scrollTo({ y: 0 })
+  measureStuckLine()
+}
 
 // ---------- AI 模式与导航坞动作 ----------
 
@@ -200,7 +200,14 @@ async function handleLogout(): Promise<void> {
         </div>
       </header>
       <div class="app-inner">
-        <router-view />
+        <!-- 路由页切换：包一层固定容器，页面可以是多根节点（Teleport + 内容），进出场动画不依赖单根 -->
+        <router-view v-slot="{ Component, route: currentRoute }">
+          <transition name="page" mode="out-in" appear @before-enter="handlePageBeforeEnter">
+            <div :key="currentRoute.path" class="app-page">
+              <component :is="Component" />
+            </div>
+          </transition>
+        </router-view>
       </div>
     </u-scroll>
 
@@ -294,6 +301,41 @@ async function handleLogout(): Promise<void> {
   max-width: 1560px;
   margin: 0 auto;
   padding: 0 clamp(18px, 3vw, 44px) 140px;
+}
+
+/* ---------- 路由页切换：离场快速让位，入场轻抬淡入（out-in 避免新旧页面叠排） ---------- */
+.page-leave-active {
+  transition:
+    opacity 120ms ease-in,
+    transform 120ms ease-in;
+}
+
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.page-enter-active {
+  transition:
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-leave-active,
+  .page-enter-active {
+    transition-duration: 1ms;
+  }
+
+  .page-leave-to,
+  .page-enter-from {
+    transform: none;
+  }
 }
 
 /* ---------- 页头：滚动内容里的全宽 sticky 横幅，内部对齐容器与内容区同宽 ---------- */
