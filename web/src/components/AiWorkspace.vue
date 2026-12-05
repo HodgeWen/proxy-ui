@@ -4,7 +4,7 @@
 <script setup lang="ts">
 import type { ChatTool, OpenAITransport } from '@veltra/ai'
 import { UButton, message, vLoading } from '@veltra/desktop'
-import { AiChat, Monitor, TriangleAlert } from '@veltra/icons/normal'
+import { AiChat, TriangleAlert } from '@veltra/icons/normal'
 import type { Component } from 'vue'
 import { onMounted, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
@@ -123,10 +123,6 @@ function retry(): void {
           <p class="ai-workspace-subtitle">以对话查看与修改面板配置</p>
         </div>
       </div>
-      <u-button plain @click="emit('switch-classic')">
-        <Monitor class="ai-workspace-switch-icon" />
-        切换经典模式
-      </u-button>
     </header>
 
     <!-- 未就绪三态（加载中/加载失败/无可用供应商）与对话本体占满剩余工作区 -->
@@ -237,13 +233,6 @@ function retry(): void {
   font-size: var(--u-font-size-assist-default);
   line-height: 1.4;
   color: var(--u-text-color-second);
-}
-
-.ai-workspace-switch-icon {
-  width: 14px;
-  height: 14px;
-  margin-right: 5px;
-  vertical-align: -2px;
 }
 
 .ai-workspace-body {

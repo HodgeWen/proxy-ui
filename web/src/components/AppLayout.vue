@@ -1,7 +1,8 @@
 <!-- 应用布局：去掉传统侧栏与顶栏，整页即内容画布。
-     导航收进底部居中的悬浮导航坞（品牌 / 页面 / AI·主题·退出），页面标题与副标题作为内容页头，
+     导航收进底部居中的悬浮导航坞（页面 / 主题·退出），页面标题与副标题作为内容页头，
      各视图通过 Teleport 把页级操作投进 #page-actions。颜色/圆角/阴影全部走 --u-* 主题令牌。
-     AI 模式用全屏工作台覆盖经典布局并隐藏 Dock，首次进入才挂载工作台、之后保持挂载以保留对话 -->
+     AI 模式由右下角独立浮动按钮双向切换，用全屏工作台覆盖经典布局并隐藏 Dock；
+     首次进入才挂载工作台、之后保持挂载以保留对话 -->
 <script setup lang="ts">
 import {
   AiChat,
@@ -23,7 +24,7 @@ import { useRoute, useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
 
 import AiWorkspace from './AiWorkspace.vue'
-import ThemeDrawer from './ThemeDrawer.vue'
+import ThemePicker from './ThemePicker.vue'
 import { APP_NAVIGATE_KEY } from '../app-navigation'
 import { confirmAction } from '../confirm-action'
 import { useAuthStore } from '../stores/auth'
@@ -129,7 +130,6 @@ const AI_MODE_STORAGE_KEY = 'proxy-ui-ai-mode'
 const aiMode = shallowRef(localStorage.getItem(AI_MODE_STORAGE_KEY) === '1')
 /** 工作台首次进入才挂载，之后只用 v-show 切换，保住同一页面会话内的对话与工具卡片 */
 const aiWorkspaceMounted = shallowRef(aiMode.value)
-const themeVisible = shallowRef(false)
 const loggingOut = shallowRef(false)
 
 function enterAiMode(): void {
@@ -141,6 +141,12 @@ function enterAiMode(): void {
 function exitAiMode(): void {
   aiMode.value = false
   localStorage.setItem(AI_MODE_STORAGE_KEY, '0')
+}
+
+/** 右下角浮动按钮：经典布局 ⇄ AI 工作台双向切换 */
+function toggleAiMode(): void {
+  if (aiMode.value) exitAiMode()
+  else enterAiMode()
 }
 
 /** 跨页入口（含 AI 右侧面板里的嵌入页面）：AI 模式先切回经典，再导航到目标页 */
@@ -217,12 +223,11 @@ async function handleLogout(): Promise<void> {
 
       <span class="app-dock-sep" aria-hidden="true" />
 
-      <button class="app-dock-tool" type="button" title="AI 模式" aria-label="进入 AI 工作台" @click="enterAiMode">
-        <AiChat class="app-dock-tool-icon" />
-      </button>
-      <button class="app-dock-tool" type="button" title="主题" aria-label="打开主题设置" @click="themeVisible = true">
-        <FontColor class="app-dock-tool-icon" />
-      </button>
+      <ThemePicker>
+        <button class="app-dock-tool" type="button" title="主题" aria-label="切换主题">
+          <FontColor class="app-dock-tool-icon" />
+        </button>
+      </ThemePicker>
       <button
         class="app-dock-tool app-dock-tool--danger"
         type="button"
@@ -235,8 +240,22 @@ async function handleLogout(): Promise<void> {
       </button>
     </nav>
 
+    <!-- AI 独立浮动按钮：不占导航坞，经典布局与 AI 工作台之间双向切换；AI 模式下 Dock 隐藏，它仍然常显 -->
+    <button
+      class="app-ai-fab"
+      :class="{ 'is-active': aiMode }"
+      type="button"
+      data-nav-variant="light"
+      :title="aiMode ? '切换经典模式' : 'AI 模式'"
+      :aria-label="aiMode ? '切换经典模式' : '进入 AI 工作台'"
+      :aria-pressed="aiMode"
+      @click="toggleAiMode"
+    >
+      <Monitor v-if="aiMode" class="app-ai-fab-icon" />
+      <AiChat v-else class="app-ai-fab-icon" />
+    </button>
+
     <AiWorkspace v-if="aiWorkspaceMounted" v-show="aiMode" @switch-classic="exitAiMode" />
-    <ThemeDrawer v-model="themeVisible" />
   </div>
 </template>
 
@@ -512,16 +531,76 @@ async function handleLogout(): Promise<void> {
   height: 16px;
 }
 
+/* ---------- AI 浮动按钮：独立于导航坞，经典布局 ⇄ AI 工作台 ---------- */
+
+.app-ai-fab {
+  position: fixed;
+  right: clamp(14px, 2.2vw, 28px);
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 70;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  color: var(--u-color-on-primary);
+  background-color: var(--u-color-primary);
+  background-image: radial-gradient(120% 120% at 22% 0%, rgba(255, 255, 255, 0.3), transparent 60%);
+  background-repeat: no-repeat;
+  border: 1px solid rgba(var(--u-color-primary-rgb), 0.5);
+  border-radius: 50%;
+  box-shadow:
+    0 18px 40px -18px rgba(var(--u-color-primary-rgb), 0.7),
+    0 2px 8px rgba(var(--u-text-color-title-rgb), 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  transition:
+    transform 0.16s ease,
+    color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.app-ai-fab:hover {
+  transform: translateY(-2px);
+}
+
+/* AI 模式下退回导航坞同款玻璃表面，表示「点它回到经典布局」 */
+.app-ai-fab.is-active {
+  color: var(--u-nav-color);
+  background-color: var(--u-nav-bg-surface);
+  background-image: var(--u-nav-surface-overlay);
+  border-color: var(--u-nav-surface-hairline);
+  box-shadow:
+    0 26px 60px -28px rgba(var(--u-text-color-title-rgb), 0.5),
+    0 2px 10px rgba(var(--u-text-color-title-rgb), 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: var(--u-bg-filter);
+  backdrop-filter: var(--u-bg-filter);
+}
+
+.app-ai-fab-icon {
+  width: 22px;
+  height: 22px;
+}
+
 .app-dock-item:focus-visible,
-.app-dock-tool:focus-visible {
+.app-dock-tool:focus-visible,
+.app-ai-fab:focus-visible {
   outline: 2px solid var(--u-color-primary);
   outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .app-dock-item,
-  .app-dock-tool {
+  .app-dock-tool,
+  .app-ai-fab {
     transition: none;
+  }
+
+  .app-ai-fab:hover {
+    transform: none;
   }
 }
 
@@ -593,6 +672,11 @@ async function handleLogout(): Promise<void> {
     flex-shrink: 0;
   }
 
+  /* 导航坞贴满两侧时，浮动按钮上移到坞上方，避免互相遮挡 */
+  .app-ai-fab {
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+  }
+
   .app-page-head {
     --head-pad-stuck: 8px;
     --head-title-size-stuck: 15px;
@@ -605,7 +689,8 @@ async function handleLogout(): Promise<void> {
 
 /* 无毛玻璃能力 / 用户减少透明度：导航坞与吸顶页头退回实色 */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .app-dock {
+  .app-dock,
+  .app-ai-fab.is-active {
     background-color: var(--u-nav-bg-color);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -620,7 +705,8 @@ async function handleLogout(): Promise<void> {
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .app-dock {
+  .app-dock,
+  .app-ai-fab.is-active {
     background-color: var(--u-nav-bg-color);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
