@@ -3,10 +3,14 @@
 name: CI
 
 on:
-  # 只跑分支推送；tag 由 release.yml 校验，避免发版时同一提交重复跑一遍 CI
+  # 只跑分支推送；tag 由 release.yml 校验
   push:
     branches: ["**"]
   pull_request:
+
+# 发版时脚本先推 main 再推 tag，同一个 chore(release) 提交会被 CI 和 Release 各跑一遍。
+# Release 工作流已经对该提交跑全量测试与双平台编译，这里跳过发版提交，并避免取消上一个提交未完成的 CI。
+# 不用提交信息里的 [skip ci]：发版提交不应依赖这种全局跳过标记。
 
 # 同一分支/PR 的新推送取消旧任务，节省额度
 concurrency:
@@ -19,6 +23,7 @@ permissions:
 jobs:
   web:
     name: 前端构建
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -37,6 +42,7 @@ jobs:
 
   backend:
     name: Go 测试
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
