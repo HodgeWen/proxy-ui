@@ -49,6 +49,12 @@ body[style*='overflow:hidden'] {
   overflow: clip;
 }
 
+/* 最大化时库用 !important 把宽度写成 100vw，但 dialogStyle() 的内联 max-width 仍会压住宽度，
+   导致左右留缝；这里在同一状态下解除，保证真正铺满。 */
+.u-dialog.dialog-maximize-enter-to {
+  max-width: none !important;
+}
+
 /* 入场类会把滤镜写成 none，结束后部分引擎不会把变量滤镜画回来。动画期间保持主题滤镜。 */
 @media (prefers-reduced-transparency: no-preference) {
   .u-dialog.u-dialog.fade-scale-enter-active,
