@@ -32,7 +32,6 @@ import {
 import type { SubscriptionToken } from '../api/subscription'
 import { confirmAction } from '../confirm-action'
 import { usePageActionsTarget } from '../embedded-page'
-import { protocolDef } from '../inbound-schema'
 import { formatBytes, formatDateTime } from '../utils/format'
 
 // ---------- 列表 ----------
@@ -52,7 +51,6 @@ const columns = defineTableColumns([
   { key: 'name', name: '名称', minWidth: 140 },
   { key: 'status', name: '状态', width: 96, align: 'center' },
   { key: 'usage', name: '用量', minWidth: 200 },
-  { key: 'nodes', name: '节点', minWidth: 200 },
   { key: 'expiresAt', name: '到期时间', minWidth: 150 },
   { key: 'lastUsedAt', name: '最近使用', minWidth: 150 },
   // 订阅链接与配置预览是订阅用户专属动作，单独成列（单行排布）；通用操作列固定在右侧
@@ -92,23 +90,6 @@ function statusOf(user: SubscriptionToken): { label: string; type: 'info' | 'war
 function usagePercent(user: SubscriptionToken): number {
   if (!user.trafficLimitBytes) return 0
   return Math.min(100, Math.round((user.usedBytes / user.trafficLimitBytes) * 100))
-}
-
-/** 节点概况：数量 + 去重后的协议名 */
-function nodeSummary(user: SubscriptionToken): string {
-  const protocols = [...new Set(user.nodes.map((n) => protocolShortName(n.protocol)))]
-  return `${user.nodes.length} 个 · ${protocols.join('、')}`
-}
-
-function protocolName(protocol: string): string {
-  return protocolDef(protocol)?.name ?? protocol
-}
-
-/** 协议族短名：节点列放不下「VLESS + Reality」「TUIC v5」「Shadowsocks-2022」，只留协议族 */
-function protocolShortName(protocol: string): string {
-  return protocolName(protocol)
-    .replace(/-\d[\w.]*$/, '')
-    .split(' ')[0]
 }
 
 // ---------- 订阅链接弹窗 ----------
@@ -263,10 +244,6 @@ onMounted(refresh)
             :type="rowData.overQuota ? 'danger' : 'primary'"
           />
         </div>
-      </template>
-      <template #column:nodes="{ rowData }">
-        <span v-if="rowData.nodes.length">{{ nodeSummary(rowData as SubscriptionToken) }}</span>
-        <span v-else class="cell-dim">未勾选入站</span>
       </template>
       <template #column:expiresAt="{ rowData }">
         {{ rowData.expiresAt ? formatDateTime(rowData.expiresAt) : '永久' }}
