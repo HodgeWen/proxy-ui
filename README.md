@@ -34,7 +34,27 @@
 
 ## 快速开始
 
-### 下载
+### 一键安装（Linux / systemd）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo bash
+```
+
+自动下载最新版 `linux/amd64` 二进制，校验 SHA256 后安装、启动并设置开机自启；升级时重新执行同一条命令。
+
+默认监听 `:8080`，数据目录 `/var/lib/proxy-ui`，可用环境变量覆盖：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo PORT=9000 DATA_DIR=/srv/proxy-ui bash
+```
+
+卸载（默认保留数据目录，`PURGE_DATA=1` 时一并删除）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo bash -s uninstall
+```
+
+### 手动安装
 
 从 [GitHub Releases](https://github.com/HodgeWen/proxy-ui/releases) 下载对应平台的单文件产物：
 
@@ -46,22 +66,14 @@ curl -LO https://github.com/HodgeWen/proxy-ui/releases/latest/download/proxy-ui-
 curl -LO https://github.com/HodgeWen/proxy-ui/releases/latest/download/proxy-ui-darwin-arm64
 ```
 
-### 安装（Linux / systemd）
+Linux 下把二进制交给安装脚本（仓库 `scripts/` 目录）注册为服务：
 
 ```bash
 chmod +x proxy-ui-linux-amd64
-sudo ./scripts/install.sh install ./proxy-ui-linux-amd64   # 安装、启动并设置开机自启
-sudo ./scripts/install.sh status                           # 查看服务状态
-sudo ./scripts/install.sh uninstall                        # 卸载（默认保留数据目录）
+sudo ./scripts/install.sh install ./proxy-ui-linux-amd64
+sudo ./scripts/install.sh status
+sudo ./scripts/install.sh uninstall   # 卸载（默认保留数据目录）
 ```
-
-`install.sh` 在仓库的 `scripts/` 目录；只下载了二进制的，先取这个脚本或直接克隆仓库。默认监听 `:8080`，数据目录 `/var/lib/proxy-ui`，可用环境变量覆盖：
-
-```bash
-PORT=9000 DATA_DIR=/srv/proxy-ui sudo -E ./scripts/install.sh install ./proxy-ui-linux-amd64
-```
-
-升级时重新执行 `install` 即可，服务会自动重启加载新二进制。
 
 手动运行（macOS / 临时调试）：
 

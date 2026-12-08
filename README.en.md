@@ -34,7 +34,27 @@
 
 ## Quick start
 
-### Download
+### One-command install (Linux / systemd)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo bash
+```
+
+Downloads the latest `linux/amd64` binary, verifies its SHA256, then installs it, starts the service and enables it at boot. Run the same command again to upgrade.
+
+It listens on `:8080` with data in `/var/lib/proxy-ui` by default. Override with environment variables:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo PORT=9000 DATA_DIR=/srv/proxy-ui bash
+```
+
+To uninstall (keeps data by default; set `PURGE_DATA=1` to remove it as well):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo bash -s uninstall
+```
+
+### Manual install
 
 Grab the single-file binary for your platform from [GitHub Releases](https://github.com/HodgeWen/proxy-ui/releases):
 
@@ -46,22 +66,14 @@ curl -LO https://github.com/HodgeWen/proxy-ui/releases/latest/download/proxy-ui-
 curl -LO https://github.com/HodgeWen/proxy-ui/releases/latest/download/proxy-ui-darwin-arm64
 ```
 
-### Install on Linux (systemd)
+On Linux, hand the binary to the install script (under `scripts/` in this repository) to register it as a service:
 
 ```bash
 chmod +x proxy-ui-linux-amd64
-sudo ./scripts/install.sh install ./proxy-ui-linux-amd64   # install, start and enable at boot
-sudo ./scripts/install.sh status                           # service status
-sudo ./scripts/install.sh uninstall                        # uninstall (keeps data by default)
+sudo ./scripts/install.sh install ./proxy-ui-linux-amd64
+sudo ./scripts/install.sh status
+sudo ./scripts/install.sh uninstall   # uninstall (keeps data by default)
 ```
-
-`install.sh` lives in the repository under `scripts/`; download that script or clone the repo if you only grabbed the binary. It listens on `:8080` with data in `/var/lib/proxy-ui` by default. Override with environment variables:
-
-```bash
-PORT=9000 DATA_DIR=/srv/proxy-ui sudo -E ./scripts/install.sh install ./proxy-ui-linux-amd64
-```
-
-To upgrade, run `install` again with the new binary; the service restarts onto it automatically.
 
 Run manually (macOS / temporary debugging):
 

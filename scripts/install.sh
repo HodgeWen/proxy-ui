@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# proxy-ui linux systemd 安装脚本：安装/升级二进制并注册开机自启服务，支持卸载与状态查看。
+# proxy-ui 一键安装脚本：Linux systemd 环境下安装/升级二进制并注册开机自启服务，支持卸载与状态查看。
 #
 # 用法：
-#   sudo ./scripts/install.sh install [二进制路径]   # 默认取脚本同目录下的 proxy-ui-linux-amd64
-#   sudo ./scripts/install.sh status
-#   sudo ./scripts/install.sh uninstall              # 默认保留数据目录；PURGE_DATA=1 时一并删除
+#   curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo bash
+#     不传二进制路径：自动下载最新版 release（linux/amd64）并校验 SHA256SUMS
+#   sudo ./scripts/install.sh install [二进制路径]   # 传了路径则安装本地二进制
+#   sudo ./scripts/install.sh status / uninstall     # 卸载默认保留数据目录，PURGE_DATA=1 时一并删除
+#   管道写法带参数需加 -s：curl -fsSL <同上地址> | sudo bash -s uninstall
 #
 # 可用环境变量覆盖默认值：
 #   PORT      监听端口（默认 8080）
@@ -16,6 +18,7 @@ SERVICE_NAME=proxy-ui
 INSTALL_BIN=/usr/local/bin/proxy-ui
 DEFAULT_DATA_DIR=/var/lib/proxy-ui
 UNIT_FILE=/etc/systemd/system/${SERVICE_NAME}.service
+RELEASE_URL=https://github.com/HodgeWen/proxy-ui/releases/latest/download
 DATA_DIR=${DATA_DIR:-${DEFAULT_DATA_DIR}}
 PORT=${PORT:-8080}
 
@@ -25,7 +28,7 @@ die() {
 }
 
 require_root() {
-    [ "$(id -u)" -eq 0 ] || die "请以 root 运行（sudo $0 $*）"
+    [ "$(id -u)" -eq 0 ] || die "请以 root 运行（需要 sudo）"
 }
 
 require_systemd() {
@@ -52,10 +55,38 @@ WantedBy=multi-user.target
 EOF
 }
 
+# 下载最新版 release 二进制到 TMP_DIR，按 SHA256SUMS 校验后把文件路径输出到 stdout（进度信息走 stderr）
+download_latest() {
+    local asset=proxy-ui-linux-amd64 expected
+
+    command -v curl >/dev/null 2>&1 || die "未找到 curl，请先安装"
+    [ "$(uname -m)" = x86_64 ] || die "release 目前只发布 linux/amd64 二进制，不支持 $(uname -m)"
+
+    echo "下载 ${RELEASE_URL}/${asset}" >&2
+    curl -fsSL --retry 3 -o "${TMP_DIR}/${asset}" "${RELEASE_URL}/${asset}" \
+        || die "下载失败：${RELEASE_URL}/${asset}"
+    curl -fsSL --retry 3 -o "${TMP_DIR}/SHA256SUMS" "${RELEASE_URL}/SHA256SUMS" \
+        || die "下载失败：${RELEASE_URL}/SHA256SUMS"
+
+    expected=$(awk -v f="${asset}" '$2 == f {print $1}' "${TMP_DIR}/SHA256SUMS")
+    [ "$(sha256sum "${TMP_DIR}/${asset}" | cut -d ' ' -f1)" = "${expected}" ] \
+        || die "SHA256 校验失败：${asset}"
+    echo "SHA256 校验通过" >&2
+
+    echo "${TMP_DIR}/${asset}"
+}
+
 do_install() {
-    local bin=${1:-"$(dirname "$0")/proxy-ui-linux-amd64"}
-    [ -f "${bin}" ] || die "二进制不存在：${bin}（传入路径或先下载 release 产物）"
-    [ -x "${bin}" ] || die "二进制不可执行：${bin}"
+    local bin=${1:-}
+    if [ -n "${bin}" ]; then
+        [ -f "${bin}" ] || die "二进制不存在：${bin}（不传路径则自动下载最新版 release）"
+        [ -x "${bin}" ] || die "二进制不可执行：${bin}"
+    else
+        # 临时目录必须在当前 shell 创建并注册清理：download_latest 经命令替换在子 shell 里执行，trap 留不到脚本退出
+        TMP_DIR=$(mktemp -d)
+        trap 'rm -rf "${TMP_DIR}"' EXIT
+        bin=$(download_latest)
+    fi
 
     echo "安装二进制 ${bin} -> ${INSTALL_BIN}"
     install -m 0755 "${bin}" "${INSTALL_BIN}"
@@ -101,7 +132,7 @@ main() {
     shift || true
     case "${cmd}" in
     install)
-        require_root "$@"
+        require_root
         require_systemd
         do_install "$@"
         ;;
@@ -110,7 +141,7 @@ main() {
         do_status
         ;;
     uninstall)
-        require_root "$@"
+        require_root
         require_systemd
         do_uninstall
         ;;

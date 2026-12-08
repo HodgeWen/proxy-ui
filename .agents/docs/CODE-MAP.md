@@ -16,7 +16,7 @@ proxy-ui/
 │   ├── subscription/     # 订阅导出：按 token 取用户在各入站的身份→客户端节点（支持节点直连地址 `server_host` 回落请求 Host、可选 IPv6 入口双栈派生节点、中转覆盖与 Cloudflare CDN 开关处理）、策略组/规则映射（成员留空自动包含全部用户节点；显式指定成员时严格按成员下发：入站 / direct / 策略组）、sing-box 与 mihomo 双格式渲染（含 DNS 段、IPv6 支持与 rule-providers）、配额/到期拒绝、匿名端点、面板内预览（按订阅用户 ID，跳过校验）
 │   ├── update/           # 面板自身更新：GitHub Releases 版本查询、下载校验、二进制替换与同 PID 重启（内核不再走此模块）
 │   └── ai/               # AI 多供应商/多模型配置存取、上游 /models 拉取、@veltra/ai transport 元数据、按供应商 SSE 对话代理、面板工具注册表
-├── README.md             # 运行说明：一句话介绍、界面截图、下载、systemd、首次向导（一次性设置码）、架构、开发构建、许可证
+├── README.md             # 运行说明：一句话介绍、界面截图、一键安装（自动下载最新版）/ 手动安装、首次向导（一次性设置码）、架构、开发构建、许可证
 ├── CHANGELOG.md          # 发行变更日志（按版本记录面向使用者的变更）
 ├── Makefile              # dev/dev-api/dev-web/run/build/test/clean（已内置内核构建标签）
 ├── .github/workflows/
@@ -24,7 +24,7 @@ proxy-ui/
 │   └── release.yml       # 公开发版流水线：v* tag 触发测试、双平台编译（注入 main.Version）、SHA256SUMS 与 GitHub Release
 ├── scripts/
 │   ├── build.sh          # 一键构建：前端 + linux/amd64、darwin/arm64 交叉编译（禁 CGO，含内置内核标签）；产出 bin/checksums.txt，dirty 树默认拒绝（ALLOW_DIRTY=1 放行）
-│   ├── install.sh        # linux systemd 安装脚本
+│   ├── install.sh        # linux systemd 安装脚本：不传路径时自动下载最新版 release 二进制并校验 SHA256SUMS，可传本地二进制；支持 status / uninstall
 │   └── release.sh        # Go 应用公开发版入口脚本（检查、门禁、--dry-run、提交 CHANGELOG 并推送分支与附注 tag）
 └── web/                  # Vue3 SPA（独立 npm 包，bun + Vite）
     ├── dist/             # 前端构建产物（go:embed 嵌入）
