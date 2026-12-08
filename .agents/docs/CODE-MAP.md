@@ -16,7 +16,7 @@ proxy-ui/
 │   ├── subscription/     # 订阅导出：按 token 取用户在各入站的身份→客户端节点（支持节点直连地址 `server_host` 回落请求 Host、可选 IPv6 入口双栈派生节点、中转覆盖与 Cloudflare CDN 开关处理）、策略组/规则映射（成员留空自动包含全部用户节点；显式指定成员时严格按成员下发：入站 / direct / 策略组）、sing-box 与 mihomo 双格式渲染（含 DNS 段、IPv6 支持与 rule-providers）、配额/到期拒绝、匿名端点、面板内预览（按订阅用户 ID，跳过校验）
 │   ├── update/           # 面板自身更新：GitHub Releases 版本查询、下载校验、二进制替换与同 PID 重启（内核不再走此模块）
 │   └── ai/               # AI 多供应商/多模型配置存取、上游 /models 拉取、@veltra/ai transport 元数据、按供应商 SSE 对话代理、面板工具注册表
-├── README.md             # 运行说明：下载、systemd、反代 TLS、首次向导（一次性设置码）、订阅模型、DNS、BBR 手动开启、内核说明、面板更新
+├── README.md             # 运行说明：一句话介绍、界面截图、下载、systemd、首次向导（一次性设置码）、架构、开发构建、许可证
 ├── CHANGELOG.md          # 发行变更日志（按版本记录面向使用者的变更）
 ├── Makefile              # dev/dev-api/dev-web/run/build/test/clean（已内置内核构建标签）
 ├── .github/workflows/
