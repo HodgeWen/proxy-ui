@@ -130,4 +130,6 @@ make build   # 前端构建 + linux/amd64、darwin/arm64 交叉编译，产物�
 
 ## 许可证
 
-个人自用项目，未附开源许可证。
+[MIT](LICENSE) © 2026 HodgeWen
+
+面板源码以 MIT 许可发布；内嵌的 sing-box 内核为 [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.4/LICENSE) 许可，包含它的发行二进制整体按 GPL-3.0 分发。

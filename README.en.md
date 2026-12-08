@@ -130,4 +130,6 @@ Without `with_v2ray_api`, per-user traffic accounting disappears and quota enfor
 
 ## License
 
-Personal project; no open-source license is provided.
+[MIT](LICENSE) © 2026 HodgeWen
+
+The panel's own source code is released under MIT. The embedded sing-box kernel is licensed under [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.4/LICENSE), and the released binaries that include it are distributed under GPL-3.0 as a whole.
