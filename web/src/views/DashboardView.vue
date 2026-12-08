@@ -44,21 +44,35 @@ const inboundHealthTip =
   '握手失败、认证失败、异常断开与公网端口扫描都会被计入错误，用于反映入站连接健康度。'
 
 // ---------- 内核状态（只读） ----------
+// 状态只在保存配置或配额核对触发热应用时才变，不轮询：挂载和切回页面时各取一次，
+// 运行时长按取回时的秒数在本地走表
 
 const status = shallowRef<KernelStatus | null>(null)
+const statusFetchedAt = shallowRef(Date.now())
+const now = shallowRef(Date.now())
 const logVisible = shallowRef(false)
 
 async function refreshStatus() {
   try {
     status.value = await fetchKernelStatus()
+    statusFetchedAt.value = Date.now()
   } catch {
-    // 静默：下轮轮询重试
+    // 静默：切回页面时重试
   }
 }
 
+/** 内核运行时长：取回时的秒数加上本地经过的时间；未运行时原样返回 */
+const uptimeSeconds = computed(() => {
+  const current = status.value
+  if (!current?.running || current.uptimeSeconds === undefined) return current?.uptimeSeconds
+  return current.uptimeSeconds + Math.floor((now.value - statusFetchedAt.value) / 1000)
+})
+
 // ---------- 实时速率 + 60 秒曲线 ----------
 
-const REALTIME_SAMPLES = 60
+// 60 秒滑动窗口；后端采集周期是 1 秒，前端每 3 秒取一个点即可
+const REALTIME_INTERVAL_MS = 3000
+const REALTIME_SAMPLES = (60 * 1000) / REALTIME_INTERVAL_MS
 const realtime = shallowRef<RealtimeStats | null>(null)
 const rateSamples = shallowRef<{ up: number; down: number }[]>([])
 
@@ -522,12 +536,23 @@ function barOptions(
   }
 }
 
-// ---------- 轮询（页面不可见时跳过，省请求与渲染） ----------
+// ---------- 定时与可见性（页面不可见时跳过，省请求与渲染） ----------
 
-function whenVisible(fn: () => Promise<void>) {
+function whenVisible(fn: () => unknown) {
   return () => {
     if (!document.hidden) void fn()
   }
+}
+
+function tickClock() {
+  now.value = Date.now()
+}
+
+// 切回页面：走表同步到当前时刻，并补取一次内核状态
+function onVisibilityChange() {
+  if (document.hidden) return
+  tickClock()
+  void refreshStatus()
 }
 
 const timers: ReturnType<typeof setInterval>[] = []
@@ -539,9 +564,10 @@ onMounted(() => {
   void refreshTrafficCharts()
   void refreshInbound()
   void refreshInboundHealth()
+  document.addEventListener('visibilitychange', onVisibilityChange)
   timers.push(
-    setInterval(whenVisible(refreshStatus), 2000),
-    setInterval(whenVisible(refreshRealtime), 1000),
+    setInterval(whenVisible(tickClock), 1000),
+    setInterval(whenVisible(refreshRealtime), REALTIME_INTERVAL_MS),
     setInterval(whenVisible(refreshTraffic), 15000),
     setInterval(whenVisible(refreshTrafficCharts), 60000),
     setInterval(whenVisible(refreshInbound), 60000),
@@ -551,7 +577,10 @@ onMounted(() => {
 
 watch(inboundRange, () => void refreshInbound())
 
-onBeforeUnmount(() => timers.forEach(clearInterval))
+onBeforeUnmount(() => {
+  timers.forEach(clearInterval)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 
 // ---------- 格式化 ----------
 
@@ -569,40 +598,46 @@ function formatRate(n: number): string {
 
     <div class="dashboard-grid top-grid">
       <u-card class="dash-card">
-        <u-card-header>实时速率</u-card-header>
-        <u-card-content>
-          <div class="rate-head">
-            <div class="rate-metric">
-              <span class="stat-label">上传速率</span>
-              <span class="stat-value is-up">{{ realtime ? formatRate(realtime.up) : 'N/A' }}</span>
-            </div>
-            <div class="rate-metric">
-              <span class="stat-label">下载速率</span>
-              <span class="stat-value is-down">{{ realtime ? formatRate(realtime.down) : 'N/A' }}</span>
-            </div>
+        <u-card-header>
+          <div class="card-title-group">
+            <span>实时速率</span>
+            <span class="title-note">最近 60 秒采样</span>
           </div>
-          <ChartCanvas :config="sparklineConfig" :height="64" class="sparkline" />
-          <div class="hint">最近 60 秒采样</div>
+        </u-card-header>
+        <u-card-content class="fill-content">
+          <div class="rate-body">
+            <div class="rate-head">
+              <div class="rate-metric">
+                <span class="stat-label">上传速率</span>
+                <span class="stat-value is-up">{{ realtime ? formatRate(realtime.up) : 'N/A' }}</span>
+              </div>
+              <div class="rate-metric">
+                <span class="stat-label">下载速率</span>
+                <span class="stat-value is-down">{{ realtime ? formatRate(realtime.down) : 'N/A' }}</span>
+              </div>
+            </div>
+            <ChartCanvas :config="sparklineConfig" :height="64" class="sparkline" />
+          </div>
         </u-card-content>
       </u-card>
 
       <u-card class="dash-card">
         <u-card-header>用户统计</u-card-header>
-        <u-card-content>
+        <u-card-content class="fill-content">
           <div class="user-total">
             <strong>{{ userStats.total }}</strong>
             <span>位订阅用户</span>
           </div>
-          <div class="mini-stats">
-            <div class="mini-stat">
+          <div class="sub-stats">
+            <div>
               <span>停用</span>
               <strong>{{ userStats.revoked }}</strong>
             </div>
-            <div class="mini-stat">
+            <div>
               <span>到期</span>
               <strong>{{ userStats.expired }}</strong>
             </div>
-            <div class="mini-stat">
+            <div>
               <span>超额</span>
               <strong>{{ userStats.overQuota }}</strong>
             </div>
@@ -614,25 +649,15 @@ function formatRate(n: number): string {
         <u-card-header>
           <div class="card-header-row">
             <span>内核状态</span>
-            <u-button size="small" @click="logVisible = true">查看日志</u-button>
+            <u-button text type="primary" size="small" @click="logVisible = true">查看日志</u-button>
           </div>
         </u-card-header>
-        <u-card-content>
+        <u-card-content class="fill-content">
           <div class="kernel-head">
             <strong class="kernel-name">sing-box</strong>
             <u-tag :type="status ? (status.running ? 'success' : 'info') : 'info'">
               {{ status ? (status.running ? '运行中' : '已停止') : '加载中…' }}
             </u-tag>
-          </div>
-          <div class="kernel-meta-grid">
-            <div>
-              <span>版本</span>
-              <strong>v{{ status?.version || '-' }}</strong>
-            </div>
-            <div>
-              <span>运行时长</span>
-              <strong>{{ formatUptime(status?.uptimeSeconds) }}</strong>
-            </div>
           </div>
           <div
             v-if="status && !status.running && status.error"
@@ -640,6 +665,16 @@ function formatRate(n: number): string {
             :title="`启动失败：${status.error}。修正配置后重新保存任一配置，内核会自动重建。`"
           >
             启动失败：{{ status.error }}
+          </div>
+          <div class="sub-stats">
+            <div>
+              <span>版本</span>
+              <strong>{{ status?.version ? `v${status.version}` : '-' }}</strong>
+            </div>
+            <div>
+              <span>运行时长</span>
+              <strong>{{ formatUptime(uptimeSeconds) }}</strong>
+            </div>
           </div>
         </u-card-content>
       </u-card>
@@ -723,8 +758,8 @@ function formatRate(n: number): string {
     </u-card>
 
     <div class="dashboard-grid charts-grid">
-      <u-card class="dash-card dash-card--chart">
-        <u-card-header>
+      <u-card class="dash-card">
+        <u-card-header class="chart-header">
           <div class="card-header-row">
             <div class="card-title-group">
               <span>入站流量趋势</span>
@@ -733,7 +768,7 @@ function formatRate(n: number): string {
             <u-segment v-model="inboundRange" :items="inboundRangeItems" />
           </div>
         </u-card-header>
-        <u-card-content class="chart-card-content">
+        <u-card-content class="fill-content">
           <div class="kpi-strip kpi-strip--compact">
             <div class="kpi-item">
               <span>区间总量</span>
@@ -754,8 +789,8 @@ function formatRate(n: number): string {
         </u-card-content>
       </u-card>
 
-      <u-card class="dash-card dash-card--chart">
-        <u-card-header>
+      <u-card class="dash-card">
+        <u-card-header class="chart-header">
           <div class="card-header-row">
             <div class="card-title-group">
               <span>入站稳定性</span>
@@ -766,7 +801,7 @@ function formatRate(n: number): string {
             </div>
           </div>
         </u-card-header>
-        <u-card-content class="chart-card-content">
+        <u-card-content class="fill-content">
           <div class="kpi-strip kpi-strip--compact">
             <div class="kpi-item">
               <span>连接尝试</span>
@@ -817,8 +852,10 @@ function formatRate(n: number): string {
   min-width: 0;
 }
 
-/* 卡片入场：按阅读顺序逐卡错峰轻抬；路由切回仪表盘重新挂载时会再次播放 */
+/* 卡片纵向排布，内容区才能撑满卡高；入场按阅读顺序逐卡错峰轻抬，路由切回仪表盘重新挂载时会再次播放 */
 .dash-card {
+  display: flex;
+  flex-direction: column;
   animation: dash-card-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -891,9 +928,17 @@ function formatRate(n: number): string {
 
 /* ---------- 顶部三卡 ---------- */
 
+/* 实时速率：数值在左、曲线在右并排，卡高与旁边两张卡拉平；窄屏放不下时改回上下排 */
+.rate-body {
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  gap: 12px 24px;
+}
+
 .rate-head {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, max-content);
   gap: 12px;
 }
 
@@ -909,7 +954,9 @@ function formatRate(n: number): string {
   color: var(--u-text-color-main);
 }
 
+/* 定住数值列宽（按「99.99 KB/s」留位），位数变化时右侧曲线不抖 */
 .stat-value {
+  min-width: 5.4em;
   font-size: var(--u-font-size-title-large);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
@@ -927,7 +974,8 @@ function formatRate(n: number): string {
 }
 
 .sparkline {
-  margin-top: 8px;
+  flex: 1;
+  align-self: center;
 }
 
 .user-total {
@@ -947,30 +995,30 @@ function formatRate(n: number): string {
   font-size: var(--u-font-size-main-small);
 }
 
-.mini-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.mini-stat {
+/* 次级指标行：贴卡片底部通栏排开，标签与数值同行，只靠留白和字重分层 */
+.sub-stats {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--u-border-color);
-  border-radius: var(--u-radius-small);
-  background: var(--u-bg-color-middle);
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-top: auto;
+  padding-top: 16px;
 }
 
-.mini-stat span {
+.sub-stats > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.sub-stats span {
   color: var(--u-text-color-second);
   font-size: var(--u-font-size-main-small);
 }
 
-.mini-stat strong {
-  font-size: 18px;
+.sub-stats strong {
+  font-size: 16px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -985,33 +1033,6 @@ function formatRate(n: number): string {
   font-size: 16px;
   font-weight: 650;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.kernel-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 16px;
-}
-
-.kernel-meta-grid > div {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--u-border-color);
-  border-radius: var(--u-radius-small);
-  background: var(--u-bg-color-middle);
-}
-
-.kernel-meta-grid span {
-  color: var(--u-text-color-second);
-  font-size: var(--u-font-size-main-small);
-}
-
-.kernel-meta-grid strong {
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
 }
 
 .kernel-error {
@@ -1060,16 +1081,19 @@ function formatRate(n: number): string {
   font-variant-numeric: tabular-nums;
 }
 
-.dash-card--chart {
-  display: flex;
-  flex-direction: column;
-}
-
-.chart-card-content {
+/* 内容区撑满卡高并纵向排布，贴底元素用 margin-top: auto */
+.fill-content {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+/* 并排的两张图表卡：卡头都预留一行控件的高度，带 segment 的与不带的等高，KPI 条和图表起点才对得齐 */
+.chart-header {
+  display: flex;
+  align-items: center;
+  min-height: var(--u-form-component-height-default);
 }
 
 .chart-block {
@@ -1193,8 +1217,12 @@ function formatRate(n: number): string {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .rate-head {
-    grid-template-columns: 1fr;
+  .rate-body {
+    flex-direction: column;
+  }
+
+  .sparkline {
+    flex: none;
   }
 }
 
@@ -1227,8 +1255,12 @@ function formatRate(n: number): string {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .rate-head {
-    grid-template-columns: 1fr;
+  .rate-body {
+    flex-direction: column;
+  }
+
+  .sparkline {
+    flex: none;
   }
 }
 </style>
