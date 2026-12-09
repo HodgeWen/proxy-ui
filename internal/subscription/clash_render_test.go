@@ -280,7 +280,7 @@ func TestRenderClashStructure(t *testing.T) {
 		t.Errorf("应渲染 fake-ip 配置与完整过滤列表: %+v", doc.DNS)
 	}
 	wantCNPool := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
-	wantCNNameserver := []string{"https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"}
+	wantCNNameserver := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
 	if !slices.Equal(doc.DNS.Nameserver, wantCNNameserver) {
 		t.Errorf("国内分流时 nameserver 应优先纯 IP 加密 DoH 并发池: got %v, want %v", doc.DNS.Nameserver, wantCNNameserver)
 	}
@@ -436,8 +436,8 @@ func TestClashDNSOf(t *testing.T) {
 		Servers: []singbox.DNSServer{{Tag: "doh", Type: singbox.DNSTypeHTTPS, Server: "1.1.1.1", Detour: "direct"}},
 		Final:   "doh",
 	}, "proxy", clashTestTags(), false, clashDNSRouteHints{})
-	if len(explicitDetour.Nameserver) != 1 || explicitDetour.Nameserver[0] != "https://1.1.1.1/dns-query#DIRECT" {
-		t.Errorf("显式 Detour=direct 应映射为 #DIRECT: %v", explicitDetour.Nameserver)
+	if len(explicitDetour.Nameserver) != 1 || explicitDetour.Nameserver[0] != "https://1.1.1.1/dns-query" {
+		t.Errorf("显式 Detour=direct 不应追加 #proxy 或 #DIRECT（mihomo 默认直连）: %v", explicitDetour.Nameserver)
 	}
 	if len(explicitDetour.DirectNameser) != 1 || explicitDetour.DirectNameser[0] != "https://1.1.1.1/dns-query" ||
 		len(explicitDetour.ProxyServerNameser) != 1 || explicitDetour.ProxyServerNameser[0] != "https://1.1.1.1/dns-query" {
@@ -934,7 +934,7 @@ func TestRenderClashFormatAndOrder(t *testing.T) {
 	for _, want := range []string{
 		"dns:\n  enable: true",
 		"  fake-ip-filter:\n    - \"*.lan\"",
-		"  nameserver-policy:\n    +.cn:\n      - \"https://223.5.5.5/dns-query#DIRECT\"",
+		"  nameserver-policy:\n    +.cn:\n      - https://223.5.5.5/dns-query",
 		"proxies:\n  - name: n-vless",
 		"    alpn:\n      - h3",
 		"proxy-groups:\n  - name: proxy",
@@ -996,7 +996,7 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 		doc := parseClash(t, raw)
 		wantDefault := []string{"223.5.5.5", "119.29.29.29"}
 		wantCNPool := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
-		wantCN := []string{"https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"}
+		wantCN := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
 		if !slices.Equal(doc.DNS.DefaultNS, wantDefault) {
 			t.Errorf("default-nameserver = %v, want %v", doc.DNS.DefaultNS, wantDefault)
 		}
@@ -1046,7 +1046,7 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			t.Fatalf("渲染失败: %v", err)
 		}
 		doc := parseClash(t, raw)
-		wantCN := []string{"https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"}
+		wantCN := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
 		wantRemote := []string{
 			"https://1.1.1.1/dns-query#proxy",
 			"https://8.8.8.8/dns-query#proxy",
@@ -1081,6 +1081,9 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 				{Tag: "ali-h3", Type: singbox.DNSTypeH3, Server: "dns.alidns.com", Detour: "direct"},
 				{Tag: "cf-doh", Type: singbox.DNSTypeHTTPS, Server: "1.1.1.1"},
 			},
+			Rules: []singbox.DNSRule{
+				{DomainSuffix: "example.cn", Server: "ali-udp"},
+			},
 			Final: "cf-doh",
 		}
 		d, err := Assemble("example.com", specs, groups, rules, "direct", dnsCfg)
@@ -1100,9 +1103,9 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			"h3://dns.alidns.com/dns-query",
 		}
 		wantNameserver := []string{
-			"https://dns.alidns.com/dns-query#DIRECT",
-			"tls://dot.pub:853#DIRECT",
-			"h3://dns.alidns.com/dns-query#DIRECT",
+			"https://dns.alidns.com/dns-query",
+			"tls://dot.pub:853",
+			"h3://dns.alidns.com/dns-query",
 		}
 		wantRemote := []string{"https://1.1.1.1/dns-query#proxy"}
 
@@ -1115,6 +1118,10 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 		}
 		if !slices.Equal(doc.DNS.Nameserver, wantNameserver) {
 			t.Errorf("nameserver = %v, want %v", doc.DNS.Nameserver, wantNameserver)
+		}
+		if !slices.Equal(doc.DNS.NameserverPol["+.example.cn"], wantNameserver) {
+			t.Errorf("存在国内直连加密 DNS 时，旧 UDP 规则 +.example.cn 也应自动升级走加密池: got %v, want %v",
+				doc.DNS.NameserverPol["+.example.cn"], wantNameserver)
 		}
 		if !slices.Equal(doc.DNS.Fallback, wantRemote) {
 			t.Errorf("fallback 不应包含 direct 加密 DNS: got %v, want %v", doc.DNS.Fallback, wantRemote)

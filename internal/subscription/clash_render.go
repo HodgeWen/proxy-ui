@@ -420,10 +420,14 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		}
 		serverAddr := clashDNSServerAddr(srv, proxyGroup, false, clientTags)
 		targets := []string{serverAddr}
-		// 国内分流模式下，指向公共直连 DNS 的规则也展开多源并发，避免高频国内域名单点丢包卡死
-		if useSplitDNS && len(preferredPublicDomestic) > 1 && slices.Contains(preferredPublicDomestic, serverAddr) {
-			for _, peer := range preferredPublicDomestic {
-				targets = appendUnique(targets, peer)
+		// 国内分流模式下，指向公网国内直连 DNS 的规则统一走首选国内并发池（有直连 DoH 时不再混用明文 UDP）
+		if useSplitDNS && len(preferredPublicDomestic) > 0 && slices.Contains(publicDomesticNS, serverAddr) {
+			if slices.Contains(preferredPublicDomestic, serverAddr) {
+				for _, peer := range preferredPublicDomestic {
+					targets = appendUnique(targets, peer)
+				}
+			} else {
+				targets = append([]string(nil), preferredPublicDomestic...)
 			}
 		}
 		for _, domain := range clashDomainPatterns(r) {
@@ -491,7 +495,8 @@ func pickPreferred(preferred, fallback []string) []string {
 }
 
 // clashDNSServerAddr 生成带出站路由标记的 mihomo DNS 服务器地址串；
-// 显式指定 Detour 时附带 #detour（该 tag 在客户端不存在时回落到代理组），
+// 显式指定 Detour=direct 时不追加 #DIRECT（mihomo 默认直连，避免 TUN 模式下 #DIRECT 走适配器引发超时）；
+// 显式指定其它 Detour 时附带 #detour（该 tag 在客户端不存在时回落到代理组），
 // 否则远程加密 DNS（DoH/DoH3/DoT）按需经代理组转发。
 func clashDNSServerAddr(s singbox.DNSServer, proxyGroup string, routeRemoteViaProxy bool, clientTags map[string]bool) string {
 	base := clashDNSServer(s)
@@ -499,6 +504,9 @@ func clashDNSServerAddr(s singbox.DNSServer, proxyGroup string, routeRemoteViaPr
 		return base
 	}
 	if s.Detour != "" {
+		if s.Detour == directTag {
+			return base
+		}
 		detour := clashOutbound(s.Detour)
 		// 服务端专属出站在客户端并不存在，只有真实存在的 tag 才照原样输出
 		if !clientTags[s.Detour] {
