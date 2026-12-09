@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.9 (2026-12-09)
+
+### 变更
+
+- 变更内置 DNS 预设（「国内外分流」「双栈 IPv6 优先」）中的阿里、腾讯直连 DoH 地址，由域名（`dns.alidns.com`、`doh.pub`）改为纯 IP（`223.5.5.5`、`1.12.12.12`），消除引导解析依赖且 sing-box 订阅不再额外写入 `domain_resolver`
+- 变更 Clash (mihomo) 订阅国内直连 DNS 解析池策略：已配置公网直连加密 DNS（DoH / DoT / DoH3）时，`direct-nameserver`、`proxy-server-nameserver`、`nameserver` 及国内域名 `nameserver-policy` 仅使用加密直连池，避免明文 UDP 53 遭拦截或丢包拖慢解析；未配置直连加密 DNS 时回退公网明文 UDP
+
+### 修复
+
+- 修复 Clash (mihomo) 订阅默认开启流量嗅探 `override-destination` 导致 `fake-ip-filter` 已解析的国内真实 IP 被覆写并触发二次 DNS 解析的问题，改为关闭全局及 HTTP 嗅探的 `override-destination`，保留 SNI / Host 域名分流能力
+
 ## 0.2.8 (2026-12-09)
 
 ### 新增
