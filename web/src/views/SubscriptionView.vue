@@ -201,8 +201,8 @@ onMounted(refresh)
 
 <template>
   <Teleport defer :to="pageActionsTarget">
-    <!-- 发布地址 / IPv6 入口是全局设置，收进设置页；这里留入口保证可发现性 -->
-    <u-button @click="appNavigate({ name: 'settings', query: { tab: 'publish' } })">发布设置</u-button>
+    <!-- 节点入口 / IPv6 入口在服务器页统一管理；这里留入口保证可发现性 -->
+    <u-button @click="appNavigate('/servers')">服务器设置</u-button>
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
     <u-button v-if="total > 0" type="primary" @click="openEditor(null)">新建订阅用户</u-button>
   </Teleport>

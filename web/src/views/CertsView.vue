@@ -1,6 +1,6 @@
 <!-- 证书页：TLS 证书的一级管理页。
-     列表展示来源、域名、到期时间与剩余天数（已过期醒目提示）；新增支持一键自签 / 上传粘贴 PEM / 引用服务器路径。
-     入站 TLS 的「选择证书」下拉直接引用这里的面板存储证书；证书被入站占用时删除会被后端拒绝。 -->
+     列表展示来源、域名、到期时间与剩余天数（已过期醒目提示）；新增支持一键自签 / 上传粘贴 PEM / 引用主控本机路径。
+     managed 证书会按需内联下发给远程节点；path 模式只代表主控本机路径，远程入站应在入站 TLS 中直接填写节点本地路径。 -->
 <script setup lang="ts">
 import { createCert, deleteCert, listCerts, selfSignCert, updateCert } from '../api/cert'
 import type { CertKeyType, CertPayload, Certificate } from '../api/cert'
@@ -97,7 +97,7 @@ function expiryText(row: Certificate): string {
 
 // ---------- 新增 / 编辑 ----------
 
-/** 新增来源：self 一键自签 / managed 上传粘贴 PEM / path 引用服务器路径；编辑沿用记录的 mode */
+/** 新增来源：self 一键自签 / managed 上传粘贴 PEM / path 引用主控本机路径；编辑沿用记录的 mode */
 type FormSource = 'self' | 'managed' | 'path'
 
 function defaultCertForm() {
@@ -124,7 +124,7 @@ const form = reactive(defaultCertForm())
 const sourceOptions = [
   { label: '一键自签（推荐自用）', value: 'self' },
   { label: '上传 / 粘贴 PEM', value: 'managed' },
-  { label: '引用服务器路径', value: 'path' },
+  { label: '引用主控本机路径', value: 'path' },
 ]
 
 const keyTypeOptions = [
@@ -236,14 +236,14 @@ onMounted(refresh)
         <EmptyState
           v-if="!loading"
           title="暂无证书"
-          description="还没有证书。自用可一键生成自签证书（填域名与有效期即可），有正式证书可上传或引用服务器路径"
+          description="还没有证书。自用可一键生成自签证书（填域名与有效期即可），有正式证书可上传或引用主控本机路径；远程节点建议上传 PEM 由主控统一下发"
           cta-text="新增证书"
           @cta="openCreate"
         />
       </template>
       <template #column:mode="{ rowData }">
         <u-tag :type="rowData.mode === 'managed' ? 'success' : 'info'">
-          {{ rowData.mode === 'managed' ? '面板存储' : '本地路径' }}
+          {{ rowData.mode === 'managed' ? '面板存储' : '主控本机路径' }}
         </u-tag>
       </template>
       <template #column:domains="{ rowData }">
@@ -292,7 +292,7 @@ onMounted(refresh)
           v-if="!editing"
           label="来源"
           field="source"
-          tips="一键自签由面板生成并保管（适合自用）；上传/粘贴已有证书 PEM 交面板保管；服务器路径只引用不接管文件"
+          tips="一键自签由面板生成并保管（适合自用）；上传/粘贴已有证书 PEM 交面板保管，远程节点会内联下发；主控本机路径只引用主控上的文件，不接管也不检查远程节点文件"
         >
           <u-select v-model="form.source" :options="sourceOptions" />
         </u-form-item>
@@ -357,25 +357,25 @@ onMounted(refresh)
         </u-form-item>
       </FormGroupCard>
 
-      <!-- 引用服务器路径 -->
-      <FormGroupCard v-if="form.source === 'path'" title="文件路径">
+      <!-- 引用主控本机路径 -->
+      <FormGroupCard v-if="form.source === 'path'" title="主控本机文件路径">
         <u-form-item
           label="证书路径"
           field="certPath"
           span="full"
           :rules="editing ? undefined : { required: '请输入证书路径' }"
-          tips="服务器上证书文件的绝对路径，内核进程需有读取权限"
+          tips="主控服务器上证书文件的绝对路径，内核进程需有读取权限；远程节点入站不能选这里的路径，请在入站 TLS 中直接填写节点本地路径"
         >
-          <u-input v-model="form.certPath" placeholder="服务器上证书文件绝对路径" />
+          <u-input v-model="form.certPath" placeholder="主控服务器上证书文件绝对路径" />
         </u-form-item>
         <u-form-item
           label="私钥路径"
           field="keyPath"
           span="full"
           :rules="editing ? undefined : { required: '请输入私钥路径' }"
-          tips="服务器上私钥文件的绝对路径，与证书路径配套使用"
+          tips="主控服务器上私钥文件的绝对路径，与证书路径配套使用"
         >
-          <u-input v-model="form.keyPath" placeholder="服务器上私钥文件绝对路径" />
+          <u-input v-model="form.keyPath" placeholder="主控服务器上私钥文件绝对路径" />
         </u-form-item>
       </FormGroupCard>
     </u-form>

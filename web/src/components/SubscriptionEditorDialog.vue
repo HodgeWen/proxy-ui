@@ -19,6 +19,8 @@ import { computed, nextTick, reactive, shallowRef, useTemplateRef, watch } from 
 
 import { listAllInbounds } from '../api/inbound'
 import type { Inbound } from '../api/inbound'
+import { listServers } from '../api/server'
+import type { ServerInfo } from '../api/server'
 import { createSubscriptionToken, updateSubscriptionToken } from '../api/subscription'
 import type { SubscriptionPayload, SubscriptionToken } from '../api/subscription'
 import { dialogStyle } from '../dialog-style'
@@ -49,6 +51,7 @@ const saving = shallowRef(false)
 const inboundsLoading = shallowRef(false)
 const formRef = useTemplateRef<FormExposed>('formRef')
 const inbounds = shallowRef<Inbound[]>([])
+const servers = shallowRef<ServerInfo[]>([])
 let loadSeq = 0
 
 const form = reactive({
@@ -63,14 +66,16 @@ const form = reactive({
 
 /** 可勾选的入站：UMultiSelect 不支持逐项禁用，停用的入站不进选项；
      但该用户已勾选的（编辑回显）仍列出并标注「已停用」，否则管理员取消不掉这个节点 */
-const inboundOptions = computed(() =>
-  inbounds.value
+const inboundOptions = computed(() => {
+  const serverName = new Map(servers.value.map((server) => [server.id, server.local ? '本机' : server.name]))
+  return [...inbounds.value]
+    .sort((a, b) => (a.serverId ?? 0) - (b.serverId ?? 0) || a.id - b.id)
     .filter((t) => t.enabled || form.nodeInbounds.includes(t.id))
     .map((t) => ({
-      label: `${t.name}（${protocolDef(t.protocol)?.name ?? t.protocol}，端口 ${t.listenPort}）${t.enabled ? '' : ' · 已停用'}`,
+      label: `${serverName.get(t.serverId ?? 0) || t.serverName || '本机'} · ${t.name}（${protocolDef(t.protocol)?.name ?? t.protocol}，端口 ${t.listenPort}）${t.enabled ? '' : ' · 已停用'}`,
       value: t.id,
-    })),
-)
+    }))
+})
 /** 未勾选且已停用的入站：不可勾选，列出来让管理员知道为什么没有它 */
 const stoppedInbounds = computed(() =>
   inbounds.value.filter((t) => !t.enabled && !form.nodeInbounds.includes(t.id)),
@@ -140,8 +145,11 @@ watch(visible, async (open) => {
   void nextTick(() => formRef.value?.clearValidate())
   inboundsLoading.value = true
   try {
-    const list = await listAllInbounds()
-    if (seq === loadSeq) inbounds.value = list
+    const [list, serverList] = await Promise.all([listAllInbounds(), listServers()])
+    if (seq === loadSeq) {
+      inbounds.value = list
+      servers.value = serverList
+    }
   } catch {
     // 错误已由请求封装统一提示，入站列表为空时弹窗内会提示先去创建
   } finally {

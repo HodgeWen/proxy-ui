@@ -255,7 +255,8 @@ func (s *Service) trafficBytes(tokenID uint) (upload, download int64, err error)
 }
 
 // nodes 组装该用户生效中的节点（入站启用 + 用户启用且未暂停）；
-// 配置了 ipv6Host 且与主入口不同时，为双栈监听（:: 或空）的入站紧后追加 -ipv6 节点。
+// 每个节点使用其所属服务器的地址（本机取 server_host / 请求 Host，远程取 Server.Host），
+// 配置了该服务器 IPv6 入口且与主入口不同时，为双栈监听（:: 或空）的入站追加 -ipv6 节点。
 func (s *Service) nodes(tokenID uint, primaryHost, ipv6Host string) ([]NodeSpec, error) {
 	var bindings []db.SubscriptionNode
 	if err := s.db.Where("token_id = ?", tokenID).Order("inbound_id, id").Find(&bindings).Error; err != nil {
@@ -285,6 +286,14 @@ func (s *Service) nodes(tokenID uint, primaryHost, ipv6Host string) ([]NodeSpec,
 	for _, in := range inbounds {
 		inMeta[in.ID] = in
 	}
+	var servers []db.Server
+	if err := s.db.Find(&servers).Error; err != nil {
+		return nil, err
+	}
+	serverMeta := make(map[uint]db.Server, len(servers))
+	for _, server := range servers {
+		serverMeta[server.ID] = server
+	}
 	var certs []db.Certificate
 	if err := s.db.Find(&certs).Error; err != nil {
 		return nil, err
@@ -297,6 +306,7 @@ func (s *Service) nodes(tokenID uint, primaryHost, ipv6Host string) ([]NodeSpec,
 	type baseNode struct {
 		spec      NodeSpec
 		dualStack bool
+		ipv6Host  string
 	}
 	baseNodes := make([]baseNode, 0, len(bindings))
 	for _, b := range bindings {
@@ -311,25 +321,25 @@ func (s *Service) nodes(tokenID uint, primaryHost, ipv6Host string) ([]NodeSpec,
 		if !user.Enabled || user.Suspended {
 			continue
 		}
+		host, nodeIPv6 := primaryHost, ipv6Host
+		if in.ServerID != 0 {
+			server, ok := serverMeta[in.ServerID]
+			if !ok {
+				continue // 服务器已删除（删除前应已阻止）
+			}
+			host, nodeIPv6 = server.Host, server.IPv6
+		}
 		tag := strings.TrimSpace(in.Name)
 		if tag == "" {
 			tag = user.Name
 		}
 		sp := NodeSpec{
-			Tag: tag, Protocol: in.Protocol, Port: in.ListenPort,
+			Tag: tag, Host: host, Protocol: in.Protocol, Port: in.ListenPort,
 			Config: in.Config, CredJSON: user.Credential,
 			Insecure: s.inboundInsecure(in.Protocol, in.Config, certMeta, selfSignedCache),
 		}
 		dualStack := in.Listen == "" || in.Listen == singbox.ListenAll
-		baseNodes = append(baseNodes, baseNode{spec: sp, dualStack: dualStack})
-	}
-	appendV6 := ipv6Host != "" && !sameServerHost(primaryHost, ipv6Host)
-	if !appendV6 {
-		specs := make([]NodeSpec, 0, len(baseNodes))
-		for _, b := range baseNodes {
-			specs = append(specs, b.spec)
-		}
-		return specs, nil
+		baseNodes = append(baseNodes, baseNode{spec: sp, dualStack: dualStack, ipv6Host: nodeIPv6})
 	}
 	usedTags := make(map[string]bool, len(baseNodes)*2)
 	for _, b := range baseNodes {
@@ -338,7 +348,7 @@ func (s *Service) nodes(tokenID uint, primaryHost, ipv6Host string) ([]NodeSpec,
 	specs := make([]NodeSpec, 0, len(baseNodes)*2)
 	for _, b := range baseNodes {
 		specs = append(specs, b.spec)
-		if !b.dualStack {
+		if !b.dualStack || b.ipv6Host == "" || sameServerHost(b.spec.Host, b.ipv6Host) {
 			continue
 		}
 		tag := b.spec.Tag + "-ipv6"
@@ -348,7 +358,7 @@ func (s *Service) nodes(tokenID uint, primaryHost, ipv6Host string) ([]NodeSpec,
 		usedTags[tag] = true
 		v6 := b.spec
 		v6.Tag = tag
-		v6.Server = ipv6Host
+		v6.Host = b.ipv6Host
 		v6.IPv6 = true
 		v6.VariantOf = b.spec.Tag
 		specs = append(specs, v6)

@@ -1,4 +1,4 @@
-<!-- 仪表盘：内核只读状态、实时速率与 60 秒曲线、用户统计、分时流量/热力图、入站趋势与入站稳定性 -->
+<!-- 仪表盘：本机 + 各节点状态、实时速率与 60 秒曲线、用户统计、分时流量/热力图、入站趋势与入站稳定性 -->
 <script setup lang="ts">
 import {
   UAlert,
@@ -15,8 +15,8 @@ import {
 import { QuestionFilled } from '@veltra/icons/normal'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 
-import { fetchKernelStatus } from '../api/kernel'
-import type { KernelStatus } from '../api/kernel'
+import { listServers } from '../api/server'
+import type { ServerInfo, ServerKernelStatus } from '../api/server'
 import {
   browserTZOffset,
   fetchInboundHealth,
@@ -43,22 +43,38 @@ const tipStyle = { maxWidth: '340px', lineHeight: '1.6' }
 const inboundHealthTip =
   '握手失败、认证失败、异常断开与公网端口扫描都会被计入错误，用于反映入站连接健康度。'
 
-// ---------- 内核状态（只读） ----------
-// 状态只在保存配置或配额核对触发热应用时才变，不轮询：挂载和切回页面时各取一次，
-// 运行时长按取回时的秒数在本地走表
+// ---------- 服务器与内核状态（本机 + 各节点） ----------
+// 状态只在保存配置、配额核对或节点心跳变化时才变；每 5 秒取一次以反映在线状态，
+// 本机运行时长按取回时的秒数在本地走表
 
-const status = shallowRef<KernelStatus | null>(null)
+const servers = shallowRef<ServerInfo[]>([])
+const localServer = computed(() => servers.value.find((s) => s.local) ?? null)
+const status = computed<ServerKernelStatus | null>(() => localServer.value?.kernelStatus ?? null)
+const pendingServers = computed(() => servers.value.filter((s) => s.pending))
+const onlineCount = computed(() => servers.value.filter((s) => s.online).length)
 const statusFetchedAt = shallowRef(Date.now())
 const now = shallowRef(Date.now())
 const logVisible = shallowRef(false)
+const logServer = shallowRef<ServerInfo | null>(null)
 
 async function refreshStatus() {
   try {
-    status.value = await fetchKernelStatus()
+    servers.value = await listServers()
     statusFetchedAt.value = Date.now()
   } catch {
     // 静默：切回页面时重试
   }
+}
+
+/** 节点版本与主控版本不一致（本机行恒为一致） */
+function versionMismatch(server: ServerInfo): boolean {
+  const master = localServer.value?.version
+  return !server.local && !!server.version && !!master && server.version !== master
+}
+
+function openLogs(server: ServerInfo): void {
+  logServer.value = server
+  logVisible.value = true
 }
 
 /** 内核运行时长：取回时的秒数加上本地经过的时间；未运行时原样返回 */
@@ -567,6 +583,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
   timers.push(
     setInterval(whenVisible(tickClock), 1000),
+    setInterval(whenVisible(refreshStatus), 5000),
     setInterval(whenVisible(refreshRealtime), REALTIME_INTERVAL_MS),
     setInterval(whenVisible(refreshTraffic), 15000),
     setInterval(whenVisible(refreshTrafficCharts), 60000),
@@ -591,9 +608,9 @@ function formatRate(n: number): string {
 
 <template>
   <div class="dashboard">
-    <!-- pendingChanges：热应用失败后内核一直跑回滚配置，必须常驻提示（而非只在保存时弹一次） -->
-    <u-alert v-if="status?.pendingChanges" type="warning" class="dash-alert">
-      有配置未生效：内核热应用失败，正在回滚的旧配置上运行，重新保存相关配置可重试。
+    <!-- pending：任一服务器有已保存配置未生效时必须常驻提示（而非只在保存时弹一次） -->
+    <u-alert v-if="pendingServers.length" type="warning" class="dash-alert">
+      有配置未生效：{{ pendingServers.map((s) => s.name).join('、') }} 尚未应用成功，修正后重新保存相关配置可重试。
     </u-alert>
 
     <div class="dashboard-grid top-grid">
@@ -648,31 +665,52 @@ function formatRate(n: number): string {
       <u-card class="dash-card">
         <u-card-header>
           <div class="card-header-row">
-            <span>内核状态</span>
-            <u-button text type="primary" size="small" @click="logVisible = true">查看日志</u-button>
+            <div class="card-title-group">
+              <span>服务器状态</span>
+              <span class="title-note">{{ onlineCount }}/{{ servers.length }} 在线</span>
+            </div>
           </div>
         </u-card-header>
         <u-card-content class="fill-content">
-          <div class="kernel-head">
-            <strong class="kernel-name">sing-box</strong>
-            <u-tag :type="status ? (status.running ? 'success' : 'info') : 'info'">
-              {{ status ? (status.running ? '运行中' : '已停止') : '加载中…' }}
-            </u-tag>
-          </div>
-          <div
-            v-if="status && !status.running && status.error"
-            class="kernel-error"
-            :title="`启动失败：${status.error}。修正配置后重新保存任一配置，内核会自动重建。`"
-          >
-            启动失败：{{ status.error }}
+          <div v-if="!servers.length" class="kernel-error">正在加载服务器状态…</div>
+          <div class="server-list">
+            <div v-for="server in servers" :key="server.id" class="server-row">
+              <div class="server-row-head">
+                <strong class="kernel-name">{{ server.name }}</strong>
+                <u-tag :type="server.online ? 'success' : 'info'">
+                  {{ server.local ? '本机' : server.online ? '在线' : '离线' }}
+                </u-tag>
+                <u-tag v-if="server.pending" type="warning">待应用</u-tag>
+                <u-tag v-if="versionMismatch(server)" type="warning" title="节点版本与主控不一致">版本不一致</u-tag>
+              </div>
+              <div class="server-row-meta">
+                <span>
+                  <u-tag :type="server.kernelStatus.running ? 'success' : 'info'">
+                    {{ server.kernelStatus.running ? '内核运行中' : '内核已停止' }}
+                  </u-tag>
+                </span>
+                <span v-if="server.kernelStatus.running && server.kernelStatus.uptimeSeconds">
+                  {{ formatUptime(server.kernelStatus.uptimeSeconds) }}
+                </span>
+                <span>↑ {{ formatRate(server.rate.up) }} / ↓ {{ formatRate(server.rate.down) }}</span>
+                <u-button text type="primary" size="small" @click="openLogs(server)">日志</u-button>
+              </div>
+              <div
+                v-if="server.lastError || (!server.kernelStatus.running && server.kernelStatus.error)"
+                class="kernel-error"
+                :title="server.lastError || server.kernelStatus.error"
+              >
+                {{ server.lastError || server.kernelStatus.error }}
+              </div>
+            </div>
           </div>
           <div class="sub-stats">
             <div>
-              <span>版本</span>
+              <span>本机内核</span>
               <strong>{{ status?.version ? `v${status.version}` : '-' }}</strong>
             </div>
             <div>
-              <span>运行时长</span>
+              <span>本机运行时长</span>
               <strong>{{ formatUptime(uptimeSeconds) }}</strong>
             </div>
           </div>
@@ -823,7 +861,11 @@ function formatRate(n: number): string {
       </u-card>
     </div>
 
-    <KernelLogDialog v-model:visible="logVisible" />
+    <KernelLogDialog
+      v-model:visible="logVisible"
+      :server-id="logServer?.id ?? 0"
+      :server-name="logServer?.name"
+    />
   </div>
 </template>
 
@@ -1027,6 +1069,40 @@ function formatRate(n: number): string {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.server-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 172px;
+  overflow-y: auto;
+}
+
+.server-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--u-border-color);
+}
+
+.server-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.server-row-head,
+.server-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.server-row-meta {
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
 }
 
 .kernel-name {

@@ -10,11 +10,11 @@ import (
 	"proxy-ui/internal/singbox"
 )
 
-// buildKernelConfig 从数据库聚合启用中的入站与用户/出站/规则/策略组/DNS 生成完整内核配置。
-// 没有任何可启动入站时返回最小配置（内核仍运行，只是不监听代理端口）。
-func (a *API) buildKernelConfig() (singbox.Config, error) {
+// buildKernelConfig 生成某台服务器的完整内核配置：入站按 server_id 过滤，出站/规则/DNS 全局共用。
+// serverID=0 为本机；远程服务器的证书按内联 PEM 下发。
+func (a *API) buildKernelConfig(serverID uint) (singbox.Config, error) {
 	var inbounds []db.Inbound
-	if err := a.db.Where("enabled = ?", true).Order("id").Find(&inbounds).Error; err != nil {
+	if err := a.db.Where("enabled = ? AND server_id = ?", true, serverID).Order("id").Find(&inbounds).Error; err != nil {
 		return singbox.Config{}, fmt.Errorf("查询入站失败: %w", err)
 	}
 	var users []db.InboundUser
@@ -25,6 +25,7 @@ func (a *API) buildKernelConfig() (singbox.Config, error) {
 	for _, u := range users {
 		usersByInbound[u.InboundID] = append(usersByInbound[u.InboundID], u)
 	}
+	resolver := a.certResolver(serverID)
 	inEntries := make([]singbox.InboundEntry, 0, len(inbounds))
 	for _, in := range inbounds {
 		boundUsers := usersByInbound[in.ID]
@@ -41,7 +42,7 @@ func (a *API) buildKernelConfig() (singbox.Config, error) {
 		}
 		inEntries = append(inEntries, singbox.InboundEntry{
 			Tag: in.Name, Protocol: in.Protocol, Listen: in.Listen, Port: in.ListenPort,
-			Config: in.Config, Users: entries, Cert: a.resolveCertPaths,
+			Config: in.Config, Users: entries, Cert: resolver,
 		})
 	}
 	if len(inEntries) == 0 {
@@ -156,6 +157,40 @@ func (a *API) buildDNS() (*singbox.DNSConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// certResolver 按目标服务器返回证书解析器：本机给路径，远程读取 certs/ 下的文件返回内联 PEM。
+// 远程入站引用 path 模式（主控本机路径）的证书没有意义，直接报错让用户在入站 TLS 里填节点本地路径。
+func (a *API) certResolver(serverID uint) singbox.CertResolver {
+	return func(certID uint) (singbox.CertMaterial, error) {
+		var cert db.Certificate
+		if err := a.db.First(&cert, certID).Error; err != nil {
+			return singbox.CertMaterial{}, fmt.Errorf("证书 %d 不存在", certID)
+		}
+		if serverID == 0 {
+			certPath, keyPath, err := a.resolveCertPaths(certID)
+			if err != nil {
+				return singbox.CertMaterial{}, err
+			}
+			return singbox.CertMaterial{CertPath: certPath, KeyPath: keyPath}, nil
+		}
+		if cert.Mode == singbox.CertModePath {
+			return singbox.CertMaterial{}, fmt.Errorf("证书 %s 为路径引用（主控本机路径），远程服务器入站不能使用；请在入站 TLS 中直接填写节点上的证书路径", cert.Name)
+		}
+		certPath, keyPath := a.certPaths(cert)
+		if certPath == "" || keyPath == "" {
+			return singbox.CertMaterial{}, fmt.Errorf("证书 %s 未配置路径", cert.Name)
+		}
+		certPEM, err := os.ReadFile(certPath)
+		if err != nil {
+			return singbox.CertMaterial{}, fmt.Errorf("读取证书 %s 失败: %w", cert.Name, err)
+		}
+		keyPEM, err := os.ReadFile(keyPath)
+		if err != nil {
+			return singbox.CertMaterial{}, fmt.Errorf("读取私钥 %s 失败: %w", cert.Name, err)
+		}
+		return singbox.CertMaterial{CertPEM: string(certPEM), KeyPEM: string(keyPEM)}, nil
+	}
 }
 
 // resolveCertPaths 把面板存储证书 ID 解析为证书/私钥绝对路径（含存在性校验）。

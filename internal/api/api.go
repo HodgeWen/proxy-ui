@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"proxy-ui/internal/agent"
 	"proxy-ui/internal/ai"
 	"proxy-ui/internal/db"
 	"proxy-ui/internal/singbox"
@@ -38,7 +39,9 @@ type API struct {
 	sessions      SessionManager
 	core          *singbox.Manager      // 内置内核实例管理
 	selfUpdates   *update.SelfUpdater   // 面板自身版本查询、替换与重启
-	stats         *singbox.StatsMonitor // 内核统计采集（实时速率与按用户累计流量）
+	rec           *singbox.Recorder     // 统计落库（本机 + 各节点增量）
+	local         *singbox.Collector    // 本机统计采集（实时速率与增量来源）
+	hub           *agent.Hub            // 远程节点连接、状态与配置推送
 	ai            *ai.Service           // AI 助手（供应商配置、对话代理、工具注册表）
 	subs          *subscription.Service // 订阅组装与渲染（面板内预览；匿名端点由 server 单独装配）
 	dataDir       string                // 数据目录（证书存储等落盘位置）
@@ -52,8 +55,12 @@ type API struct {
 }
 
 // New 构造 API；dataDir 为面板数据目录。
-func New(database *gorm.DB, sessions SessionManager, core *singbox.Manager, selfUpdates *update.SelfUpdater, stats *singbox.StatsMonitor, dataDir string) *API {
-	a := &API{db: database, sessions: sessions, core: core, selfUpdates: selfUpdates, stats: stats, dataDir: dataDir, subs: subscription.New(database, dataDir)}
+func New(database *gorm.DB, sessions SessionManager, core *singbox.Manager, selfUpdates *update.SelfUpdater, rec *singbox.Recorder, local *singbox.Collector, hub *agent.Hub, dataDir string) *API {
+	a := &API{
+		db: database, sessions: sessions, core: core, selfUpdates: selfUpdates,
+		rec: rec, local: local, hub: hub, dataDir: dataDir,
+		subs: subscription.New(database, dataDir),
+	}
 	a.limiter = newFailLimiter()
 	a.initSetupCode()
 	a.ai = ai.New(database)

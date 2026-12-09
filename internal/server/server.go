@@ -16,7 +16,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"proxy-ui/internal/agent"
 	"proxy-ui/internal/api"
+	"proxy-ui/internal/db"
 	"proxy-ui/internal/singbox"
 	"proxy-ui/internal/subscription"
 	"proxy-ui/internal/update"
@@ -48,11 +50,21 @@ func New(opt Options) *gin.Engine {
 	store := NewSessionStore()
 	coreDir := filepath.Join(opt.DataDir, "core")
 	core := singbox.New(coreDir)
+	local := singbox.NewCollector(core)
+	rec := singbox.NewRecorder(opt.DB)
+	rec.AddSource(local.Drain)
+	hub := agent.NewHub(rec)
+	var servers []db.Server
+	if err := opt.DB.Order("id").Find(&servers).Error; err != nil {
+		slog.Warn("读取服务器列表失败，节点连接暂不可用", "err", err)
+	}
+	hub.Sync(servers)
 	selfUpdates := update.NewSelfUpdate(opt.Version)
-	stats := singbox.NewStatsMonitor(core, opt.DB)
-	go stats.Run(ctx) // 统计常驻采集（按用户累计流量），随生命周期退出
+	go local.Run(ctx) // 本机统计采集，增量在落库窗口汇入 Recorder
+	go rec.Run(ctx)   // 统计落库（本机 + 各节点）
+	go hub.Run(ctx)   // 节点心跳、增量回收与配置补推
 	subs := subscription.New(opt.DB, opt.DataDir)
-	a := api.New(opt.DB, store, core, selfUpdates, stats, opt.DataDir)
+	a := api.New(opt.DB, store, core, selfUpdates, rec, local, hub, opt.DataDir)
 	// 启动时补齐内置规则集、默认分流规则、默认策略组及兜底出站，保证重启后直接拉取订阅即可生效
 	if err := a.EnsureDefaultRouting(); err != nil {
 		slog.Warn("初始化默认路由配置失败", "err", err)
@@ -81,11 +93,18 @@ func New(opt Options) *gin.Engine {
 	g.POST("/logout", a.HandleLogout)
 	g.GET("/me", a.HandleMe)
 	g.PUT("/password", a.HandleChangePassword)
-	// 内核只读接口：启停由面板自动管理，配置改动保存即热应用
-	g.GET("/kernel/status", a.HandleKernelStatus)
-	g.GET("/kernel/logs", a.HandleKernelLogs)
+	// 内核只读状态与日志由服务器接口承担（GET /api/servers、/api/servers/:id/logs）
 	g.GET("/panel/versions", a.HandlePanelVersions)
 	g.POST("/panel/update", a.HandlePanelUpdate)
+	g.GET("/servers", a.HandleServersList)
+	g.POST("/servers", a.HandleServerCreate)
+	g.GET("/servers/:id/install", a.HandleServerInstall)
+	g.GET("/servers/:id/logs", a.HandleServerLogs)
+	g.POST("/servers/:id/ping", a.HandleServerPing)
+	g.PUT("/servers/:id", a.HandleServerUpdate)
+	g.POST("/servers/:id/reset-key", a.HandleServerResetKey)
+	g.POST("/servers/:id/update", a.HandleServerUpdateNode)
+	g.DELETE("/servers/:id", a.HandleServerDelete)
 	g.GET("/stats/realtime", a.HandleStatsRealtime)
 	g.GET("/stats/user-traffic", a.HandleStatsUserTraffic)
 	g.GET("/stats/traffic-series", a.HandleStatsTrafficSeries)
@@ -133,8 +152,6 @@ func New(opt Options) *gin.Engine {
 	g.GET("/dns", a.HandleDNSGet)
 	g.PUT("/dns", a.HandleDNSSet)
 	g.GET("/subscription", a.HandleSubscriptionGet)
-	g.GET("/subscription/settings", a.HandleSubscriptionSettingsGet)
-	g.PUT("/subscription/settings", a.HandleSubscriptionSettingsSet)
 	g.POST("/subscription/tokens", a.HandleTokenCreate)
 	g.GET("/subscription/tokens/:id/preview", a.HandleTokenPreview)
 	g.PUT("/subscription/tokens/:id", a.HandleTokenUpdate)

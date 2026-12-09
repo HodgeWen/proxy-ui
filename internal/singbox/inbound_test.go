@@ -10,7 +10,9 @@ import (
 )
 
 // stubResolver 面板存储证书解析桩：任意 ID 均解析为固定路径。
-func stubResolver(uint) (string, string, error) { return "/data/certs/c.pem", "/data/certs/k.pem", nil }
+func stubResolver(uint) (CertMaterial, error) {
+	return CertMaterial{CertPath: "/data/certs/c.pem", KeyPath: "/data/certs/k.pem"}, nil
+}
 
 // configJSON 把连接层配置序列化为 JSON 文本（聚合入参用）。
 func configJSON(t *testing.T, cfg any) string {

@@ -9,6 +9,7 @@ import DashboardView from '../views/DashboardView.vue'
 import InboundsView from '../views/InboundsView.vue'
 import OutboundsView from '../views/OutboundsView.vue'
 import RulesView from '../views/RulesView.vue'
+import ServersView from '../views/ServersView.vue'
 import SettingsView from '../views/SettingsView.vue'
 import SubscriptionView from '../views/SubscriptionView.vue'
 
@@ -59,6 +60,12 @@ export const router = createRouter({
           meta: { title: '规则', subtitle: '决定什么流量走哪个出站：自上而下逐条匹配，未命中走兜底出站' },
         },
         {
+          path: 'servers',
+          name: 'servers',
+          component: ServersView,
+          meta: { title: '服务器', subtitle: '本机与节点模式服务器：在线状态、版本、内核运行与配置同步' },
+        },
+        {
           path: 'subscription',
           name: 'subscription',
           component: SubscriptionView,
@@ -68,7 +75,7 @@ export const router = createRouter({
           path: 'settings',
           name: 'settings',
           component: SettingsView,
-          meta: { title: '设置', subtitle: '账号、订阅发布、面板更新、AI 供应商、DNS（主题在底部导航的主题抽屉）' },
+          meta: { title: '设置', subtitle: '账号、面板更新、AI 供应商、DNS（主题在底部导航的主题抽屉）' },
         },
       ],
     },

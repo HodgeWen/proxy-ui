@@ -1,20 +1,27 @@
 <!-- 内核日志弹框：仅打开期间拉取并 5s 轮询（页面不可见或上次请求未返回时跳过），关闭即停；重开时先清空再拉取。
-     渲染性能：内容未变跳过更新；用户上翻查看时不强制滚到底；日志区 contain 隔离重排 -->
+      serverId=0 为本机，其它值拉取对应节点日志。
+      渲染性能：内容未变跳过更新；用户上翻查看时不强制滚到底；日志区 contain 隔离重排 -->
 <script setup lang="ts">
 import { UButton, UDialog, vLoading } from '@veltra/desktop'
-import { nextTick, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
 
-import { fetchKernelLogs } from '../api/kernel'
-import type { KernelLogLine } from '../api/kernel'
+import { fetchServerLogs } from '../api/server'
+import type { KernelLogLine } from '../api/server'
 import { dialogStyle } from '../dialog-style'
 import { formatDateTime } from '../utils/format'
 import EmptyState from './EmptyState.vue'
 
 const visible = defineModel<boolean>('visible', { default: false })
+const props = withDefaults(defineProps<{ serverId?: number; serverName?: string }>(), {
+  serverId: 0,
+  serverName: '',
+})
 
 const logs = shallowRef<KernelLogLine[]>([])
 const loading = shallowRef(false)
 const logBox = useTemplateRef<HTMLElement>('logBox')
+
+const title = computed(() => (props.serverName ? `内核日志 · ${props.serverName}` : '内核日志'))
 
 let timer: ReturnType<typeof setInterval> | undefined
 let inflight = false
@@ -31,7 +38,7 @@ async function refresh(manual = false) {
   inflight = true
   if (manual) loading.value = true
   try {
-    const next = await fetchKernelLogs(500)
+    const next = await fetchServerLogs(props.serverId, 500)
     if (!visible.value || sameAsCurrent(next)) return
     const box = logBox.value
     // 贴底（或首次）才跟随滚动，用户上翻查看历史时保持位置
@@ -54,22 +61,23 @@ function stop() {
   timer = undefined
 }
 
-watch(visible, (open) => {
+function start() {
   stop()
-  if (!open) return
+  if (!visible.value) return
   logs.value = []
   loading.value = true
   void refresh()
   timer = setInterval(() => {
     if (!document.hidden) void refresh()
   }, 5000)
-})
+}
 
+watch([visible, () => props.serverId], start)
 onUnmounted(stop)
 </script>
 
 <template>
-  <u-dialog v-model="visible" title="内核日志" :style="dialogStyle(960, 94)">
+  <u-dialog v-model="visible" :title="title" :style="dialogStyle(960, 94)">
     <template #default="{ maximized }">
       <div class="log-panel" :style="{ height: maximized ? '100%' : 'calc(90vh - 150px)' }">
         <div class="toolbar">

@@ -19,16 +19,26 @@ type kernelStatusResp struct {
 	PendingChanges bool   `json:"pendingChanges"`
 }
 
-// waitKernelRunning 轮询内核状态直到运行中（启动与热应用都是异步后台完成的）。
+// waitKernelRunning 轮询本机内核状态直到运行中（启动与热应用都是异步后台完成的）。
 func waitKernelRunning(t *testing.T, client *http.Client, srvURL string) kernelStatusResp {
 	t.Helper()
 	var status kernelStatusResp
 	for range 100 {
-		code, env := doJSON(t, client, http.MethodGet, srvURL+"/api/kernel/status", nil)
+		code, env := doJSON(t, client, http.MethodGet, srvURL+"/api/servers", nil)
 		if code != http.StatusOK {
-			t.Fatalf("查询内核状态失败: code=%d msg=%s", code, env.Msg)
+			t.Fatalf("查询服务器列表失败: code=%d msg=%s", code, env.Msg)
 		}
-		decodeData(t, env, &status)
+		var servers []struct {
+			ID           uint             `json:"id"`
+			KernelStatus kernelStatusResp `json:"kernelStatus"`
+			Pending      bool             `json:"pending"`
+		}
+		decodeData(t, env, &servers)
+		if len(servers) == 0 || servers[0].ID != 0 {
+			t.Fatalf("服务器列表第一行应为本机: %+v", servers)
+		}
+		status = servers[0].KernelStatus
+		status.PendingChanges = servers[0].Pending
 		if status.Running {
 			return status
 		}
@@ -97,7 +107,7 @@ func TestKernelHotApplyOnWrite(t *testing.T) {
 	}
 
 	// 内核日志里应有每次重建的启动记录（证明真的按新配置重建过）
-	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/kernel/logs?limit=50", nil)
+	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/servers/0/logs?limit=50", nil)
 	if code != http.StatusOK {
 		t.Fatalf("查询内核日志失败: %s", env.Msg)
 	}
@@ -217,11 +227,18 @@ func TestServerContextStopsKernel(t *testing.T) {
 	cancel()
 	var status kernelStatusResp
 	for range 100 {
-		code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/kernel/status", nil)
+		code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/servers", nil)
 		if code != http.StatusOK {
-			t.Fatalf("查询内核状态失败: code=%d msg=%s", code, env.Msg)
+			t.Fatalf("查询服务器列表失败: code=%d msg=%s", code, env.Msg)
 		}
-		decodeData(t, env, &status)
+		var servers []struct {
+			ID           uint             `json:"id"`
+			KernelStatus kernelStatusResp `json:"kernelStatus"`
+		}
+		decodeData(t, env, &servers)
+		if len(servers) > 0 && servers[0].ID == 0 {
+			status = servers[0].KernelStatus
+		}
 		if !status.Running {
 			return
 		}

@@ -6,6 +6,8 @@ import type { Certificate } from '../api/cert'
 import { listAllCerts } from '../api/cert'
 import { createInbound, fetchInboundTemplate, updateInbound } from '../api/inbound'
 import type { Inbound, InboundPayload, ListenAddress } from '../api/inbound'
+import { listServers } from '../api/server'
+import type { ServerInfo } from '../api/server'
 import {
   UButton,
   UDialog,
@@ -107,9 +109,10 @@ const SchemaField = defineComponent({
 const visible = shallowRef(false)
 const def = shallowRef<ProtocolDef>(PROTOCOL_DEFS[0])
 const editing = shallowRef<Inbound | null>(null)
-const form = reactive<Record<string, unknown> & { name?: string; listenPort?: number }>({})
+const form = reactive<Record<string, unknown> & { name?: string; listenPort?: number; serverId?: number }>({})
 const formRef = useTemplateRef<FormExposed>('formRef')
 const certs = shallowRef<Certificate[]>([])
+const servers = shallowRef<ServerInfo[]>([])
 const certsLoading = shallowRef(false)
 const templateLoading = shallowRef(false)
 const saving = shallowRef(false)
@@ -129,6 +132,18 @@ const dialogTitle = computed(() =>
 /** 保存前实时计算的弱配置警示 */
 const warnings = computed(() => computeInboundWarnings(def.value.protocol, form))
 const notes = computed(() => protocolNotes(def.value.protocol))
+const serverOptions = computed(() => {
+  if (!servers.value.length) return [{ label: '本机', value: 0 }]
+  return servers.value.map((server) => ({
+    label: server.local ? '本机' : `${server.name}${server.online ? '' : '（离线）'}`,
+    value: server.id,
+  }))
+})
+const isRemote = computed(() => (form.serverId ?? 0) !== 0)
+/** 远程服务器入站不能引用主控本机路径证书：证书下拉过滤掉 path 模式 */
+const availableCerts = computed(() =>
+  isRemote.value ? certs.value.filter((cert) => cert.mode !== 'path') : certs.value,
+)
 const advancedFields = computed(() => [...def.value.advanced, ...(def.value.tls ? TLS_ADVANCED : [])])
 /** 协议要求必须启用 TLS 时不再渲染开关（始终开启），只保留其余 TLS 字段 */
 const tlsFields = computed(() =>
@@ -168,11 +183,12 @@ function openCreate(protocol: string): void {
   def.value = target
   editing.value = null
   resetForm()
-  Object.assign(form, { name: '', listen: '::', listenPort: undefined }, templateShells({}))
+  Object.assign(form, { name: '', listen: '::', listenPort: undefined, serverId: 0 }, templateShells({}))
   normalizeTransportConfig(protocol, form)
   templateLoading.value = true
   visible.value = true
   const certTask = target.tls ? reloadCerts(seq) : Promise.resolve()
+  const serverTask = reloadServers(seq)
   const tplTask = fetchInboundTemplate(protocol)
     .then((tpl) => {
       if (seq !== loadSeq || !visible.value) return
@@ -186,7 +202,7 @@ function openCreate(protocol: string): void {
     .finally(() => {
       if (seq === loadSeq) templateLoading.value = false
     })
-  void Promise.all([tplTask, certTask])
+  void Promise.all([tplTask, certTask, serverTask])
 }
 
 /** 编辑：立即打开并回填现有监听与配置，证书列表并发异步刷新 */
@@ -213,8 +229,9 @@ function openEdit(row: Inbound): void {
   if (currentTls && !currentTls.ech) currentTls.ech = { enabled: false }
   if (row.protocol === 'hysteria2' && !cfg.masquerade) cfg.masquerade = { type: '' }
   normalizeTransportConfig(row.protocol, cfg)
-  Object.assign(form, { name: row.name, listen: row.listen, listenPort: row.listenPort }, cfg)
+  Object.assign(form, { name: row.name, listen: row.listen, listenPort: row.listenPort, serverId: row.serverId ?? 0 }, cfg)
   if (target.tls) void reloadCerts(seq)
+  void reloadServers(seq)
   visible.value = true
 }
 
@@ -228,6 +245,28 @@ async function reloadCerts(seq = loadSeq): Promise<void> {
   } finally {
     if (seq === loadSeq) certsLoading.value = false
   }
+}
+
+/** 拉取服务器下拉选项（本机固定 id=0）；失败时下拉仍保留本机 */
+async function reloadServers(seq = loadSeq): Promise<void> {
+  try {
+    const list = await listServers()
+    if (seq === loadSeq) servers.value = list
+  } catch {
+    // 静默：服务器列表失败时只提供本机
+  }
+}
+
+/** 切到远程服务器时清理主控本机 path 证书引用（远程入站只能内联 managed 证书或手填节点路径） */
+function handleServerChange(): void {
+  if (!isRemote.value) return
+  const tls = form.tls && typeof form.tls === 'object' ? (form.tls as Record<string, unknown>) : null
+  const certID = typeof tls?.certId === 'number' ? tls.certId : 0
+  if (!tls || !certID) return
+  const cert = certs.value.find((item) => item.id === certID)
+  if (cert?.mode !== 'path') return
+  tls.certId = undefined
+  message.warn('该入站已切到远程服务器，不能引用主控本机路径证书；请改选面板存储证书，或在入站 TLS 中直接填写节点上的路径')
 }
 
 /** TLS 前置依赖快捷跳转：展开分组卡、滚动到位并高亮脉冲（无滚动余量的视口下高亮是唯一可见反馈） */
@@ -255,7 +294,7 @@ async function handleSave(): Promise<void> {
   if (!(await formRef.value?.validate())) return
   saving.value = true
   try {
-    const { name, listen, listenPort, ...config } = copy(form)
+    const { name, listen, listenPort, serverId, ...config } = copy(form)
     if (typeof config.overridePort !== 'number' || config.overridePort <= 0) delete config.overridePort
     // 协议要求必须 TLS：开关不可关闭，保存口径也强制为开启（双保险）
     if (def.value.tlsRequired) {
@@ -264,6 +303,7 @@ async function handleSave(): Promise<void> {
       config.tls = { ...prevTls, enabled: true }
     }
     const payload: InboundPayload = {
+      serverId: typeof serverId === 'number' ? serverId : 0,
       name: typeof name === 'string' ? name : '',
       protocol: def.value.protocol,
       listen: (typeof listen === 'string' && listen ? listen : '::') as ListenAddress,
@@ -306,6 +346,17 @@ defineExpose({ openCreate, openEdit })
           <u-input v-model="form.name" placeholder="留空自动按 协议-序号 生成" clearable />
         </u-form-item>
         <u-form-item
+          label="服务器"
+          field="serverId"
+          tips="入站归属的服务器，默认本机。远程服务器的入站会随保存推送到对应节点；远程入站不能引用主控本机路径证书，可直接在 TLS 中填写节点上的路径"
+        >
+          <u-select
+            v-model="form.serverId"
+            :options="serverOptions"
+            @update:model-value="handleServerChange"
+          />
+        </u-form-item>
+        <u-form-item
           label="监听地址"
           field="listen"
           :rules="{ required: '请选择监听地址' }"
@@ -320,7 +371,7 @@ defineExpose({ openCreate, openEdit })
         >
           <u-number-input v-model="form.listenPort" :min="1" :max="65535" placeholder="留空自动分配随机空闲端口" />
         </u-form-item>
-        <SchemaField v-for="d in def.basic" :key="d.field" :def="d" :model="form" :certs="certs" />
+        <SchemaField v-for="d in def.basic" :key="d.field" :def="d" :model="form" :certs="availableCerts" />
       </FormGroupCard>
 
       <FormGroupCard
@@ -349,7 +400,7 @@ defineExpose({ openCreate, openEdit })
         >
           <u-switch :model-value="true" disabled />
         </u-form-item>
-        <SchemaField v-for="d in tlsFields" :key="d.field" :def="d" :model="form" :certs="certs" />
+        <SchemaField v-for="d in tlsFields" :key="d.field" :def="d" :model="form" :certs="availableCerts" />
       </FormGroupCard>
 
       <FormGroupCard
@@ -360,11 +411,11 @@ defineExpose({ openCreate, openEdit })
         <p class="tls-empty">
           适用于 Cloudflare 等 CDN 中转。填写优选 IP 后，订阅将直连该 IP，SNI 与 Host 仍保持为 TLS 域名。留空则使用订阅入口地址和入站监听端口。这里的地址和端口只影响订阅，不改变源站监听。
         </p>
-        <SchemaField v-for="d in CDN_FIELDS" :key="d.field" :def="d" :model="form" :certs="certs" />
+        <SchemaField v-for="d in CDN_FIELDS" :key="d.field" :def="d" :model="form" :certs="availableCerts" />
       </FormGroupCard>
 
       <FormGroupCard v-if="advancedFields.length" v-model:collapsed="advancedCollapsed" title="高级选项">
-        <SchemaField v-for="d in advancedFields" :key="d.field" :def="d" :model="form" :certs="certs" />
+        <SchemaField v-for="d in advancedFields" :key="d.field" :def="d" :model="form" :certs="availableCerts" />
       </FormGroupCard>
 
       <div v-if="notes.length" class="form-notes">

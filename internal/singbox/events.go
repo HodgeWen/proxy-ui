@@ -41,7 +41,7 @@ func isInboundConnectionAttempt(message string) bool {
 //
 // 这不是网络层丢包率：TLS 握手失败、认证失败、异常断开、公网端口扫描都会产生错误日志，
 // 因此它反映的是「连接健康度」。回调只做内存累加，落库与流量桶共用同一个 flush 事务。
-func (s *StatsMonitor) observeLog(level boxlog.Level, message string) {
+func (c *Collector) observeLog(level boxlog.Level, message string) {
 	inbound, ok := inboundTagFromLog(message)
 	if !ok {
 		return
@@ -53,9 +53,9 @@ func (s *StatsMonitor) observeLog(level boxlog.Level, message string) {
 	}
 	now := time.Now()
 	key := inboundEventKey{Inbound: inbound, Start: bucketStartOf(now)}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delta := s.pendingEvents[key]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delta := c.pendingEvents[key]
 	if connection {
 		delta.Connections++
 	}
@@ -63,5 +63,5 @@ func (s *StatsMonitor) observeLog(level boxlog.Level, message string) {
 		delta.Errors++
 		delta.LastErrorAt = now
 	}
-	s.pendingEvents[key] = delta
+	c.pendingEvents[key] = delta
 }

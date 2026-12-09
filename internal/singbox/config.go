@@ -1,5 +1,11 @@
 package singbox
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+)
+
 // Config sing-box 运行配置（入站/出站/路由/DNS 由配置管理聚合生成）。
 type Config struct {
 	Log          *LogConfig       `json:"log,omitempty"`          // 日志
@@ -8,6 +14,17 @@ type Config struct {
 	Outbounds    []map[string]any `json:"outbounds,omitempty"`    // 出站列表（含策略组与 direct 兜底）
 	Route        *RouteConfig     `json:"route,omitempty"`        // 路由规则（全局规则聚合生成）
 	Experimental *Experimental    `json:"experimental,omitempty"` // 实验特性：统计服务与缓存文件
+}
+
+// ConfigHash 对规范化 JSON 做 sha256，节点用它上报当前在跑的配置，主控据此判断要不要补推。
+// 序列化失败时返回空串（配置本身非法，任何哈希都不匹配，会触发补推并由节点报错）。
+func ConfigHash(cfg Config) string {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // RouteConfig 路由配置：规则、规则集、未命中兜底出站与默认域名解析器。

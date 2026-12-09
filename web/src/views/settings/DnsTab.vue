@@ -623,7 +623,7 @@ onMounted(loadDNS)
       />
     </template>
 
-    <!-- 底部操作栏：与「订阅发布」页签保持一致 -->
+    <!-- 底部操作栏：与设置页其它页签保持一致 -->
     <div class="dns-footer">
       <span class="dns-footer-hint">保存后立即按新配置重建内核；起不来时自动回到上一份可用配置并提示失败原因。</span>
       <u-button

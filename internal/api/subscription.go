@@ -83,26 +83,6 @@ func (a *API) HandleSubscriptionGet(c *gin.Context) {
 	OK(c, res)
 }
 
-// HandleSubscriptionSettingsGet GET /api/subscription/settings 查询订阅节点直连地址、附加 IPv6 入口设置与本机公网 IPv6 探测结果。
-func (a *API) HandleSubscriptionSettingsGet(c *gin.Context) {
-	OK(c, a.subscriptionSettings())
-}
-
-// HandleSubscriptionSettingsSet PUT /api/subscription/settings 保存订阅节点直连地址或附加 IPv6 入口（只影响订阅导出，不重建内核）。
-func (a *API) HandleSubscriptionSettingsSet(c *gin.Context) {
-	var req subscriptionSettingsReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
-		return
-	}
-	view, err := a.saveSubscriptionSettings(req)
-	if err != nil {
-		Fail(c, http.StatusBadRequest, err.Error())
-		return
-	}
-	OK(c, view)
-}
-
 // HandleTokenPreview GET /api/subscription/tokens/:id/preview?format=sing-box|mihomo
 // 预览该用户的订阅配置：忽略停用、配额与到期，只要有启用中的节点就按格式渲染真实下发内容；
 // 无可用节点时返回 400 与明确原因。
@@ -716,31 +696,6 @@ func detectPublicIPv6s() []string {
 
 // registerTokenAITools 注册订阅用户相关的查询与写操作 AI 工具。
 func (a *API) registerTokenAITools() {
-	a.ai.Register(ai.Tool{
-		Name:        "get_subscription_settings",
-		Description: "查询订阅节点直连地址（serverHost）、附加 IPv6 入口设置（serverIpv6）以及本机网卡探测到的公网 IPv6 地址列表（detectedIpv6s）",
-		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
-		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
-			return a.subscriptionSettings(), nil
-		},
-	})
-	a.ai.Register(ai.Tool{
-		Name: "set_subscription_settings",
-		Description: "设置订阅节点直连地址（serverHost）或附加 IPv6 节点入口（serverIpv6），缺省字段保持原值，空串关闭（只影响订阅导出，无需重建内核）。" +
-			"坑点提醒：面板本身套了 Cloudflare 橙云时，serverHost 必须填未开橙云（灰云）的直连域名或源站 IP，否则直连节点不可用；" +
-			"serverIpv6 只为监听 :: 的双栈入站生成 -ipv6 节点（中转/CDN 覆盖不会套到 -ipv6 节点），配合设置页 DNS 的 ipv4_only 可实现客户端走 IPv6 连服务器、服务端出站保持纯 IPv4 防风控",
-		Parameters: toolParams(map[string]any{
-			"serverHost": toolProp("string", "节点直连地址（未开橙云的域名或服务器 IP，面板经 CDN 访问时必填；空串沿用请求 Host）"),
-			"serverIpv6": toolProp("string", "公网 IPv6 地址（推荐裸 IPv6）或纯 AAAA 域名，空串关闭"),
-		}),
-		Exec: func(_ context.Context, args json.RawMessage) (any, error) {
-			var req subscriptionSettingsReq
-			if err := decodeToolArgs(args, &req); err != nil {
-				return nil, err
-			}
-			return a.saveSubscriptionSettings(req)
-		},
-	})
 	a.ai.Register(ai.Tool{
 		Name:        "list_subscription_tokens",
 		Description: "列出全部订阅用户（含匿名 token、名称、配额、已用流量、到期时间、停用状态与各自节点）",

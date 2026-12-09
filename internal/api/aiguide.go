@@ -44,7 +44,7 @@ var guideTopics = []guideTopic{
    - config.overrideAddress 填入优选 IP（如 104.16.x.x）或接入 CF 的域名后，主节点订阅拨号地址会替换为它；若留空则连接订阅入口地址（此时必须保证该域名已在 CF 开启橙云代理）。
    - 若用 HTTPUpgrade 且 Host 留空，服务端会自动用具体的 tls.serverName 作为 Host 校验值。
 5. 面板同服与 IPv6 共存坑点：
-   - 如果面板自身也套了 Cloudflare 橙云，且面板内同时有未走 CDN 的直连入站（如 VLESS Reality / Hysteria2），必须在订阅全局设置里配置 serverHost（set_subscription_settings）为一个未开橙云（灰云）的直连域名或服务器公网 IP，否则直连节点也会被解析到 CF 边缘导致连不上！
+   - 如果面板自身也套了 Cloudflare 橙云，且面板内同时有未走 CDN 的直连入站（如 VLESS Reality / Hysteria2），必须在「服务器」页编辑本机（id=0）的节点直连地址（update_server），填一个未开橙云（灰云）的直连域名或服务器公网 IP，否则直连节点也会被解析到 CF 边缘导致连不上！
    - 中转/CDN 覆盖（overrideAddress / overridePort / cdn）**只作用于主节点**，不会作用于 -ipv6 附加节点；-ipv6 节点仍直连 serverIpv6 与入站 listenPort。`,
 	},
 	{
@@ -74,9 +74,10 @@ var guideTopics = []guideTopic{
    - 每位订阅用户拥有独立匿名链接 /sub/:token，客户端根据 User-Agent 或 ?format=sing-box|mihomo 自动输出对应格式；可用 preview_subscription 在面板侧预览真实导出结果（预览忽略停用/配额/到期，只要有启用节点即可预览）。
    - 勾选入站（nodeInbounds）即在该入站下为该用户创建独立凭据；停用（set_subscription_token_revoked）、超配额或到期后，该用户在各入站的身份会被暂停并从内核移除。
    - 配额用尽后可用 reset_user_traffic 清零流量恢复；怀疑链接泄露可用 reset_subscription_token 重置随机 token。
-2. 全局订阅设置（get_subscription_settings / set_subscription_settings）：
-   - **serverHost（节点直连地址）**：未填时主节点默认连接访问面板的 Host。面板套 CDN 时必须填写服务器直连域名（灰云）或公网 IP；已填 overrideAddress 的中转节点不受影响。
-   - **serverIpv6（IPv6 节点入口）**：填公网 IPv6 地址或纯 AAAA 域名后，自动为所有监听 "::" 的双栈入站额外派生「<入站名>-ipv6」节点并纳入策略组。调用 get_subscription_settings 可直接查看本机网卡探测到的公网 IPv6（detectedIpv6s）。
+2. 本机服务器入口（list_servers / update_server，id=0）：
+   - **host（节点直连地址）**：未填时本机主节点默认连接访问面板的 Host。面板套 CDN 时必须填写服务器直连域名（灰云）或公网 IP；已填 overrideAddress 的中转节点不受影响。远程节点使用各自服务器记录里的 host。
+   - **ipv6（IPv6 节点入口）**：填公网 IPv6 地址或纯 AAAA 域名后，自动为该服务器上所有监听 "::" 的双栈入站额外派生「<入站名>-ipv6」节点并纳入策略组。调用 list_servers 可直接查看本机网卡探测到的公网 IPv6（detectedIpv6s）。
+   - 远程服务器的 host / ipv6 在「服务器」页同一处编辑；入站表单里的「服务器」决定该入站归属哪台机器。
 3. 推荐「IPv6 连入 + 纯 IPv4 出站防风控」组合：
    - 主域名只保留 A 记录（不配 AAAA），避免主节点或客户端误走 IPv6；
    - serverIpv6 直接填服务器**裸 IPv6 地址**（不走域名，TLS SNI 会自动回落为主域名，泛域名证书校验仍正常）；
@@ -179,7 +180,7 @@ func (a *API) registerGuideAITools() {
 	a.ai.Register(ai.Tool{
 		Name: "diagnose_config",
 		Description: "对当前面板全部配置执行实时避坑体检：检查内核运行/回滚状态、聚合构建报错、所有启用入站的弱配置与 Cloudflare CDN 坑点、" +
-			"无用户入站、证书解析与过期、面板套 CDN 缺失 serverHost 风险、IPv6 入口与 DNS 策略匹配、规则顺序（geoip-cn 早于海外域名）、" +
+			"节点离线/版本不一致/配置待应用、无用户入站、证书解析与过期、面板套 CDN 缺失本机直连地址风险、IPv6 入口与 DNS 策略匹配、规则顺序（geoip-cn 早于海外域名）、" +
 			"规则集缺失 singBoxUrl、策略组循环或混入 direct、兜底出站悬空及订阅用户异常",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -224,13 +225,14 @@ func (a *API) diagnoseConfig() diagReport {
 	if st.PendingChanges {
 		add("warning", "kernel", "", "存在已保存但未生效的配置变更，内核当前运行在上一份可用回滚配置上")
 	}
-	if _, err := a.buildKernelConfig(); err != nil {
+	if _, err := a.buildKernelConfig(0); err != nil {
 		report.BuildConfigError = err.Error()
 		add("error", "kernel", "", "聚合内核配置失败: "+err.Error())
 	}
 
 	inSummary := a.diagnoseInbounds(add)
 	a.diagnoseCerts(add)
+	a.diagnoseServers(add)
 	dnsCfg := a.diagnoseDNS(add)
 	a.diagnoseSubscription(inSummary, dnsCfg, add)
 	a.diagnoseRouting(add)
@@ -261,15 +263,15 @@ func (a *API) diagnoseInbounds(add func(severity, category, target, msg string))
 	for _, u := range users {
 		activeUserCount[u.InboundID]++
 	}
-	certExists := map[uint]bool{}
+	certByID := map[uint]db.Certificate{}
 	var certs []db.Certificate
-	_ = a.db.Select("id").Find(&certs).Error
+	_ = a.db.Find(&certs).Error
 	for _, c := range certs {
-		certExists[c.ID] = true
+		certByID[c.ID] = c
 	}
 
 	for _, in := range inbounds {
-		if in.Listen == "" || in.Listen == singbox.ListenAll {
+		if in.ServerID == 0 && (in.Listen == "" || in.Listen == singbox.ListenAll) {
 			summary.hasDualStack = true
 		}
 		if activeUserCount[in.ID] == 0 {
@@ -280,18 +282,25 @@ func (a *API) diagnoseInbounds(add func(severity, category, target, msg string))
 			add("error", "inbound", in.Name, "入站配置解析失败: "+err.Error())
 			continue
 		}
-		relay := singbox.RelayOf(cfg)
-		if relay.CDN {
-			summary.hasCDNInbound = true
-		} else if strings.TrimSpace(relay.OverrideAddress) == "" {
-			summary.hasDirectInbound = true
+		if in.ServerID == 0 {
+			relay := singbox.RelayOf(cfg)
+			if relay.CDN {
+				summary.hasCDNInbound = true
+			} else if strings.TrimSpace(relay.OverrideAddress) == "" {
+				summary.hasDirectInbound = true
+			}
 		}
 		for _, w := range singbox.InboundWarnings(in.Protocol, cfg, in.ListenPort) {
 			add("warning", "inbound", in.Name, w)
 		}
 		if tls := singbox.InboundTLS(cfg); tls != nil && tls.Enabled &&
-			tls.CertMode == singbox.CertModeManaged && tls.CertID != 0 && !certExists[tls.CertID] {
-			add("error", "inbound", in.Name, fmt.Sprintf("引用的托管证书 ID=%d 不存在", tls.CertID))
+			tls.CertMode == singbox.CertModeManaged && tls.CertID != 0 {
+			cert, ok := certByID[tls.CertID]
+			if !ok {
+				add("error", "inbound", in.Name, fmt.Sprintf("引用的托管证书 ID=%d 不存在", tls.CertID))
+			} else if in.ServerID != 0 && cert.Mode == singbox.CertModePath {
+				add("error", "inbound", in.Name, fmt.Sprintf("远程服务器入站引用了路径证书 %s（主控本机路径），请在入站 TLS 中直接填写节点上的路径", cert.Name))
+			}
 		}
 	}
 	return summary
@@ -316,6 +325,43 @@ func (a *API) diagnoseCerts(add func(severity, category, target, msg string)) {
 			add("error", "cert", v.Name, fmt.Sprintf("证书已过期（%d 天前）", -*v.DaysLeft))
 		} else if *v.DaysLeft <= 14 {
 			add("warning", "cert", v.Name, fmt.Sprintf("证书将在 %d 天内到期，请及时更新", *v.DaysLeft))
+		}
+	}
+}
+
+// diagnoseServers 体检远程节点：离线、配置待应用、最近错误、版本不一致与远程配置聚合失败。
+func (a *API) diagnoseServers(add func(severity, category, target, msg string)) {
+	views, err := a.serverViews()
+	if err != nil {
+		add("error", "server", "", "读取服务器列表失败: "+err.Error())
+		return
+	}
+	current := ""
+	if a.selfUpdates != nil {
+		current = a.selfUpdates.CurrentVersion()
+	}
+	for _, view := range views {
+		if view.Local {
+			continue
+		}
+		if !view.Online {
+			add("warning", "server", view.Name, "节点离线：主控无法连接 agent，保存时该节点的配置会先记为待应用，恢复连接后自动补推")
+			if view.LastError != "" {
+				add("info", "server", view.Name, "离线原因: "+view.LastError)
+			}
+			continue
+		}
+		if view.Pending {
+			add("warning", "server", view.Name, "有已保存配置尚未在节点生效，主控会自动补推")
+		}
+		if view.LastError != "" {
+			add("warning", "server", view.Name, "最近错误: "+view.LastError)
+		}
+		if current != "" && view.Version != "" && view.Version != current {
+			add("warning", "server", view.Name, fmt.Sprintf("节点版本 %s 与主控版本 %s 不一致，可能在配置校验时被拒；可在服务器页更新节点到主控版本", view.Version, current))
+		}
+		if _, err := a.buildKernelConfig(view.ID); err != nil {
+			add("error", "server", view.Name, "该服务器配置聚合失败: "+err.Error())
 		}
 	}
 }

@@ -7,51 +7,21 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-
-	v2 "github.com/sagernet/sing-box/experimental/v2rayapi"
 
 	"proxy-ui/internal/db"
 )
 
-// 统计采集参数。
+// 统计落库参数。
 const (
-	statsInterval      = time.Second         // 采集周期
 	statsFlushEvery    = 5 * time.Second     // 落库窗口：窗口内差分在内存聚合，到期合并为单事务批量落库
 	statsRPCTimeout    = 3 * time.Second     // 单轮 RPC 超时：内核卡死时不能拖住采集循环
 	trafficBucketSize  = 5 * time.Minute     // 分时流量/连接事件桶宽
 	statsRetention     = 30 * 24 * time.Hour // 分时数据保留时长
 	statsPruneInterval = time.Hour           // 过期分时数据清理周期
+	statsInterval      = time.Second         // 采集周期
 )
-
-// StatsMonitor 内核统计采集：周期读取 v2ray 统计服务的按用户与按入站计数器。
-// 用户计数器负责累计流量、配额与实时速率；入站计数器只写入 5 分钟分时桶，供趋势图与热力图聚合。
-// 两类计数器分属不同命名空间，分别存基线与累计，避免入站名与用户名相同时互相覆盖。
-//
-// 同时监听内核日志（入站连接尝试/错误）写入连接事件桶；所有增量在同一个落库窗口
-// 合并为单事务批量落库（面板重启后累计值保留）。
-type StatsMonitor struct {
-	mgr *Manager
-	db  *gorm.DB
-
-	mu            sync.Mutex
-	conn          *grpc.ClientConn                      // v2ray 统计 gRPC 连接
-	gen           uint64                                // 连接对应的内核实例代号
-	last          map[string]CounterSet                 // 按用户计数器 tag -> 上次读数（差分基线）
-	lastInbound   map[string]CounterSet                 // 按入站计数器 tag -> 上次读数（差分基线）
-	pending       map[string]CounterSet                 // 落库窗口内已累计未落库的用户增量（已测得的流量，内核实例重建也不清）
-	pendingBucket map[trafficBucketKey]CounterSet       // 分时流量分桶增量
-	pendingEvents map[inboundEventKey]inboundEventDelta // 入站连接事件增量
-	onQuota       func(tokenIDs []uint)                 // 落库成功后的即时配额核对回调（api 侧注入，见 SetQuotaReconciler）
-	lastRtc       TrafficSample                         // 最近一次全局速率样本
-	lastAt        time.Time                             // 速率样本时间
-
-	ownersMu sync.Mutex
-	owners   map[string]uint // 用户归属缓存：用户名 -> 订阅用户 ID（nil＝未加载或已失效）
-}
 
 // trafficBucketKey 分时流量桶的内存键。
 type trafficBucketKey struct {
@@ -75,34 +45,57 @@ type inboundEventDelta struct {
 
 // CounterSet 单个 tag 的上/下行读数。
 type CounterSet struct {
-	Up   int64
-	Down int64
+	Up   int64 `json:"up,omitempty"`
+	Down int64 `json:"down,omitempty"`
 }
 
 // TrafficSample 全局速率样本（字节/秒）。
 type TrafficSample struct {
-	Up   int64
-	Down int64
+	Up   int64 `json:"up"`
+	Down int64 `json:"down"`
 }
 
-// NewStatsMonitor 构造统计采集器；database 为面板数据库。
-func NewStatsMonitor(mgr *Manager, database *gorm.DB) *StatsMonitor {
-	s := &StatsMonitor{
-		mgr: mgr, db: database,
-		last:          map[string]CounterSet{},
-		lastInbound:   map[string]CounterSet{},
-		pending:       map[string]CounterSet{},
-		pendingBucket: map[trafficBucketKey]CounterSet{},
-		pendingEvents: map[inboundEventKey]inboundEventDelta{},
+// Recorder 统计落库：把来自本机采集器与各节点的增量按 5 秒窗口单事务批量落库。
+// 采集与落库拆开，节点模式只需要采集（Collector），主控把多个来源汇进 Recorder。
+type Recorder struct {
+	db *gorm.DB
+
+	mu      sync.Mutex
+	pending Delta
+	sources []func() Delta
+	onQuota func(tokenIDs []uint) // 落库成功后的即时配额核对回调（api 侧注入，见 SetQuotaReconciler）
+
+	ownersMu sync.Mutex
+	owners   map[string]uint // 用户归属缓存：用户名 -> 订阅用户 ID（nil＝未加载或已失效）
+}
+
+// NewRecorder 构造统计落库器；database 为面板数据库。
+func NewRecorder(database *gorm.DB) *Recorder {
+	return &Recorder{db: database}
+}
+
+// Add 把任意来源的增量并入待落库窗口（线程安全）。
+func (r *Recorder) Add(d Delta) {
+	if d.Empty() {
+		return
 	}
-	mgr.SetLogObserver(s.observeLog)
-	return s
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pending.Merge(d)
 }
 
-// Run 常驻采集直至 ctx 取消：每秒差分，按落库窗口批量落库，按小时清理过期分时数据。
-func (s *StatsMonitor) Run(ctx context.Context) {
-	tick := time.NewTicker(statsInterval)
-	defer tick.Stop()
+// AddSource 注册一个「每次落库前先拉取」的来源（主控本机 Collector.Drain 注册在这里）。
+func (r *Recorder) AddSource(fn func() Delta) {
+	if fn == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sources = append(r.sources, fn)
+}
+
+// Run 常驻落库直至 ctx 取消：按落库窗口批量落库，按小时清理过期分时数据。
+func (r *Recorder) Run(ctx context.Context) {
 	flush := time.NewTicker(statsFlushEvery)
 	defer flush.Stop()
 	prune := time.NewTicker(statsPruneInterval)
@@ -110,23 +103,36 @@ func (s *StatsMonitor) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			s.flushPending() // 退出前把窗口内已测得的增量落库，尽量不丢数
-			s.reset()
+			r.flushPending() // 退出前把窗口内已测得的增量落库，尽量不丢数
 			return
-		case <-tick.C:
-			s.collect(ctx)
 		case <-flush.C:
-			s.flushPending()
+			r.flushPending()
 		case <-prune.C:
-			s.pruneExpired()
+			r.pruneExpired()
 		}
 	}
 }
 
+// SetQuotaReconciler 注入「落库成功后即时核对配额」回调（参数为本轮有流量的订阅用户 ID）。
+// 配额核对逻辑在 api 包，singbox 直接 import api 会成环，故由 api 侧装配时传入；缺省不核对。
+// 回调在落库 goroutine 同步执行。
+func (r *Recorder) SetQuotaReconciler(fn func(tokenIDs []uint)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onQuota = fn
+}
+
+// InvalidateOwners 失效用户归属缓存：凡会改用户或订阅绑定的写操作落库后由 api 侧调用。
+func (r *Recorder) InvalidateOwners() {
+	r.ownersMu.Lock()
+	defer r.ownersMu.Unlock()
+	r.owners = nil
+}
+
 // pruneExpired 删除超过保留期的分时流量与连接事件桶。
-func (s *StatsMonitor) pruneExpired() {
+func (r *Recorder) pruneExpired() {
 	cutoff := time.Now().Add(-statsRetention).Unix()
-	if err := s.db.Transaction(func(tx *gorm.DB) error {
+	if err := r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("bucket_start < ?", cutoff).Delete(&db.TrafficBucket{}).Error; err != nil {
 			return err
 		}
@@ -136,232 +142,27 @@ func (s *StatsMonitor) pruneExpired() {
 	}
 }
 
-// Rates 返回最近一次全局速率样本及其采集时间。
-func (s *StatsMonitor) Rates() (TrafficSample, time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastRtc, s.lastAt
-}
-
-// SetQuotaReconciler 注入「落库成功后即时核对配额」回调（参数为本轮有流量的订阅用户 ID）。
-// 配额核对逻辑在 api 包，singbox 直接 import api 会成环，故由 api 侧装配时传入；缺省不核对。
-// 回调在采集 goroutine 同步执行（核对顺序与落库一致；期间采集暂停，计数器是绝对值，恢复后差分不丢）。
-func (s *StatsMonitor) SetQuotaReconciler(fn func(tokenIDs []uint)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.onQuota = fn
-}
-
-// InvalidateOwners 失效用户归属缓存：凡会改用户或订阅绑定的写操作落库后由 api 侧调用
-// （挂点在 applyKernelConfig 入口，即所有写 handler 的收口处），下轮落库按最新归属重建。
-func (s *StatsMonitor) InvalidateOwners() {
-	s.ownersMu.Lock()
-	defer s.ownersMu.Unlock()
-	s.owners = nil
-}
-
-// collect 单轮采集：读取按用户计数器并按 tag 差分累加进内存窗口累计。
-func (s *StatsMonitor) collect(ctx context.Context) {
-	// 内核实例每次重建计数器都会归零，基线必须同步清空，否则会把新读数算成增量或漏记
-	if gen := s.mgr.Generation(); gen != s.currentGen() {
-		s.reset()
-	}
-	conn, err := s.clientConn()
-	if err != nil {
-		return // 内核未运行或统计服务未就绪，下轮重试
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, statsRPCTimeout)
-	defer cancel()
-	values, inboundValues, err := s.queryCounters(rpcCtx, conn)
-	if err != nil {
-		// 只是一次查询失败（超时/瞬断）：内核实例没变、计数器还在原值上，
-		// 此时绝不能清空基线——否则下轮会把「自内核启动以来的总量」当成增量重复累加。
-		if gen := s.mgr.Generation(); gen != s.currentGen() {
-			s.reset()
-		}
-		return
-	}
-	s.accumulateAll(values, inboundValues)
-}
-
-// currentGen 返回当前连接对应的实例代号。
-func (s *StatsMonitor) currentGen() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.gen
-}
-
-// clientConn 返回统计服务连接（实例代号变化时重建连接并清空基线）。
-func (s *StatsMonitor) clientConn() (*grpc.ClientConn, error) {
-	addr := s.mgr.StatsAddr()
-	if addr == "" {
-		return nil, errNoStatsAddr
-	}
-	gen := s.mgr.Generation()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conn != nil && s.gen == gen {
-		return s.conn, nil
-	}
-	if s.conn != nil {
-		_ = s.conn.Close()
-		s.conn = nil
-	}
-	conn, err := grpc.NewClient("passthrough:///"+addr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
-	if err != nil {
-		return nil, err
-	}
-	s.conn, s.gen = conn, gen
-	s.last = map[string]CounterSet{}        // 新实例计数器从零开始
-	s.lastInbound = map[string]CounterSet{} // 入站计数器同样归零
-	return conn, nil
-}
-
-// reset 关闭连接并清空基线与速率样本；不清待落库增量——那是已测得的流量，与实例无关。
-func (s *StatsMonitor) reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conn != nil {
-		_ = s.conn.Close()
-		s.conn = nil
-	}
-	s.gen = 0
-	s.last = map[string]CounterSet{}
-	s.lastInbound = map[string]CounterSet{}
-	s.lastRtc = TrafficSample{}
-	s.lastAt = time.Time{}
-}
-
-// queryCounters 一次查询取回全部按用户与按入站计数器的当前值。
-//
-// QueryStats 的返回已带各计数器数值，无需再逐个 GetStats，避免每秒 N 次 RPC。
-// 两种计数器共用返回列表但分属不同命名空间，分别解析避免入站名与用户名相同时互相覆盖。
-func (s *StatsMonitor) queryCounters(ctx context.Context, conn *grpc.ClientConn) (map[string]CounterSet, map[string]CounterSet, error) {
-	var resp v2.QueryStatsResponse
-	if err := invokeStats(ctx, conn, "QueryStats", &v2.QueryStatsRequest{Patterns: []string{"user>>>", "inbound>>>"}}, &resp); err != nil {
-		return nil, nil, err
-	}
-	values := make(map[string]CounterSet, len(resp.GetStat())/2)
-	inboundValues := make(map[string]CounterSet, len(resp.GetStat())/2)
-	for _, stat := range resp.GetStat() {
-		name := stat.GetName()
-		if user, ok := userCounter(name); ok {
-			set := values[user]
-			if isUplink(name) {
-				set.Up = stat.GetValue()
-			} else {
-				set.Down = stat.GetValue()
-			}
-			values[user] = set
-			continue
-		}
-		if inbound, ok := inboundCounter(name); ok {
-			set := inboundValues[inbound]
-			if isUplink(name) {
-				set.Up = stat.GetValue()
-			} else {
-				set.Down = stat.GetValue()
-			}
-			inboundValues[inbound] = set
-		}
-	}
-	return values, inboundValues, nil
-}
-
-// accumulate 把按用户读数差分累加进内存窗口累计（测试与兼容入口）。
-func (s *StatsMonitor) accumulate(values map[string]CounterSet) {
-	s.accumulateAll(values, nil)
-}
-
-// accumulateAll 把用户与入站读数差分累加进内存窗口累计，并计算全局速率。
-// 用户计数器负责累计/配额/速率；入站计数器负责分时总量与各入站趋势。
-func (s *StatsMonitor) accumulateAll(values, inboundValues map[string]CounterSet) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	prev := s.last
-	next := make(map[string]CounterSet, len(values))
-	var totalUp, totalDown int64
-	for user, cur := range values {
-		next[user] = cur
-		old := prev[user]
-		up := max(cur.Up-old.Up, 0)
-		down := max(cur.Down-old.Down, 0)
-		totalUp += up
-		totalDown += down
-		if up > 0 || down > 0 {
-			d := s.pending[user]
-			d.Up += up
-			d.Down += down
-			s.pending[user] = d
-		}
-	}
-	now := time.Now()
-	start := bucketStartOf(now)
-	prevInbound := s.lastInbound
-	nextInbound := make(map[string]CounterSet, len(inboundValues))
-	for inbound, cur := range inboundValues {
-		nextInbound[inbound] = cur
-		old := prevInbound[inbound]
-		up := max(cur.Up-old.Up, 0)
-		down := max(cur.Down-old.Down, 0)
-		if up == 0 && down == 0 {
-			continue
-		}
-		s.addBucketLocked(db.TrafficScopeInbound, inbound, start, CounterSet{Up: up, Down: down})
-		s.addBucketLocked(db.TrafficScopeTotal, "", start, CounterSet{Up: up, Down: down})
-	}
-	// 跨周期采样（如 RPC 超时）按实际经过秒数归一化，避免下轮出现多倍速率尖峰
-	if !s.lastAt.IsZero() {
-		if dt := now.Sub(s.lastAt); dt > statsInterval+500*time.Millisecond {
-			sec := dt.Seconds()
-			totalUp = int64(float64(totalUp) / sec)
-			totalDown = int64(float64(totalDown) / sec)
-		}
-	}
-	s.last = next
-	s.lastInbound = nextInbound
-	s.lastRtc = TrafficSample{Up: totalUp, Down: totalDown}
-	s.lastAt = now
-}
-
-// addBucketLocked 累加一个分时流量桶增量（调用方持 mu）。
-func (s *StatsMonitor) addBucketLocked(scope, series string, start int64, delta CounterSet) {
-	key := trafficBucketKey{Scope: scope, Series: series, Start: start}
-	d := s.pendingBucket[key]
-	d.Up += delta.Up
-	d.Down += delta.Down
-	s.pendingBucket[key] = d
-}
-
-// bucketStartOf 把时间对齐到 5 分钟桶起点（Unix 秒）。
-func bucketStartOf(t time.Time) int64 {
-	return t.Unix() - t.Unix()%int64(trafficBucketSize/time.Second)
-}
-
-// flushPending 落库窗口到期：取出窗口内累计的用户流量、分时桶与连接事件，单事务批量落库。
-// 落库失败把全部增量并回内存累计，下轮窗口重试（不丢数）；成功后对本轮有流量的订阅用户
+// flushPending 落库窗口到期：先拉取全部来源，再取出窗口内增量单事务批量落库。
+// 落库失败把全部增量并回内存，下轮窗口重试（不丢数）；成功后对本轮有流量的订阅用户
 // 即时核对配额，超限/到期的暂停不必再等周期核对循环。
-func (s *StatsMonitor) flushPending() {
-	s.mu.Lock()
-	if len(s.pending) == 0 && len(s.pendingBucket) == 0 && len(s.pendingEvents) == 0 {
-		s.mu.Unlock()
+func (r *Recorder) flushPending() {
+	for _, source := range r.sourcesSnapshot() {
+		r.Add(source())
+	}
+	r.mu.Lock()
+	if r.pending.Empty() {
+		r.mu.Unlock()
 		return
 	}
-	deltas := s.pending
-	buckets := s.pendingBucket
-	events := s.pendingEvents
-	s.pending = make(map[string]CounterSet, len(deltas))
-	s.pendingBucket = make(map[trafficBucketKey]CounterSet, len(buckets))
-	s.pendingEvents = make(map[inboundEventKey]inboundEventDelta, len(events))
-	hook := s.onQuota
-	s.mu.Unlock()
+	deltas := r.pending
+	r.pending = Delta{}
+	hook := r.onQuota
+	r.mu.Unlock()
 
-	tokenIDs, err := s.flush(deltas, buckets, events, time.Now())
+	tokenIDs, err := r.flush(deltas, time.Now())
 	if err != nil {
 		slog.Warn("统计流量批量落库失败，增量并回内存待下轮重试", "err", err)
-		s.requeue(deltas, buckets, events)
+		r.Add(deltas)
 		return
 	}
 	if hook != nil && len(tokenIDs) > 0 {
@@ -369,44 +170,23 @@ func (s *StatsMonitor) flushPending() {
 	}
 }
 
-// requeue 把未落库的增量并回内存累计（期间新采到的增量在另一份 map 上，两者相加即全量）。
-func (s *StatsMonitor) requeue(deltas map[string]CounterSet, buckets map[trafficBucketKey]CounterSet, events map[inboundEventKey]inboundEventDelta) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for tag, d := range deltas {
-		p := s.pending[tag]
-		p.Up += d.Up
-		p.Down += d.Down
-		s.pending[tag] = p
-	}
-	for key, d := range buckets {
-		p := s.pendingBucket[key]
-		p.Up += d.Up
-		p.Down += d.Down
-		s.pendingBucket[key] = p
-	}
-	for key, d := range events {
-		p := s.pendingEvents[key]
-		p.Connections += d.Connections
-		p.Errors += d.Errors
-		if d.LastErrorAt.After(p.LastErrorAt) {
-			p.LastErrorAt = d.LastErrorAt
-		}
-		s.pendingEvents[key] = p
-	}
+// sourcesSnapshot 复制已注册来源，避免持锁调用外部方法。
+func (r *Recorder) sourcesSnapshot() []func() Delta {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]func() Delta(nil), r.sources...)
 }
 
 // flush 把窗口增量合并落库：单事务内批量 upsert 用户流量、订阅用户累计、
 // 5 分钟流量桶与入站连接事件桶，返回本轮有流量的订阅用户 ID。
-// 单事务让各表同窗口一致、每窗口只 fsync 一次；任一步失败整体回滚，由调用方把增量并回内存重试。
-func (s *StatsMonitor) flush(deltas map[string]CounterSet, buckets map[trafficBucketKey]CounterSet, events map[inboundEventKey]inboundEventDelta, now time.Time) ([]uint, error) {
-	owners, err := s.userOwners()
+func (r *Recorder) flush(deltas Delta, now time.Time) ([]uint, error) {
+	owners, err := r.userOwners()
 	if err != nil {
 		return nil, err
 	}
-	userRows := make([]db.UserTraffic, 0, len(deltas))
+	userRows := make([]db.UserTraffic, 0, len(deltas.Users))
 	tokenDeltas := map[uint]CounterSet{}
-	for tag, d := range deltas {
+	for tag, d := range deltas.Users {
 		tokenID, alive := owners[tag]
 		if !alive {
 			// 用户已被删除（取消勾选/删订阅用户）：窗口内残留的增量直接丢弃。
@@ -430,26 +210,26 @@ func (s *StatsMonitor) flush(deltas map[string]CounterSet, buckets map[trafficBu
 			TokenID: tokenID, UploadBytes: d.Up, DownloadBytes: d.Down, UpdatedAt: now,
 		})
 	}
-	bucketRows := make([]db.TrafficBucket, 0, len(buckets))
-	for key, d := range buckets {
+	bucketRows := make([]db.TrafficBucket, 0, len(deltas.Buckets))
+	for _, d := range deltas.Buckets {
 		bucketRows = append(bucketRows, db.TrafficBucket{
-			Scope: key.Scope, SeriesKey: key.Series, BucketStart: key.Start,
+			Scope: d.Scope, SeriesKey: d.Series, BucketStart: d.Start,
 			UploadBytes: d.Up, DownloadBytes: d.Down, UpdatedAt: now,
 		})
 	}
-	eventRows := make([]db.InboundEventBucket, 0, len(events))
-	for key, d := range events {
+	eventRows := make([]db.InboundEventBucket, 0, len(deltas.Events))
+	for _, d := range deltas.Events {
 		row := db.InboundEventBucket{
-			Inbound: key.Inbound, BucketStart: key.Start,
+			Inbound: d.Inbound, BucketStart: d.Start,
 			Connections: d.Connections, Errors: d.Errors, UpdatedAt: now,
 		}
-		if !d.LastErrorAt.IsZero() {
-			lastErrorAt := d.LastErrorAt
+		if d.LastErrorAt != nil && !d.LastErrorAt.IsZero() {
+			lastErrorAt := *d.LastErrorAt
 			row.LastErrorAt = &lastErrorAt
 		}
 		eventRows = append(eventRows, row)
 	}
-	err = s.db.Transaction(func(tx *gorm.DB) error {
+	err = r.db.Transaction(func(tx *gorm.DB) error {
 		if len(userRows) > 0 {
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "tag"}},
@@ -518,18 +298,18 @@ func trafficIncrementSet(plainColumns ...string) clause.Set {
 
 // userOwners 返回 用户名 -> 所属订阅用户 ID（未绑定订阅的手动用户为 0）。
 // 结果缓存：全表扫描只在首轮落库与失效后发生，查询失败不写缓存。
-func (s *StatsMonitor) userOwners() (map[string]uint, error) {
-	s.ownersMu.Lock()
-	defer s.ownersMu.Unlock()
-	if s.owners != nil {
-		return s.owners, nil
+func (r *Recorder) userOwners() (map[string]uint, error) {
+	r.ownersMu.Lock()
+	defer r.ownersMu.Unlock()
+	if r.owners != nil {
+		return r.owners, nil
 	}
 	var users []db.InboundUser
-	if err := s.db.Find(&users).Error; err != nil {
+	if err := r.db.Find(&users).Error; err != nil {
 		return nil, err
 	}
 	var bindings []db.SubscriptionNode
-	if err := s.db.Find(&bindings).Error; err != nil {
+	if err := r.db.Find(&bindings).Error; err != nil {
 		return nil, err
 	}
 	byUser := make(map[uint]uint, len(bindings))
@@ -540,6 +320,6 @@ func (s *StatsMonitor) userOwners() (map[string]uint, error) {
 	for _, u := range users {
 		owners[u.Name] = byUser[u.ID]
 	}
-	s.owners = owners
+	r.owners = owners
 	return owners, nil
 }

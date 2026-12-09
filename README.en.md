@@ -54,6 +54,21 @@ To uninstall (keeps data by default; set `PURGE_DATA=1` to remove it as well):
 curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo bash -s uninstall
 ```
 
+### Multi-server nodes
+
+Add remote nodes from the panel's **Servers** page: a node only runs the embedded kernel plus an HTTPS agent — no database or UI. Copy the install command shown there and run it on the node:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HodgeWen/proxy-ui/main/scripts/install.sh | sudo bash -s -- node <key> 2096
+```
+
+- Node data lives in `/var/lib/proxy-ui-node`; the agent listens on `2096` by default.
+- **Only allow the master's IP to reach the agent port** in your firewall / cloud security group. The agent also uses a pinned TLS key derived from the access key plus Bearer auth.
+- Choose the owning server when creating an inbound; outbounds, rules and DNS stay global and are pushed to every node.
+- Certificates: for a remote inbound, choosing a panel-stored (managed) certificate makes the master inline its PEM into the node config, so no cert files are needed on the node. With different domains per node, upload one certificate per domain and select it on the matching inbound. The certificate page's "master host path" only applies to the master; for a remote node, enter the node-local path directly in the inbound TLS settings (suitable for node-local ACME renewal, but the panel will not monitor that file).
+- Saving while a node is offline never blocks: the config is marked pending and pushed automatically after reconnect. Traffic keeps accumulating on the node while the master is down and is backfilled on recovery.
+- A restarted node restores its last on-disk config before contacting the master; the master compares `configHash` and pushes only when needed.
+
 ### Manual install
 
 Grab the single-file binary for your platform from [GitHub Releases](https://github.com/HodgeWen/proxy-ui/releases):
@@ -81,7 +96,15 @@ Run manually (macOS / temporary debugging):
 ./proxy-ui-darwin-arm64 -addr :8080 -data ./data
 ```
 
-Flags: `-addr` listen address (default `:8080`), `-data` data directory (default `data`), `-db` database path (default `<data>/panel.db`).
+Flags: `-addr` listen address (default `:8080`), `-data` data directory (default `data`), `-db` database path (default `<data>/panel.db`). Node mode: `./proxy-ui node -addr :2096 -data ./node-data` (put `node.key` in the data directory first).
+
+### Database upgrades
+
+The panel uses explicit versioned migrations. Upgrading from v2 (single-server schema) to v3 (multi-server schema) runs automatically on startup and keeps the admin account, settings, inbounds/users, outbounds, rules, subscriptions and traffic, certificates and AI configuration. All existing inbounds are assigned to the local server (`server_id=0`).
+
+Before migrating, the database is backed up next to the original as `panel.db.bak-2` (a timestamp is appended if that file already exists). Keep the backup until the new version has been verified; the systemd install keeps data in `/var/lib/proxy-ui` by default.
+
+If the database version is lower than v2 (no automatic migration) or higher than this panel supports, the panel refuses to start and leaves the original database untouched (older versions are backed up first); follow the startup log and retry. A fresh database is created and marked with the current version automatically.
 
 ### First-time setup
 
@@ -96,16 +119,19 @@ Flags: `-addr` listen address (default `:8080`), `-data` data directory (default
 
 ## Architecture
 
-Single process: one Go binary carries the kernel instance, the embedded Vue SPA, the REST API, subscription endpoints and the AI proxy.
+One binary, two runtime forms: the master runs the local kernel, embedded Vue SPA, REST API, subscription endpoints, stats recorder and node Hub; `proxy-ui node` runs only the embedded kernel and an HTTPS agent. The master connects to nodes (HTTPS + Bearer), pushes on save and pulls traffic deltas every two seconds.
 
 ```mermaid
 flowchart LR
     Browser["Browser / Vue 3 SPA"] -->|REST + SSE| API["Gin API / auth"]
     API --> DB[("SQLite")]
     API --> AI["AI proxy / tool registry"]
-    API --> Kernel["sing-box 1.14.4<br/>in-process kernel"]
+    API --> Kernel["sing-box 1.14.4<br/>local kernel"]
+    API --> Hub["agent Hub"]
+    Hub -->|"push config / pull stats"| Node["Node<br/>sing-box + agent"]
     API --> Sub["/sub/:token"]
     Kernel --> Net["Inbounds / outbounds / rules / DNS"]
+    Node --> Net
     Sub --> S1["sing-box clients"]
     Sub --> S2["Clash / mihomo clients"]
     AI <-->|OpenAI-compatible SSE| Upstream["OpenAI / DeepSeek / local vLLM …"]
@@ -118,7 +144,7 @@ flowchart LR
 | Frameworks | Gin; Vue 3 + Vue Router + Pinia + `@veltra/desktop` + `@veltra/ai` |
 | Data | SQLite (glebarez/sqlite + GORM, pure Go, no CGO) |
 | Build | go modules; bun + Vite; frontend `dist` embedded via `go:embed` |
-| Deployment | Single binary + GitHub Releases + panel self-update |
+| Deployment | Single binary (master / `node` subcommand) + GitHub Releases + master / node self-update |
 
 > **Why the kernel must be embedded**: official sing-box release binaries are not built with `with_v2ray_api`, so per-user traffic is unavailable; Clash API connection metadata has no user field either. Only an embedded kernel with that tag makes per-user quotas work on shared inbound ports.
 

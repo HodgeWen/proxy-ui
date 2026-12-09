@@ -44,7 +44,7 @@ func TestDecodeToolArgs(t *testing.T) {
 }
 
 // TestModifyToolReportsKernelApplyFailure 写工具「落库成功 + 热应用失败」的回报语义：
-// 错误信息携带「已保存，但内核按新配置重建失败」，且数据库改动保留（修正后重试即可）。
+// 错误信息携带「已保存，但配置应用失败」，且数据库改动保留（修正后重试即可）。
 func TestModifyToolReportsKernelApplyFailure(t *testing.T) {
 	a := newInboundTestAPI(t)
 	// 制造无法聚合的存量配置：启用用户的凭据损坏 → buildKernelConfig 失败
@@ -60,7 +60,7 @@ func TestModifyToolReportsKernelApplyFailure(t *testing.T) {
 
 	_, err = a.ai.Call(context.Background(), "create_outbound",
 		json.RawMessage(`{"type":"socks","name":"via-tool"}`))
-	if err == nil || !strings.Contains(err.Error(), "已保存，但内核按新配置重建失败") {
+	if err == nil || !strings.Contains(err.Error(), "已保存，但配置应用失败") {
 		t.Fatalf("热应用失败应回报已保存语义, got %v", err)
 	}
 	var count int64
@@ -304,8 +304,8 @@ func TestAIToolsRegistryCompleteness(t *testing.T) {
 		{"create_policy_group", false},
 		{"update_policy_group", false},
 		{"delete_policy_group", true},
-		{"get_subscription_settings", false},
-		{"set_subscription_settings", false},
+		{"list_servers", false},
+		{"update_server", false},
 		{"list_subscription_tokens", false},
 		{"preview_subscription", false},
 		{"create_subscription_token", false},

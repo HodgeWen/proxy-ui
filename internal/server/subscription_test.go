@@ -660,18 +660,23 @@ func TestSubscriptionIPv6Settings(t *testing.T) {
 	srv, _ := newTestServer(t)
 	client := setupAdmin(t, srv.URL)
 
-	// 查询默认设置
-	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/subscription/settings", nil)
+	// 查询默认设置（本机固定 id=0）
+	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/servers", nil)
 	if code != http.StatusOK {
-		t.Fatalf("查询订阅设置失败: code=%d msg=%s", code, env.Msg)
+		t.Fatalf("查询服务器列表失败: code=%d msg=%s", code, env.Msg)
 	}
-	var initSettings struct {
-		ServerIPv6    string   `json:"serverIpv6"`
+	var servers []struct {
+		ID            uint     `json:"id"`
+		IPv6          string   `json:"ipv6"`
 		DetectedIPv6s []string `json:"detectedIpv6s"`
 	}
-	decodeData(t, env, &initSettings)
-	if initSettings.ServerIPv6 != "" {
-		t.Errorf("默认 serverIpv6 应为空, got %q", initSettings.ServerIPv6)
+	decodeData(t, env, &servers)
+	if len(servers) == 0 || servers[0].ID != 0 {
+		t.Fatalf("服务器列表第一行应为 id=0 的本机: %+v", servers)
+	}
+	initSettings := servers[0]
+	if initSettings.IPv6 != "" {
+		t.Errorf("默认 ipv6 应为空, got %q", initSettings.IPv6)
 	}
 	if initSettings.DetectedIPv6s == nil {
 		t.Error("detectedIpv6s 应序列化为数组而非 null")
@@ -679,22 +684,22 @@ func TestSubscriptionIPv6Settings(t *testing.T) {
 
 	// 非法输入被 400 拒绝
 	for _, bad := range []string{"1.2.3.4", "[2001:db8::1]:443", "v6.example.com:8443"} {
-		if code, _ := doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverIpv6": bad}); code != http.StatusBadRequest {
-			t.Errorf("非法 serverIpv6 %q 应返回 400, got %d", bad, code)
+		if code, _ := doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/0", map[string]string{"ipv6": bad}); code != http.StatusBadRequest {
+			t.Errorf("非法 ipv6 %q 应返回 400, got %d", bad, code)
 		}
 	}
 
 	// 保存规范化的 IPv6 入口
-	code, env = doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverIpv6": "[2001:0db8::1]"})
+	code, env = doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/0", map[string]string{"ipv6": "[2001:0db8::1]"})
 	if code != http.StatusOK {
-		t.Fatalf("保存 serverIpv6 失败: code=%d msg=%s", code, env.Msg)
+		t.Fatalf("保存 ipv6 失败: code=%d msg=%s", code, env.Msg)
 	}
 	var saved struct {
-		ServerIPv6 string `json:"serverIpv6"`
+		IPv6 string `json:"ipv6"`
 	}
 	decodeData(t, env, &saved)
-	if saved.ServerIPv6 != "2001:db8::1" {
-		t.Errorf("保存后应规范化为 2001:db8::1, got %q", saved.ServerIPv6)
+	if saved.IPv6 != "2001:db8::1" {
+		t.Errorf("保存后应规范化为 2001:db8::1, got %q", saved.IPv6)
 	}
 
 	// 创建双栈入站 + 仅 IPv4 入站 + 订阅用户
@@ -749,13 +754,13 @@ func TestSubscriptionIPv6Settings(t *testing.T) {
 		t.Errorf("预览内容应包含 -ipv6 节点:\n%s", preview.Content)
 	}
 
-	// 清空 serverIpv6 → 恢复仅下发单节点
-	if code, env := doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverIpv6": ""}); code != http.StatusOK {
-		t.Fatalf("清空 serverIpv6 失败: code=%d msg=%s", code, env.Msg)
+	// 清空 ipv6 → 恢复仅下发单节点
+	if code, env := doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/0", map[string]string{"ipv6": ""}); code != http.StatusOK {
+		t.Fatalf("清空 ipv6 失败: code=%d msg=%s", code, env.Msg)
 	}
 	_, _, sbBodyAfter := getSub(t, srv.URL+"/sub/"+view.Token+"?format=singbox", "SFM")
 	if obsAfter := subOutbounds(t, sbBodyAfter); obsAfter["vless-dual-ipv6"] != nil {
-		t.Errorf("清空 serverIpv6 后不应再下发 -ipv6 节点: %v", obsAfter)
+		t.Errorf("清空 ipv6 后不应再下发 -ipv6 节点: %v", obsAfter)
 	}
 }
 
@@ -765,44 +770,49 @@ func TestSubscriptionServerHostSettings(t *testing.T) {
 	client := setupAdmin(t, srv.URL)
 
 	// 默认值为空
-	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/subscription/settings", nil)
+	code, env := doJSON(t, client, http.MethodGet, srv.URL+"/api/servers", nil)
 	if code != http.StatusOK {
-		t.Fatalf("查询订阅设置失败: code=%d msg=%s", code, env.Msg)
+		t.Fatalf("查询服务器列表失败: code=%d msg=%s", code, env.Msg)
 	}
-	var initSettings struct {
-		ServerHost string `json:"serverHost"`
-		ServerIPv6 string `json:"serverIpv6"`
+	var servers []struct {
+		ID   uint   `json:"id"`
+		Host string `json:"host"`
+		IPv6 string `json:"ipv6"`
 	}
-	decodeData(t, env, &initSettings)
-	if initSettings.ServerHost != "" {
-		t.Errorf("默认 serverHost 应为空, got %q", initSettings.ServerHost)
+	decodeData(t, env, &servers)
+	if len(servers) == 0 || servers[0].ID != 0 {
+		t.Fatalf("服务器列表第一行应为 id=0 的本机: %+v", servers)
+	}
+	initSettings := servers[0]
+	if initSettings.Host != "" {
+		t.Errorf("默认 host 应为空, got %q", initSettings.Host)
 	}
 
 	// 非法输入被 400 拒绝
 	for _, bad := range []string{"https://direct.example.com", "direct.example.com:8443", "203.0.113.10/24", "[2001:db8::1]:443", "bad host"} {
-		if code, _ := doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverHost": bad}); code != http.StatusBadRequest {
-			t.Errorf("非法 serverHost %q 应返回 400, got %d", bad, code)
+		if code, _ := doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/0", map[string]string{"host": bad}); code != http.StatusBadRequest {
+			t.Errorf("非法 host %q 应返回 400, got %d", bad, code)
 		}
 	}
 
-	// 先设置 serverIpv6，再仅更新 serverHost，验证局部更新互不覆盖
-	if code, _ := doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverIpv6": "2001:db8::1"}); code != http.StatusOK {
-		t.Fatalf("设置 serverIpv6 失败: code=%d", code)
+	// 先设置 ipv6，再仅更新 host，验证局部更新互不覆盖
+	if code, _ := doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/0", map[string]string{"ipv6": "2001:db8::1"}); code != http.StatusOK {
+		t.Fatalf("设置 ipv6 失败: code=%d", code)
 	}
-	code, env = doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverHost": "Direct.Example.COM"})
+	code, env = doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/0", map[string]string{"host": "Direct.Example.COM"})
 	if code != http.StatusOK {
-		t.Fatalf("保存 serverHost 失败: code=%d msg=%s", code, env.Msg)
+		t.Fatalf("保存 host 失败: code=%d msg=%s", code, env.Msg)
 	}
 	var saved struct {
-		ServerHost string `json:"serverHost"`
-		ServerIPv6 string `json:"serverIpv6"`
+		Host string `json:"host"`
+		IPv6 string `json:"ipv6"`
 	}
 	decodeData(t, env, &saved)
-	if saved.ServerHost != "direct.example.com" {
-		t.Errorf("serverHost 应规范化为 direct.example.com, got %q", saved.ServerHost)
+	if saved.Host != "direct.example.com" {
+		t.Errorf("host 应规范化为 direct.example.com, got %q", saved.Host)
 	}
-	if saved.ServerIPv6 != "2001:db8::1" {
-		t.Errorf("仅保存 serverHost 时不应清空 serverIpv6, got %q", saved.ServerIPv6)
+	if saved.IPv6 != "2001:db8::1" {
+		t.Errorf("仅保存 host 时不应清空 ipv6, got %q", saved.IPv6)
 	}
 
 	inDirect := createInbound(t, client, srv.URL, map[string]any{"name": "vless-direct", "protocol": "vless", "listen": "::"})
@@ -859,14 +869,14 @@ func TestSubscriptionServerHostSettings(t *testing.T) {
 		t.Errorf("预览内容应使用 direct.example.com:\n%s", preview.Content)
 	}
 
-	// 清空 serverHost → 回落到请求 Host（127.0.0.1），且不清空 serverIpv6
-	code, env = doJSON(t, client, http.MethodPut, srv.URL+"/api/subscription/settings", map[string]string{"serverHost": ""})
+	// 清空 host → 回落到请求 Host（127.0.0.1），且不清空 ipv6
+	code, env = doJSON(t, client, http.MethodPut, srv.URL+"/api/servers/0", map[string]string{"host": ""})
 	if code != http.StatusOK {
-		t.Fatalf("清空 serverHost 失败: code=%d msg=%s", code, env.Msg)
+		t.Fatalf("清空 host 失败: code=%d msg=%s", code, env.Msg)
 	}
 	decodeData(t, env, &saved)
-	if saved.ServerHost != "" || saved.ServerIPv6 != "2001:db8::1" {
-		t.Errorf("清空 serverHost 后设置异常: %+v", saved)
+	if saved.Host != "" || saved.IPv6 != "2001:db8::1" {
+		t.Errorf("清空 host 后设置异常: %+v", saved)
 	}
 	_, _, sbAfter := getSub(t, srv.URL+"/sub/"+view.Token+"?format=singbox", "SFM")
 	if obsAfter := subOutbounds(t, sbAfter); obsAfter["vless-direct"]["server"] != "127.0.0.1" {

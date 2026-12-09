@@ -7,6 +7,7 @@ import DashboardView from './views/DashboardView.vue'
 import InboundsView from './views/InboundsView.vue'
 import OutboundsView from './views/OutboundsView.vue'
 import RulesView from './views/RulesView.vue'
+import ServersView from './views/ServersView.vue'
 import SettingsView from './views/SettingsView.vue'
 import SubscriptionView from './views/SubscriptionView.vue'
 
@@ -22,7 +23,7 @@ export interface AiPageTarget {
 }
 
 const RULES_SUBTITLE = '决定什么流量走哪个出站：自上而下逐条匹配，未命中走兜底出站'
-const SETTINGS_SUBTITLE = '账号、订阅发布、面板更新、AI 供应商、DNS（主题在底部导航的主题抽屉）'
+const SETTINGS_SUBTITLE = '账号、面板更新、AI 供应商、DNS（主题在底部导航的主题抽屉）'
 const DASHBOARD_SUBTITLE = '内核运行状态、实时速率与流量趋势'
 
 export const AI_PAGE_MAP: Partial<Record<string, AiPageTarget>> = {
@@ -110,12 +111,12 @@ export const AI_PAGE_MAP: Partial<Record<string, AiPageTarget>> = {
     subtitle: SETTINGS_SUBTITLE,
     props: { embedded: true, initialTab: 'dns' },
   },
-  get_subscription_settings: {
-    component: SettingsView,
-    panelTitle: '订阅发布设置',
-    title: '设置 · 订阅发布',
-    subtitle: SETTINGS_SUBTITLE,
-    props: { embedded: true, initialTab: 'publish' },
+  list_servers: {
+    component: ServersView,
+    panelTitle: '服务器',
+    title: '服务器',
+    subtitle: '本机与节点模式服务器：在线状态、版本、内核运行与配置同步',
+    props: {},
   },
   get_panel_versions: {
     component: SettingsView,

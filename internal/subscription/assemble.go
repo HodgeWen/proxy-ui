@@ -48,7 +48,8 @@ type Data struct {
 // NodeSpec 订阅组装输入的节点条目。
 type NodeSpec struct {
 	Tag       string // 节点 tag（入站名，客户端展示名）
-	Server    string // 独立服务器地址（空则使用订阅主地址）
+	Host      string // 节点所属服务器地址（优先于 Server）
+	Server    string // 兼容旧调用：独立服务器地址（空则使用订阅主地址）
 	IPv6      bool   // 是否为附加 IPv6 节点
 	VariantOf string // 若为某主节点的派生副本，记为主节点 Tag（策略组显式引用主节点时自动带上）
 	Protocol  string // 入站协议
@@ -77,8 +78,12 @@ func Assemble(server string, nodes []NodeSpec, groups []singbox.GroupEntry, rule
 		if !n.IPv6 && singbox.RelayOf(cfg).CDN {
 			insecure = false
 		}
+		host := n.Host
+		if host == "" {
+			host = n.Server
+		}
 		d.Nodes = append(d.Nodes, Node{
-			Tag: n.Tag, Server: n.Server, IPv6: n.IPv6, Protocol: n.Protocol, Port: n.Port, Config: cfg, Cred: cred, Insecure: insecure,
+			Tag: n.Tag, Server: host, IPv6: n.IPv6, Protocol: n.Protocol, Port: n.Port, Config: cfg, Cred: cred, Insecure: insecure,
 		})
 		nodeTags = append(nodeTags, n.Tag)
 		if n.VariantOf != "" {

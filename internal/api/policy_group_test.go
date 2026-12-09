@@ -96,7 +96,7 @@ func TestGroupAcceptsInboundMember(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := a.buildKernelConfig()
+	cfg, err := a.buildKernelConfig(0)
 	if err != nil {
 		t.Fatalf("内核配置应可聚合: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestRenameGroupUpdatesReferences(t *testing.T) {
 		t.Errorf("兜底出站应跟随改名, got %q", got)
 	}
 	// 改名后内核配置应能聚合（无悬空引用）
-	if _, err := a.buildKernelConfig(); err != nil {
+	if _, err := a.buildKernelConfig(0); err != nil {
 		t.Errorf("改名后内核配置应可聚合: %v", err)
 	}
 }
@@ -298,7 +298,7 @@ func TestRenameOutboundUpdatesReferences(t *testing.T) {
 	if got := a.getSetting(db.SettingRouteFinal); got != "hk2" {
 		t.Errorf("兜底出站应跟随改名, got %q", got)
 	}
-	if _, err := a.buildKernelConfig(); err != nil {
+	if _, err := a.buildKernelConfig(0); err != nil {
 		t.Errorf("改名后内核配置应可聚合: %v", err)
 	}
 }
@@ -442,7 +442,7 @@ func TestRenameAndMemberChangeInOneRequest(t *testing.T) {
 		!strings.Contains(err.Error(), "循环") {
 		t.Fatalf("改名+改成员构成环应被拒绝, got %v", err)
 	}
-	if _, err := a.buildKernelConfig(); err != nil {
+	if _, err := a.buildKernelConfig(0); err != nil {
 		t.Errorf("拒绝后库内不应留下环: %v", err)
 	}
 }

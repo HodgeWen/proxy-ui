@@ -43,7 +43,7 @@ const (
 // SupportedCertKeyTypes 自签密钥类型候选。
 var SupportedCertKeyTypes = []string{KeyTypeP256, KeyTypeRSA2048, KeyTypeEd25519}
 
-// certReq 创建/更新证书请求；managed 模式传 PEM 内容（上传或粘贴），path 模式传服务器本地路径。
+// certReq 创建/更新证书请求；managed 模式传 PEM 内容（上传或粘贴），path 模式传主控本机路径。
 type certReq struct {
 	Name     string `json:"name"`               // 名称备注
 	Mode     string `json:"mode"`               // 引用方式：managed / path
@@ -671,11 +671,11 @@ func (a *API) registerCertAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name: "create_cert",
-		Description: "录入 TLS 证书（managed 粘贴 PEM 内容，适合 Cloudflare Origin CA 证书或外部签发证书；path 引用服务器本地路径，适合 acme.sh/certbot 续期文件）；" +
+		Description: "录入 TLS 证书（managed 粘贴 PEM 内容，适合 Cloudflare Origin CA 证书或外部签发证书，主控会把 PEM 内联下发给使用它的远程节点；path 引用主控本机路径，适合主控本机的 acme.sh/certbot 续期文件，远程入站请在入站 TLS 里直接填写节点本地路径）；" +
 			"保存后可在入站 TLS 按 certId 引用",
 		Parameters: toolParams(map[string]any{
 			"name":     toolProp("string", "证书名称备注（唯一）"),
-			"mode":     toolProp("string", "引用方式：managed（粘贴 PEM）/ path（服务器路径）", singbox.CertModeManaged, singbox.CertModePath),
+			"mode":     toolProp("string", "引用方式：managed（粘贴 PEM，可下发远程节点）/ path（主控本机路径）", singbox.CertModeManaged, singbox.CertModePath),
 			"certPem":  toolProp("string", "managed 必填：证书 PEM 文本"),
 			"keyPem":   toolProp("string", "managed 必填：私钥 PEM 文本"),
 			"certPath": toolProp("string", "path 必填：服务器上证书文件绝对路径"),
@@ -695,7 +695,7 @@ func (a *API) registerCertAITools() {
 		Parameters: toolParams(map[string]any{
 			"id":       toolProp("integer", "证书 ID"),
 			"name":     toolProp("string", "证书名称备注"),
-			"mode":     toolProp("string", "引用方式：managed / path", singbox.CertModeManaged, singbox.CertModePath),
+			"mode":     toolProp("string", "引用方式：managed / path（主控本机路径）", singbox.CertModeManaged, singbox.CertModePath),
 			"certPem":  toolProp("string", "managed 模式：证书 PEM 文本"),
 			"keyPem":   toolProp("string", "managed 模式：私钥 PEM 文本"),
 			"certPath": toolProp("string", "path 模式：服务器上证书文件绝对路径"),

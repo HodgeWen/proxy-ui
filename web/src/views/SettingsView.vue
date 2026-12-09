@@ -1,4 +1,4 @@
-<!-- 设置页：UTabs 容器 + 5 个平级页签组件（./settings/）。keep-alive 让各页签组件切走保活，
+<!-- 设置页：UTabs 容器 + 4 个平级页签组件（./settings/）。keep-alive 让各页签组件切走保活，
       保留 DNS 未保存编辑等页签内状态；页签自身的加载 / 轮询清理见各组件内生命周期钩子。
       主题配置不在此页：外观已收进底部导航坞的「主题」抽屉，全局随时可调 -->
 <script setup lang="ts">
@@ -11,7 +11,6 @@ import AccountTab from './settings/AccountTab.vue'
 import AiTab from './settings/AiTab.vue'
 import DnsTab from './settings/DnsTab.vue'
 import PanelUpdateTab from './settings/PanelUpdateTab.vue'
-import PublishTab from './settings/PublishTab.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,14 +24,13 @@ const { embedded = false, initialTab } = defineProps<{
 
 const tabs: TabItem[] = [
   { key: 'account', name: '账号' },
-  { key: 'publish', name: '订阅发布' },
   { key: 'update', name: '面板更新' },
   { key: 'ai', name: 'AI 供应商' },
   { key: 'dns', name: 'DNS' },
 ]
 const tabKeys = new Set(tabs.map((tab) => tab.key))
 
-/** 支持从订阅用户页等入口带 ?tab=publish 直达对应页签；非法值回落到账号 */
+/** 支持从其它入口带 ?tab=update 等直达对应页签；非法值回落到账号 */
 function normalizeTab(tab: unknown): string {
   return typeof tab === 'string' && tabKeys.has(tab) ? tab : 'account'
 }
@@ -62,10 +60,6 @@ watch(active, (key) => {
   <u-tabs v-model="active" :items="tabs" keep-alive>
     <template #account>
       <AccountTab />
-    </template>
-
-    <template #publish>
-      <PublishTab />
     </template>
 
     <template #update>

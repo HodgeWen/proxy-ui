@@ -6,8 +6,16 @@ import (
 	"strings"
 )
 
-// CertResolver 把面板存储证书 ID 解析为证书/私钥绝对路径（含存在性校验，由 api 提供）。
-type CertResolver func(certID uint) (certPath, keyPath string, err error)
+// CertMaterial 证书解析结果：本机给路径，远程节点给内联 PEM（二选一）。
+type CertMaterial struct {
+	CertPath string
+	KeyPath  string
+	CertPEM  string
+	KeyPEM   string
+}
+
+// CertResolver 把面板存储证书 ID 解析为证书材料（路径或内联 PEM，由 api 按目标服务器给出）。
+type CertResolver func(certID uint) (CertMaterial, error)
 
 // InboundUserEntry 入站内的一个用户（凭据 + 用户名）。
 type InboundUserEntry struct {

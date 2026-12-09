@@ -19,7 +19,7 @@ func newInboundTestAPI(t *testing.T) *API {
 	if err != nil {
 		t.Fatalf("打开数据库失败: %v", err)
 	}
-	return New(database, nil, singbox.New(t.TempDir()), nil, nil, t.TempDir())
+	return New(database, nil, singbox.New(t.TempDir()), nil, nil, nil, nil, t.TempDir())
 }
 
 // TestHandleInboundTemplate 模板端点：七个协议各返回非空默认配置（VLESS 含预生成的
@@ -107,7 +107,7 @@ func TestCreateInboundCompletesRealityKeys(t *testing.T) {
 	if err := a.db.Create(&db.InboundUser{InboundID: in.ID, Name: "u1", Credential: string(rawCred), Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := a.buildKernelConfig()
+	cfg, err := a.buildKernelConfig(0)
 	if err != nil {
 		t.Fatalf("聚合内核配置失败: %v", err)
 	}

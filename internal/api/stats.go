@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
@@ -21,10 +20,29 @@ type realtimeStatsResp struct {
 }
 
 // HandleStatsRealtime GET /api/stats/realtime 实时速率概览
-// （缓存最近一次采集样本，不直接触发内核请求）。
+// （本机最近一次采集样本 + 各节点心跳上报速率，不直接触发内核请求）。
 func (a *API) HandleStatsRealtime(c *gin.Context) {
-	rates, at := a.stats.Rates()
-	OK(c, realtimeStatsResp{Up: rates.Up, Down: rates.Down, At: at})
+	OK(c, a.realtimeStats())
+}
+
+// realtimeStats 汇总本机与全部节点的实时速率。
+func (a *API) realtimeStats() realtimeStatsResp {
+	var out realtimeStatsResp
+	if a.local != nil {
+		out.Up, out.Down = 0, 0
+		rates, at := a.local.Rates()
+		out.Up, out.Down, out.At = rates.Up, rates.Down, at
+	}
+	if a.hub != nil {
+		for _, state := range a.hub.States() {
+			out.Up += state.Rate.Up
+			out.Down += state.Rate.Down
+		}
+	}
+	if out.At.IsZero() {
+		out.At = time.Now()
+	}
+	return out
 }
 
 // userTrafficNodeRow 订阅用户在当前绑定入站下的节点用量。
@@ -156,11 +174,7 @@ func (a *API) registerStatsAITools() {
 		Description: "查询实时流量速率：当前上行/下行速率（字节/秒）与采样时间",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
-			if a.stats == nil {
-				return nil, errors.New("统计服务未启用")
-			}
-			rates, at := a.stats.Rates()
-			return realtimeStatsResp{Up: rates.Up, Down: rates.Down, At: at}, nil
+			return a.realtimeStats(), nil
 		},
 	})
 	a.ai.Register(ai.Tool{

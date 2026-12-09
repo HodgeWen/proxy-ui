@@ -1,0 +1,540 @@
+<!-- 服务器页：本机（id=0）固定第一行 + 远程节点模式服务器。
+     本机只编辑节点直连地址与 IPv6 入口（只影响订阅）；远程节点可查看在线/版本/内核/pending/延迟、日志、接入命令、测速、更新与重置密钥。 -->
+<script setup lang="ts">
+import {
+  UAction,
+  UActionGroup,
+  UButton,
+  UDialog,
+  UForm,
+  UInput,
+  UNumberInput,
+  UTable,
+  UTag,
+  UTextarea,
+  defineTableColumns,
+  message,
+} from '@veltra/desktop'
+import type { FormExposed } from '@veltra/desktop'
+import { computed, nextTick, onMounted, reactive, shallowRef, useTemplateRef } from 'vue'
+
+import {
+  createServer,
+  deleteServer,
+  fetchServerInstall,
+  listServers,
+  pingServer,
+  resetServerKey,
+  updateServer,
+  updateServerNode,
+} from '../api/server'
+import type { ServerInfo } from '../api/server'
+import DialogFooter from '../components/DialogFooter.vue'
+import EmptyState from '../components/EmptyState.vue'
+import KernelLogDialog from '../components/KernelLogDialog.vue'
+import ListSurface from '../components/ListSurface.vue'
+import { confirmAction } from '../confirm-action'
+import { dialogStyle } from '../dialog-style'
+import { usePageActionsTarget } from '../embedded-page'
+import { copyText } from '../utils/clipboard'
+import { formatUptime } from '../utils/format'
+
+const pageActionsTarget = usePageActionsTarget()
+
+const servers = shallowRef<ServerInfo[]>([])
+const loading = shallowRef(true)
+const actingId = shallowRef<number | null>(null)
+const testing = shallowRef(false)
+const latencies = shallowRef<Record<number, number | string>>({})
+const localServer = computed(() => servers.value.find((server) => server.local) ?? null)
+const masterVersion = computed(() => localServer.value?.version ?? '')
+
+const columns = defineTableColumns([
+  { key: 'name', name: '名称', minWidth: 140 },
+  { key: 'host', name: '地址', minWidth: 230 },
+  { key: 'status', name: '状态', width: 120, align: 'center' },
+  { key: 'version', name: '版本', width: 170, align: 'center' },
+  { key: 'kernel', name: '内核', minWidth: 150 },
+  { key: 'latency', name: '延迟', width: 100, align: 'center' },
+  { key: 'actions', name: '操作', width: 180, align: 'center', fixed: 'right' },
+])
+
+let reqSeq = 0
+async function refresh(): Promise<void> {
+  const seq = ++reqSeq
+  try {
+    const list = await listServers()
+    if (seq !== reqSeq) return
+    servers.value = list
+    latencies.value = {}
+  } catch {
+    // 错误已由请求封装统一提示
+  } finally {
+    if (seq === reqSeq) loading.value = false
+  }
+}
+
+function hostText(row: ServerInfo): string {
+  if (row.local) return row.host || '跟随请求地址'
+  const host = row.host.includes(':') ? `[${row.host}]` : row.host
+  return row.agentPort ? `${host}:${row.agentPort}` : host
+}
+
+function versionMismatch(row: ServerInfo): boolean {
+  return !row.local && !!row.version && !!masterVersion.value && row.version !== masterVersion.value
+}
+
+// ---------- 节点测速 ----------
+
+function latencyText(row: ServerInfo): string {
+  if (row.local) return '本机'
+  const value = latencies.value[row.id]
+  if (value === undefined) return '—'
+  return typeof value === 'number' ? `${value} ms` : '失败'
+}
+
+function latencyTitle(row: ServerInfo): string | undefined {
+  const value = latencies.value[row.id]
+  return typeof value === 'string' ? value : undefined
+}
+
+async function handleSpeedTest(): Promise<void> {
+  const targets = servers.value.filter((row) => !row.local)
+  if (!targets.length) {
+    message.info('暂无远程节点可检测')
+    return
+  }
+  testing.value = true
+  try {
+    const results = await Promise.allSettled(
+      targets.map(async (row) => {
+        try {
+          const { latencyMs } = await pingServer(row.id)
+          latencies.value = { ...latencies.value, [row.id]: latencyMs }
+        } catch (err) {
+          latencies.value = { ...latencies.value, [row.id]: err instanceof Error ? err.message : '检测失败' }
+          throw err
+        }
+      }),
+    )
+    const failed = results.filter((result) => result.status === 'rejected').length
+    if (failed) message.warn(`${targets.length - failed} 个节点响应正常，${failed} 个检测失败`)
+    else message.success(`已完成 ${targets.length} 个节点测速`)
+  } finally {
+    testing.value = false
+  }
+}
+
+// ---------- 新建 / 编辑 ----------
+
+const formVisible = shallowRef(false)
+const editing = shallowRef<ServerInfo | null>(null)
+const saving = shallowRef(false)
+const formRef = useTemplateRef<FormExposed>('formRef')
+const form = reactive({
+  name: '',
+  host: '',
+  agentPort: 2096 as number | undefined,
+  ipv6: '',
+})
+
+const isLocalEdit = computed(() => editing.value?.local === true)
+const detectedIPv6s = computed(() => editing.value?.detectedIpv6s ?? [])
+
+function openCreate(): void {
+  editing.value = null
+  Object.assign(form, { name: '', host: '', agentPort: 2096, ipv6: '' })
+  formVisible.value = true
+  void nextTick(() => formRef.value?.clearValidate())
+}
+
+function openEdit(row: ServerInfo): void {
+  editing.value = row
+  Object.assign(form, {
+    name: row.name,
+    host: row.host,
+    agentPort: row.agentPort || 2096,
+    ipv6: row.ipv6,
+  })
+  formVisible.value = true
+  void nextTick(() => formRef.value?.clearValidate())
+}
+
+async function handleSave(): Promise<void> {
+  if (!(await formRef.value?.validate())) return
+  saving.value = true
+  try {
+    if (isLocalEdit.value) {
+      await updateServer(0, { host: form.host.trim(), ipv6: form.ipv6.trim() })
+      message.success('本机节点入口已保存，订阅将使用新地址')
+    } else if (editing.value) {
+      await updateServer(editing.value.id, {
+        name: form.name.trim(),
+        host: form.host.trim(),
+        agentPort: form.agentPort,
+        ipv6: form.ipv6.trim(),
+      })
+      message.success('服务器已保存，主控正在向节点推送配置')
+    } else {
+      const created = await createServer({
+        name: form.name.trim(),
+        host: form.host.trim(),
+        agentPort: form.agentPort,
+        ipv6: form.ipv6.trim(),
+      })
+      message.success('服务器已创建，请按接入命令安装节点')
+      showInstall(created)
+    }
+    formVisible.value = false
+    await refresh()
+  } catch {
+    // 错误已由请求封装统一提示
+  } finally {
+    saving.value = false
+  }
+}
+
+// ---------- 接入命令 / 重置密钥 ----------
+
+const installVisible = shallowRef(false)
+const installInfo = shallowRef<ServerInfo | null>(null)
+
+function showInstall(info: ServerInfo): void {
+  installInfo.value = info
+  installVisible.value = true
+}
+
+async function openInstall(row: ServerInfo): Promise<void> {
+  actingId.value = row.id
+  try {
+    showInstall(await fetchServerInstall(row.id))
+  } catch {
+    // 错误已由请求封装统一提示
+  } finally {
+    actingId.value = null
+  }
+}
+
+async function handleCopyInstall(): Promise<void> {
+  if (!installInfo.value?.installCommand) return
+  await copyText(installInfo.value.installCommand)
+}
+
+async function handleResetKey(row: ServerInfo): Promise<void> {
+  const ok = await confirmAction(
+    '重置接入密钥',
+    '重置后旧节点会立即失联，需要在节点服务器上重新执行新的接入命令。确认继续？',
+    true,
+    '重置',
+  )
+  if (!ok) return
+  actingId.value = row.id
+  try {
+    showInstall(await resetServerKey(row.id))
+    message.success('密钥已重置，请重新安装节点')
+    await refresh()
+  } catch {
+    // 错误已由请求封装统一提示
+  } finally {
+    actingId.value = null
+  }
+}
+
+async function handleUpdateNode(row: ServerInfo): Promise<void> {
+  const ok = await confirmAction(
+    '更新节点',
+    `将把节点更新到主控版本 ${masterVersion.value || '（当前版本）'} 并重启 agent，期间节点会短暂离线。确认继续？`,
+    false,
+    '更新',
+  )
+  if (!ok) return
+  actingId.value = row.id
+  try {
+    await updateServerNode(row.id)
+    message.success('更新已开始，节点将下载并重启；完成后重新进入本页即可查看状态')
+  } catch {
+    // 错误已由请求封装统一提示
+  } finally {
+    actingId.value = null
+  }
+}
+
+async function handleDelete(row: ServerInfo): Promise<void> {
+  const ok = await confirmAction(
+    '删除服务器',
+    `确认删除「${row.name}」吗？该服务器下仍有入站时会被拒绝；删除后节点需要重新接入才能恢复。`,
+    true,
+    '删除',
+  )
+  if (!ok) return
+  actingId.value = row.id
+  try {
+    await deleteServer(row.id)
+    message.success('服务器已删除')
+    await refresh()
+  } catch {
+    // 错误已由请求封装统一提示
+  } finally {
+    actingId.value = null
+  }
+}
+
+// ---------- 日志 ----------
+
+const logVisible = shallowRef(false)
+const logServer = shallowRef<ServerInfo | null>(null)
+
+function openLogs(row: ServerInfo): void {
+  logServer.value = row
+  logVisible.value = true
+}
+
+// ---------- 生命周期 ----------
+
+onMounted(() => {
+  void refresh()
+})
+</script>
+
+<template>
+  <Teleport defer :to="pageActionsTarget">
+    <u-button :loading="testing" @click="handleSpeedTest">检测速度</u-button>
+    <u-button type="primary" @click="openCreate">新建服务器</u-button>
+  </Teleport>
+
+  <ListSurface :loading="loading">
+    <template #meta>
+      共 {{ servers.length }} 台服务器 · {{ servers.filter((s) => s.online).length }} 在线
+    </template>
+
+    <u-table :columns="columns" :data="servers" row-key="id" :stripe="false">
+      <template #empty>
+        <EmptyState
+          v-if="!loading"
+          title="暂无服务器"
+          description="新建远程服务器并复制接入命令，在节点机器上执行后即可统一管理其入站与流量"
+          cta-text="新建服务器"
+          @cta="openCreate"
+        />
+      </template>
+
+      <template #column:name="{ rowData }">
+        <div class="name-cell">
+          <strong>{{ rowData.name }}</strong>
+          <u-tag v-if="rowData.local" type="info">本机</u-tag>
+        </div>
+      </template>
+
+      <template #column:host="{ rowData }">
+        <span class="mono cell-line" :title="hostText(rowData as ServerInfo)">{{ hostText(rowData as ServerInfo) }}</span>
+        <div v-if="rowData.ipv6" class="cell-sub mono cell-line" :title="rowData.ipv6">IPv6 · {{ rowData.ipv6 }}</div>
+      </template>
+
+      <template #column:status="{ rowData }">
+        <div class="tag-stack">
+          <u-tag :type="rowData.local || rowData.online ? 'success' : 'danger'">
+            {{ rowData.local ? '本机' : rowData.online ? '在线' : '离线' }}
+          </u-tag>
+          <u-tag v-if="rowData.pending" type="warning">待应用</u-tag>
+          <u-tag v-if="versionMismatch(rowData as ServerInfo)" type="warning">版本不一致</u-tag>
+        </div>
+        <div v-if="rowData.lastError" class="cell-sub is-warn cell-line" :title="rowData.lastError">
+          {{ rowData.lastError }}
+        </div>
+      </template>
+
+      <template #column:version="{ rowData }">
+        <span class="cell-line" :class="{ 'is-warn': versionMismatch(rowData as ServerInfo) }" :title="rowData.version || undefined">
+          {{ rowData.version || '—' }}
+        </span>
+      </template>
+
+      <template #column:kernel="{ rowData }">
+        <u-tag :type="rowData.kernelStatus.running ? 'success' : 'info'">
+          {{ rowData.kernelStatus.running ? '运行中' : '已停止' }}
+        </u-tag>
+        <div
+          v-if="rowData.kernelStatus.running"
+          class="cell-sub cell-line"
+          :title="rowData.kernelStatus.uptimeSeconds ? formatUptime(rowData.kernelStatus.uptimeSeconds) : undefined"
+        >
+          {{ rowData.kernelStatus.uptimeSeconds ? formatUptime(rowData.kernelStatus.uptimeSeconds) : '—' }}
+        </div>
+        <div v-else-if="rowData.kernelStatus.error" class="cell-sub is-warn cell-line" :title="rowData.kernelStatus.error">
+          {{ rowData.kernelStatus.error }}
+        </div>
+      </template>
+
+      <template #column:latency="{ rowData }">
+        <span class="mono" :title="latencyTitle(rowData as ServerInfo)">{{ latencyText(rowData as ServerInfo) }}</span>
+      </template>
+
+      <template #column:actions="{ rowData }">
+        <u-action-group :loading="actingId === rowData.id">
+          <u-action @run="openEdit(rowData as ServerInfo)">编辑</u-action>
+          <u-action @run="openLogs(rowData as ServerInfo)">日志</u-action>
+          <template v-if="!rowData.local">
+            <u-action @run="openInstall(rowData as ServerInfo)">接入命令</u-action>
+            <u-action @run="handleUpdateNode(rowData as ServerInfo)">更新</u-action>
+            <u-action @run="handleResetKey(rowData as ServerInfo)">重置密钥</u-action>
+            <u-action type="danger" @run="handleDelete(rowData as ServerInfo)">删除</u-action>
+          </template>
+        </u-action-group>
+      </template>
+    </u-table>
+  </ListSurface>
+
+  <!-- 新建 / 编辑 -->
+  <u-dialog
+    v-model="formVisible"
+    :title="isLocalEdit ? '本机节点入口' : editing ? '编辑服务器' : '新建服务器'"
+    :style="dialogStyle(620)"
+  >
+    <u-form ref="formRef" :model="form" :cols="1" label-width="96px">
+      <template v-if="!isLocalEdit">
+        <u-input
+          label="名称"
+          field="name"
+          placeholder="如：香港-1"
+          :rules="{ required: '请输入名称' }"
+          tips="仅用于面板展示，改名不会影响已有入站与订阅"
+        />
+        <u-input
+          label="节点地址"
+          field="host"
+          placeholder="节点域名或公网 IP"
+          :rules="{ required: '请输入节点地址' }"
+          tips="客户端连接与主控连接 agent 共用。填域名或 IP，不要带协议头、路径或端口；经 CDN 访问面板时请填节点直连地址"
+        />
+        <u-number-input
+          label="Agent 端口"
+          field="agentPort"
+          :min="1"
+          :max="65535"
+          tips="节点 agent 的 HTTPS 端口，默认 2096；请只在防火墙中对该端口放行主控 IP"
+        />
+      </template>
+      <u-input
+        v-if="isLocalEdit"
+        label="节点直连地址"
+        field="host"
+        placeholder="留空则跟随订阅请求 Host"
+        tips="本机入站订阅里使用的地址。面板套 CDN 时填未开橙云的直连域名或源站 IP；留空沿用请求 Host"
+      />
+      <u-input
+        label="IPv6 入口"
+        field="ipv6"
+        placeholder="留空关闭"
+        tips="可选的纯 IPv6 地址或纯 AAAA 域名；只为监听 :: 的双栈入站生成 -ipv6 节点"
+      />
+      <p v-if="isLocalEdit && detectedIPv6s.length" class="ipv6-hint">
+        本机公网 IPv6：
+        <u-button
+          v-for="addr in detectedIPv6s"
+          :key="addr"
+          text
+          type="primary"
+          size="small"
+          @click="form.ipv6 = addr"
+        >
+          {{ addr }}
+        </u-button>
+      </p>
+      <p class="form-hint">
+        {{ isLocalEdit
+          ? '只影响订阅导出的节点地址，不重建内核。'
+          : '保存后主控会立即向该节点推送完整配置；节点离线时配置会记为待应用，恢复连接后自动补推。' }}
+      </p>
+    </u-form>
+    <template #footer="{ close }">
+      <DialogFooter :loading="saving" @cancel="close" @confirm="handleSave" />
+    </template>
+  </u-dialog>
+
+  <!-- 接入命令 -->
+  <u-dialog v-model="installVisible" title="节点接入命令" :style="dialogStyle(760)">
+    <p class="install-note">
+      在节点服务器上以 root 执行以下命令。agent 只监听 HTTPS，请务必在防火墙 / 云安全组中只对主控服务器 IP 放行
+      {{ installInfo?.agentPort || 2096 }} 端口。
+    </p>
+    <u-textarea :model-value="installInfo?.installCommand ?? ''" readonly :rows="4" />
+    <p class="install-warn">
+      接入命令包含密钥，请勿公开分享；重置密钥后旧节点会立即失联，需要重新执行新命令。
+    </p>
+    <template #footer>
+      <u-button @click="installVisible = false">关闭</u-button>
+      <u-button type="primary" @click="handleCopyInstall">复制命令</u-button>
+    </template>
+  </u-dialog>
+
+  <KernelLogDialog
+    v-model:visible="logVisible"
+    :server-id="logServer?.id ?? 0"
+    :server-name="logServer?.name"
+  />
+</template>
+
+<style scoped>
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.name-cell strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name-cell .u-tag {
+  flex: none;
+}
+
+.cell-line {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-stack {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.cell-sub {
+  margin-top: 2px;
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
+}
+
+.cell-sub.is-warn,
+.is-warn {
+  color: var(--u-color-warning);
+}
+
+.ipv6-hint {
+  margin: 0 0 8px;
+  font-size: var(--u-font-size-main-small);
+  color: var(--u-text-color-second);
+}
+
+.form-hint,
+.install-note,
+.install-warn {
+  margin: 0 0 8px;
+  font-size: var(--u-font-size-main-small);
+  line-height: 1.7;
+  color: var(--u-text-color-second);
+}
+
+.install-warn {
+  color: var(--u-color-warning);
+}
+</style>

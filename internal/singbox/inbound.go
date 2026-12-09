@@ -867,34 +867,40 @@ func (t *TLSConfig) tlsJSON(forceEnabled, requireCert bool, resolve CertResolver
 		}
 	}
 	if requireCert {
-		certPath, keyPath, err := t.resolveCert(resolve)
+		material, err := t.resolveCert(resolve)
 		if err != nil {
 			return nil, err
 		}
-		tls["certificate_path"] = certPath
-		tls["key_path"] = keyPath
+		if material.CertPEM != "" && material.KeyPEM != "" {
+			tls["certificate"] = []string{material.CertPEM}
+			tls["key"] = []string{material.KeyPEM}
+		} else {
+			tls["certificate_path"] = material.CertPath
+			tls["key_path"] = material.KeyPath
+		}
 	}
 	return tls, nil
 }
 
-// resolveCert 解析证书引用为证书/私钥文件路径。
-func (t *TLSConfig) resolveCert(resolve CertResolver) (string, string, error) {
+// resolveCert 解析证书引用为证书材料。path 模式始终返回节点本地路径
+// （主控上的入站路径即本机路径，远程入站路径即节点本地路径）。
+func (t *TLSConfig) resolveCert(resolve CertResolver) (CertMaterial, error) {
 	switch t.CertMode {
 	case CertModeManaged:
 		if resolve == nil {
-			return "", "", fmt.Errorf("未提供面板证书解析器")
+			return CertMaterial{}, fmt.Errorf("未提供面板证书解析器")
 		}
 		if t.CertID == 0 {
-			return "", "", fmt.Errorf("未选择面板存储证书")
+			return CertMaterial{}, fmt.Errorf("未选择面板存储证书")
 		}
 		return resolve(t.CertID)
 	case CertModePath:
 		if t.CertPath == "" || t.KeyPath == "" {
-			return "", "", fmt.Errorf("本地证书路径不完整")
+			return CertMaterial{}, fmt.Errorf("本地证书路径不完整")
 		}
-		return t.CertPath, t.KeyPath, nil
+		return CertMaterial{CertPath: t.CertPath, KeyPath: t.KeyPath}, nil
 	}
-	return "", "", fmt.Errorf("未配置证书")
+	return CertMaterial{}, fmt.Errorf("未配置证书")
 }
 
 // generateRealityKeypair 生成 Reality x25519 密钥对（base64 raw url 编码，与 sing-box 一致）。

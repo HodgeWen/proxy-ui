@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +24,8 @@ import (
 // 用户统一在「订阅用户」页管理，入站视图只给出其下用户数量。
 type inboundView struct {
 	ID         uint            `json:"id"`         // 主键
+	ServerID   uint            `json:"serverId"`   // 所属服务器，0 = 本机
+	ServerName string          `json:"serverName"` // 服务器名称（本机为空）
 	Name       string          `json:"name"`       // 名称（内核入站 tag）
 	Protocol   string          `json:"protocol"`   // 协议
 	Listen     string          `json:"listen"`     // 监听地址
@@ -37,6 +40,7 @@ type inboundView struct {
 
 // inboundReq 创建/更新入站请求；Config 为空时按协议填默认值，ListenPort 为空时取随机空闲端口。
 type inboundReq struct {
+	ServerID   *uint           `json:"serverId"`   // 所属服务器，缺省 0（本机）
 	Name       string          `json:"name"`       // 名称，空时按 协议-序号 生成
 	Protocol   string          `json:"protocol"`   // 协议
 	Listen     string          `json:"listen"`     // 监听地址，空时默认双栈
@@ -45,9 +49,19 @@ type inboundReq struct {
 	Config     json.RawMessage `json:"config"`     // 连接层配置 JSON
 }
 
-// HandleInboundsList GET /api/inbounds 入站列表（支持 page/pageSize/all 分页，含各自用户数与启用总数）。
+// HandleInboundsList GET /api/inbounds 入站列表（支持 page/pageSize/all 分页与 serverId 过滤）。
 func (a *API) HandleInboundsList(c *gin.Context) {
-	res, err := a.inboundViewsPage(parsePageQuery(c))
+	var serverID *uint
+	if raw := c.Query("serverId"); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			Fail(c, http.StatusBadRequest, "参数错误: 非法的 serverId")
+			return
+		}
+		value := uint(id)
+		serverID = &value
+	}
+	res, err := a.inboundViewsPage(parsePageQuery(c), serverID)
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "查询入站列表失败: "+err.Error())
 		return
@@ -57,7 +71,7 @@ func (a *API) HandleInboundsList(c *gin.Context) {
 
 // inboundViews 查询全部入站并组装视图（AI 工具等内部调用）。
 func (a *API) inboundViews() ([]inboundView, error) {
-	res, err := a.inboundViewsPage(pageQuery{Page: 1, All: true})
+	res, err := a.inboundViewsPage(pageQuery{Page: 1, All: true}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -65,15 +79,21 @@ func (a *API) inboundViews() ([]inboundView, error) {
 }
 
 // inboundViewsPage 分页查询入站并组装视图。
-func (a *API) inboundViewsPage(q pageQuery) (pageResp[inboundView], error) {
+func (a *API) inboundViewsPage(q pageQuery, serverID *uint) (pageResp[inboundView], error) {
+	scope := func(tx *gorm.DB) *gorm.DB {
+		if serverID != nil {
+			return tx.Where("server_id = ?", *serverID)
+		}
+		return tx
+	}
 	var total, enabledTotal int64
-	if err := a.db.Model(&db.Inbound{}).Count(&total).Error; err != nil {
+	if err := scope(a.db.Model(&db.Inbound{})).Count(&total).Error; err != nil {
 		return pageResp[inboundView]{}, err
 	}
-	if err := a.db.Model(&db.Inbound{}).Where("enabled = ?", true).Count(&enabledTotal).Error; err != nil {
+	if err := scope(a.db.Model(&db.Inbound{})).Where("enabled = ?", true).Count(&enabledTotal).Error; err != nil {
 		return pageResp[inboundView]{}, err
 	}
-	query := a.db.Order("id")
+	query := scope(a.db.Order("id"))
 	if !q.All {
 		query = query.Offset((q.Page - 1) * q.PageSize).Limit(q.PageSize)
 	}
@@ -249,6 +269,18 @@ func (a *API) HandleInboundDelete(c *gin.Context) {
 // applyInboundReq 把请求字段应用到入站；返回是否需要重建该入站下的 Shadowsocks 用户密钥
 // （方法变更时密钥长度不符，必须在保存成功后整体重建）。所有校验通过后才写库。
 func (a *API) applyInboundReq(in *db.Inbound, req inboundReq, id uint, origProtocol, origName string) (bool, error) {
+	if req.ServerID != nil {
+		if *req.ServerID != 0 {
+			var count int64
+			if err := a.db.Model(&db.Server{}).Where("id = ?", *req.ServerID).Count(&count).Error; err != nil {
+				return false, fmt.Errorf("校验服务器失败: %w", err)
+			}
+			if count == 0 {
+				return false, fmt.Errorf("服务器不存在: %d", *req.ServerID)
+			}
+		}
+		in.ServerID = *req.ServerID
+	}
 	if req.Protocol != "" {
 		in.Protocol = req.Protocol
 	}
@@ -283,7 +315,7 @@ func (a *API) applyInboundReq(in *db.Inbound, req inboundReq, id uint, origProto
 		}
 		in.ListenPort = req.ListenPort
 	} else if in.ListenPort == 0 {
-		port, err := a.allocateInboundPort(in.Protocol, id)
+		port, err := a.allocateInboundPort(in.Protocol, in.ServerID, id)
 		if err != nil {
 			return false, err
 		}
@@ -320,10 +352,12 @@ func (a *API) applyInboundReq(in *db.Inbound, req inboundReq, id uint, origProto
 		ssRegen = regen
 	}
 	if tls := singbox.InboundTLS(cfg); tls != nil && tls.CertMode == singbox.CertModeManaged && tls.CertID != 0 {
-		var count int64
-		a.db.Model(&db.Certificate{}).Where("id = ?", tls.CertID).Count(&count)
-		if count == 0 {
+		var cert db.Certificate
+		if err := a.db.First(&cert, tls.CertID).Error; err != nil {
 			return false, fmt.Errorf("引用的证书不存在: %d", tls.CertID)
+		}
+		if in.ServerID != 0 && cert.Mode == singbox.CertModePath {
+			return false, fmt.Errorf("证书 %s 为路径引用（主控本机路径），远程服务器入站不能使用；请在入站 TLS 中直接填写节点上的证书路径", cert.Name)
 		}
 	}
 	raw, err := json.Marshal(cfg)
@@ -357,9 +391,9 @@ func (a *API) applyInboundReq(in *db.Inbound, req inboundReq, id uint, origProto
 			return false, fmt.Errorf("名称 %s 与出站或策略组同名，请换一个", in.Name)
 		}
 	}
-	a.db.Model(&db.Inbound{}).Where("listen_port = ? AND id <> ?", in.ListenPort, id).Count(&dup)
+	a.db.Model(&db.Inbound{}).Where("listen_port = ? AND server_id = ? AND id <> ?", in.ListenPort, in.ServerID, id).Count(&dup)
 	if dup > 0 {
-		return false, fmt.Errorf("端口 %d 已被其它入站占用", in.ListenPort)
+		return false, fmt.Errorf("端口 %d 已被本服务器上的其它入站占用", in.ListenPort)
 	}
 	return ssRegen, nil
 }
@@ -466,20 +500,20 @@ func (a *API) uniqueInboundName(protocol string, id uint) string {
 	}
 }
 
-// allocateInboundPort 分配一个未被占用且系统层面可绑定的随机端口。
-func (a *API) allocateInboundPort(protocol string, excludeID uint) (int, error) {
+// allocateInboundPort 分配一个未被占用的随机端口：本机还需系统层面可绑定；
+// 远程服务器只排除库里同服务器已占用的端口（真冲突时节点应用会失败并报错）。
+func (a *API) allocateInboundPort(protocol string, serverID, excludeID uint) (int, error) {
 	quic := singbox.QUICProtocol(protocol)
 	for range 200 {
 		port := singbox.RandomPortMin + rand.IntN(singbox.RandomPortMax-singbox.RandomPortMin)
 		var used int64
-		a.db.Model(&db.Inbound{}).Where("listen_port = ? AND id <> ?", port, excludeID).Count(&used)
+		a.db.Model(&db.Inbound{}).Where("listen_port = ? AND server_id = ? AND id <> ?", port, serverID, excludeID).Count(&used)
 		if used > 0 {
 			continue
 		}
-		if !portFree(port, quic) {
-			continue
+		if serverID != 0 || portFree(port, quic) {
+			return port, nil
 		}
-		return port, nil
 	}
 	return 0, fmt.Errorf("未能在 %d-%d 范围内找到空闲端口", singbox.RandomPortMin, singbox.RandomPortMax)
 }
@@ -506,7 +540,8 @@ func portFree(port int, quic bool) bool {
 func (a *API) inboundToView(in db.Inbound, userCount int64) inboundView {
 	cfg, err := singbox.ParseInboundConfig(in.Protocol, in.Config)
 	view := inboundView{
-		ID: in.ID, Name: in.Name, Protocol: in.Protocol, Listen: in.Listen,
+		ID: in.ID, ServerID: in.ServerID, ServerName: a.serverName(in.ServerID),
+		Name: in.Name, Protocol: in.Protocol, Listen: in.Listen,
 		ListenPort: in.ListenPort, Enabled: in.Enabled,
 		CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt,
 		UserCount: userCount,
@@ -661,7 +696,7 @@ func (a *API) inboundUserViews() ([]inboundUserView, error) {
 func (a *API) registerInboundAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_inbounds",
-		Description: "列出面板全部入站（含协议、监听地址与端口、启用状态、连接层配置、用户数与弱配置警示）",
+		Description: "列出面板全部入站（含所属服务器、协议、监听地址与端口、启用状态、连接层配置、用户数与弱配置警示）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
 			return a.inboundViews()
@@ -710,10 +745,11 @@ func (a *API) registerInboundAITools() {
 			"listenPort 省略或 0 时自动分配随机空闲端口（Cloudflare CDN 回源常用 443/2053/2083/2087/2096/8443 等）；" +
 			"注意新入站在无启用用户时不会写入内核配置，需再创建或更新订阅用户勾选该入站；保存后内核立即按新配置重建",
 		Parameters: toolParams(map[string]any{
+			"serverId":   toolProp("integer", "所属服务器 ID，0 或缺省为本机；可先调 list_servers 查询"),
 			"protocol":   toolProp("string", "入站协议", singbox.SupportedProtocols...),
 			"name":       toolProp("string", "入站名称，缺省按 协议-序号 生成"),
 			"listen":     toolProp("string", "监听地址：:: 双栈（默认） / 0.0.0.0 仅 IPv4 / 127.0.0.1 仅本机反代"),
-			"listenPort": toolProp("integer", "监听端口（1-65535），省略或 0 时自动分配 10000-60000 随机空闲端口"),
+			"listenPort": toolProp("integer", "监听端口（1-65535），省略或 0 时自动分配 10000-60000 随机空闲端口（远程服务器只排除库内同服务器已占用端口）"),
 			"config": map[string]any{"type": "object", "description": "协议连接层配置对象，缺省按协议填默认值（可先调 get_inbound_template 查看完整字段）：" +
 				"通用 TLS：tls{enabled,serverName,alpn,minVersion,maxVersion,ech{enabled,key,keyPath},certMode(managed/path),certId,certPath,keyPath}；" +
 				"通用监听：tcpFastOpen（QUIC 无效）、multiplex{enabled,padding}（仅 VLESS/Trojan/VMess/Shadowsocks 生效）；" +
@@ -740,6 +776,7 @@ func (a *API) registerInboundAITools() {
 			"修改 config 前必须先调用 list_inbounds 读取原 config，保留 Reality 密钥对、obfsPassword、psk 等既有字段后再整体传入；变更 protocol 时必须提供完整 config",
 		Parameters: toolParams(map[string]any{
 			"id":         toolProp("integer", "入站 ID"),
+			"serverId":   toolProp("integer", "迁移到的服务器 ID，0 为本机；缺省保持原服务器"),
 			"name":       toolProp("string", "入站名称"),
 			"protocol":   toolProp("string", "入站协议（变更协议时必须同时提供完整 config）", singbox.SupportedProtocols...),
 			"listen":     toolProp("string", "监听地址：:: / 0.0.0.0 / 127.0.0.1"),

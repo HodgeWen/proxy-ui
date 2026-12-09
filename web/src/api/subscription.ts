@@ -81,8 +81,7 @@ export function deleteSubscriptionToken(id: number): Promise<{ deleted: number }
   return request(`/api/subscription/tokens/${id}`, { method: 'DELETE' })
 }
 
-/** 订阅链接：面板同源子路径，客户端从哪个地址访问面板就从哪个地址拉取；format 省略时由客户端 UA 自适应 */
-export function subscriptionLink(token: string, format?: 'clash' | 'singbox'): string {
+/** 订阅链接：面板同源子路径，客户端从哪个地址访问面板就从哪个地址拉取；format 省略时由客户端 UA 自适应 */export function subscriptionLink(token: string, format?: 'clash' | 'singbox'): string {
   const base = `${window.location.origin}/sub/${token}`
   return format ? `${base}?format=${format}` : base
 }
@@ -103,27 +102,4 @@ export function previewSubscription(
   format: PreviewFormat,
 ): Promise<SubscriptionPreview> {
   return request(`/api/subscription/tokens/${id}/preview?format=${format}`, { silent: true })
-}
-
-/** 订阅全局设置：节点直连地址、附加 IPv6 入口与本机探测公网 IPv6 列表 */
-export interface SubscriptionSettings {
-  serverHost: string
-  serverIpv6: string
-  detectedIpv6s: string[]
-}
-
-/** 更新订阅全局设置请求（缺省字段保持原值） */
-export interface SubscriptionSettingsPayload {
-  serverHost?: string
-  serverIpv6?: string
-}
-
-/** 查询订阅节点直连地址、IPv6 入口设置与本机公网 IPv6 探测结果 */
-export function getSubscriptionSettings(): Promise<SubscriptionSettings> {
-  return request('/api/subscription/settings')
-}
-
-/** 保存订阅节点直连地址或 IPv6 入口（空串表示关闭；只影响订阅导出，不重建内核） */
-export function saveSubscriptionSettings(payload: SubscriptionSettingsPayload): Promise<SubscriptionSettings> {
-  return request('/api/subscription/settings', { method: 'PUT', body: payload })
 }

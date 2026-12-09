@@ -55,7 +55,7 @@ func newAuthTestAPI(t *testing.T, dbPath string) (*API, *gin.Engine, *memSession
 		t.Fatal(err)
 	}
 	sessions := newMemSessions()
-	a := New(database, sessions, nil, nil, nil, t.TempDir())
+	a := New(database, sessions, nil, nil, nil, nil, nil, t.TempDir())
 	r := gin.New()
 	r.POST("/api/setup", a.HandleSetup)
 	r.POST("/api/login", a.HandleLogin)

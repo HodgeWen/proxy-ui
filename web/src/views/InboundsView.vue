@@ -5,6 +5,8 @@
 <script setup lang="ts">
 import { deleteInbound, listInbounds, setInboundEnabled } from '../api/inbound'
 import type { Inbound } from '../api/inbound'
+import { listServers } from '../api/server'
+import type { ServerInfo } from '../api/server'
 import InboundForm from '../components/InboundForm.vue'
 import {
   UAction,
@@ -12,13 +14,14 @@ import {
   UButton,
   UDialog,
   UPaginator,
+  USelect,
   USwitch,
   UTable,
   UTag,
   defineTableColumns,
   message,
 } from '@veltra/desktop'
-import { onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 
 import { useAppNavigate } from '../app-navigation'
 import EmptyState from '../components/EmptyState.vue'
@@ -37,6 +40,7 @@ const pageActionsTarget = usePageActionsTarget()
 const appNavigate = useAppNavigate()
 
 const inbounds = shallowRef<Inbound[]>([])
+const servers = shallowRef<ServerInfo[]>([])
 const loading = shallowRef(true)
 const deletingId = shallowRef(0)
 const pickerVisible = shallowRef(false)
@@ -44,12 +48,19 @@ const pageNumber = shallowRef(1)
 const pageSize = shallowRef(20)
 const total = shallowRef(0)
 const enabledTotal = shallowRef(0)
+const serverFilter = shallowRef(-1)
 let reqSeq = 0
+
+const serverFilterOptions = computed(() => [
+  { label: '全部服务器', value: -1 },
+  ...servers.value.map((server) => ({ label: server.name, value: server.id })),
+])
 
 const inboundForm = useTemplateRef<InstanceType<typeof InboundForm>>('inboundForm')
 
 const columns = defineTableColumns([
   { key: 'name', name: '名称', minWidth: 160 },
+  { key: 'server', name: '服务器', width: 120 },
   { key: 'protocol', name: '协议', width: 150 },
   { key: 'listen', name: '监听', width: 170 },
   { key: 'users', name: '用户数', width: 90, align: 'center' },
@@ -63,7 +74,10 @@ async function refresh(): Promise<void> {
   const seq = ++reqSeq
   loading.value = true
   try {
-    const res = await listInbounds({ page: pageNumber.value, pageSize: pageSize.value })
+    const res = await listInbounds(
+      { page: pageNumber.value, pageSize: pageSize.value },
+      serverFilter.value >= 0 ? serverFilter.value : undefined,
+    )
     if (seq !== reqSeq) return
     if (res.items.length === 0 && pageNumber.value > 1 && res.total > 0) {
       pageNumber.value = Math.max(1, Math.ceil(res.total / pageSize.value))
@@ -119,7 +133,18 @@ async function handleDelete(row: Inbound): Promise<void> {
 }
 
 watch([pageNumber, pageSize], refresh)
-onMounted(refresh)
+watch(serverFilter, () => {
+  pageNumber.value = 1
+  void refresh()
+})
+onMounted(async () => {
+  void refresh()
+  try {
+    servers.value = await listServers()
+  } catch {
+    // 静默：筛选下拉仅保留「全部服务器」
+  }
+})
 </script>
 
 <template>
@@ -133,6 +158,9 @@ onMounted(refresh)
     <template #meta>
       共 {{ total }} 个入站 · {{ enabledTotal }} 个已启用
     </template>
+    <template #actions>
+      <u-select v-model="serverFilter" :options="serverFilterOptions" />
+    </template>
 
     <u-table :columns="columns" :data="inbounds" row-key="id" :stripe="false">
       <template #empty>
@@ -143,6 +171,11 @@ onMounted(refresh)
           cta-text="新建入站"
           @cta="pickerVisible = true"
         />
+      </template>
+      <template #column:server="{ rowData }">
+        <u-tag :type="rowData.serverId ? 'success' : 'info'">
+          {{ rowData.serverName || '本机' }}
+        </u-tag>
       </template>
       <template #column:protocol="{ rowData }">
         <u-tag :type="protocolDef(rowData.protocol)?.recommended ? 'success' : 'info'">

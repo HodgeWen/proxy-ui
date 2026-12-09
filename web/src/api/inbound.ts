@@ -25,6 +25,10 @@ export interface InboundStreamConfig {
 /** 入站（后端视图：config 为连接层嵌套对象，warnings 为弱配置警示） */
 export interface Inbound {
   id: number
+  /** 所属服务器，0 = 本机 */
+  serverId: number
+  /** 服务器名称（本机为空） */
+  serverName: string
   name: string
   protocol: string
   listen: ListenAddress
@@ -40,6 +44,8 @@ export interface Inbound {
 
 /** 创建/更新入站请求（listenPort 缺省时后端分配随机空闲端口） */
 export interface InboundPayload {
+  /** 所属服务器，0 或省略为本机 */
+  serverId?: number
   name: string
   protocol: string
   listen: ListenAddress
@@ -47,9 +53,11 @@ export interface InboundPayload {
   config: Record<string, unknown> & Partial<InboundStreamConfig>
 }
 
-/** 分页查询入站列表 */
-export function listInbounds(query?: PageQuery): Promise<PageResult<Inbound>> {
-  return request<PageResult<Inbound>>(`/api/inbounds${pageQuerySuffix(query)}`)
+/** 分页查询入站列表；serverId 省略查全部，0 为本机 */
+export function listInbounds(query?: PageQuery, serverId?: number): Promise<PageResult<Inbound>> {
+  let url = `/api/inbounds${pageQuerySuffix(query)}`
+  if (serverId !== undefined) url += `${url.includes('?') ? '&' : '?'}serverId=${serverId}`
+  return request<PageResult<Inbound>>(url)
 }
 
 /** 查询全部入站（供策略组与订阅勾选下拉使用） */

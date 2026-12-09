@@ -87,6 +87,7 @@ func (a *API) registerAITools() {
 	a.registerRuleAITools()
 	a.registerDefaultRoutingAITools()
 	a.registerGroupAITools()
+	a.registerServerAITools()
 	a.registerTokenAITools()
 	a.registerDNSAITools()
 	a.registerStatsAITools()
@@ -104,7 +105,7 @@ func (a *API) registerModify(tool ai.Tool) {
 			return nil, err
 		}
 		if err := a.applyKernelConfig(ctx); err != nil {
-			return nil, fmt.Errorf("已保存，但内核按新配置重建失败: %w", err)
+			return nil, fmt.Errorf("已保存，但配置应用失败: %w", err)
 		}
 		return result, nil
 	}
