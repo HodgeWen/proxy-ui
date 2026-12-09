@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.8 (2026-12-09)
+
+### 新增
+
+- 安装脚本 `scripts/install.sh` 支持一键远程安装：不传本地二进制路径时自动从 GitHub Releases 拉取最新版 `linux/amd64` 二进制、校验 `SHA256SUMS` 并完成服务安装与开机自启
+- Clash (mihomo) 订阅新增默认运行配置：启用统一延迟测速（`unified-delay`）、TCP 并发连接（`tcp-concurrent`）、选组与 Fake-IP 持久化（`profile`）、HTTP/TLS 流量嗅探（`sniffer`）与 ARC DNS 缓存，并将 `geosite-cn` 及常见本地、校时、STUN 与音乐域名加入 `fake-ip-filter`
+- sing-box 客户端订阅在国内直连分流场景自动注入 `anti-ad` DNS 拦截与 `geosite-cn` 直连 DNS 规则，并开启 `independent_cache`，避免国内域名绕海外 DoH 解析
+
+### 变更
+
+- 升级内置 DNS 预设：「国内外分流」「双栈 IPv6 优先」新增阿里（`dns.alidns.com`）与腾讯（`doh.pub`）直连 DoH 及 Google DoH（`8.8.8.8`）双源容灾；「全部 DoH」新增 Google DoH 备用源
+- 调整 Clash (mihomo) 订阅分流与测速行为：兜底出站为代理组（白名单模式）时不再下发 `fallback` 与 `geosite-geolocation-!cn` 的 DNS 策略，避免代理 DoH 回环卡顿；自动测速策略组间隔由 300 秒调整为 60 秒并启用懒加载（`lazy: true`）；AnyTLS 节点默认补齐 `chrome` 客户端指纹与空闲会话回收参数
+- 订阅确定默认代理策略组（用于规则集下载与远程 DNS 代理）时，若兜底为直连或拦截，改为优先选用路由规则中首个引用的策略组，再回退到首个策略组
+- 项目采用 MIT 开源许可证（内嵌 `sing-box` 内核的发行二进制整体仍受 GPL-3.0 约束）
+
+### 修复
+
+- 修复 `sing-box` 1.11+ 下直连 DNS 服务器输出显式 `detour: "direct"` 导致内核校验失败的问题，改为省略 `detour` 并自动为域名型直连 DoH 补齐直连解析器
+- 修复 Clash (mihomo) `nameserver-policy` 将无点号的纯关键词 DNS 规则错误映射为非法域名后缀的问题
+
 ## 0.2.7 (2026-12-08)
 
 ### 变更
