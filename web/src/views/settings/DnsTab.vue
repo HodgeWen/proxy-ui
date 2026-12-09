@@ -1,35 +1,54 @@
-<!-- 设置页「DNS」页签：预设下拉 + UTableEditor 服务器 / 规则双表格（进入页签加载一次，切走保留未保存编辑） -->
+<!-- 设置页「DNS」页签：基础设置 + 预设卡片 + 服务器与分流规则两张只读扫描表（弹框增改，统一保存热应用） -->
 <script setup lang="ts">
 import {
+  UAction,
+  UActionGroup,
   UAlert,
   UButton,
   UCard,
   UCardContent,
   UCardHeader,
-  UInput,
-  UNumberInput,
+  UIcon,
   USelect,
   USwitch,
-  UTableEditor,
-  UIcon,
+  UTable,
+  UTag,
   UTip,
+  defineTableColumns,
   message,
   vLoading,
 } from '@veltra/desktop'
 import { copy } from '@cat-kit/core'
-import type { TableEditorColumn } from '@veltra/desktop'
 import { QuestionFilled } from '@veltra/icons/normal'
-import { computed, onMounted, reactive, shallowRef, watch } from 'vue'
+import { computed, onMounted, reactive, shallowRef } from 'vue'
 
 import { getDNS, saveDNS } from '../../api/dns'
 import type { DNSPreset, DNSRule, DNSServer, DNSSettings } from '../../api/dns'
+import { listOutbounds } from '../../api/outbound'
+import { listPolicyGroups } from '../../api/rule'
 import { confirmAction } from '../../confirm-action'
+import DnsRuleDialog from './DnsRuleDialog.vue'
+import DnsServerDialog from './DnsServerDialog.vue'
+
+interface ServerRow extends DNSServer {
+  index: number
+}
+
+interface RuleRow extends DNSRule {
+  index: number
+}
 
 const dnsLoading = shallowRef(true)
 const dnsSaving = shallowRef(false)
 const dnsTypes = shallowRef<string[]>([])
 const dnsStrategies = shallowRef<string[]>([])
 const dnsPresets = shallowRef<DNSPreset[]>([])
+/** 出站与策略组候选（供服务器弹框「经由出站」下拉使用） */
+const detourOptions = shallowRef<{ label: string; value: string }[]>([
+  { label: 'direct（显式直连）', value: 'direct' },
+])
+/** 已保存快照，用于感知未保存改动 */
+const savedSnapshot = shallowRef('')
 
 /** 本地编辑副本：进入页签时填充（组件保活，切走再回来不重新拉取），保存成功用后端返回回填 */
 const dnsForm = reactive({
@@ -39,11 +58,6 @@ const dnsForm = reactive({
   rules: [] as DNSRule[],
   final: '',
 })
-
-/** 预设下拉的选中态：只代表选择器，点「应用」才填入编辑器 */
-const selectedPresetId = shallowRef('')
-
-const typeOptions = computed(() => dnsTypes.value.map((type) => ({ label: type, value: type })))
 
 const tipStyle = { maxWidth: '360px', lineHeight: '1.6' }
 
@@ -62,13 +76,31 @@ const STRATEGY_META: Record<string, { label: string; desc: string }> = {
   },
   ipv4_only: {
     label: 'ipv4_only（仅 IPv4）',
-    desc: '只查 A 记录、禁用 IPv6 解析。若想客户端经裸 IPv6 入口连服务器、同时服务端出站严格走 IPv4 防风控，选此项即可（仅填了域名型 IPv6 入口时才会放开 AAAA 解析）。',
+    desc: '只查 A 记录、禁用 IPv6 解析。适合裸 IPv6 连入服务器同时严格纯 IPv4 出站防风控。',
   },
   ipv6_only: {
     label: 'ipv6_only（仅 IPv6）',
     desc: '只查 AAAA 记录；仅适用于纯 IPv6 环境，访问纯 IPv4 站点会解析失败。',
   },
 }
+
+const PROTOCOL_META: Record<string, { label: string; tagType: 'success' | 'warning' | 'info'; defaultPort: number }> = {
+  https: { label: 'DoH', tagType: 'success', defaultPort: 443 },
+  tls: { label: 'DoT', tagType: 'success', defaultPort: 853 },
+  h3: { label: 'DoH3', tagType: 'success', defaultPort: 443 },
+  udp: { label: 'UDP', tagType: 'warning', defaultPort: 53 },
+  tcp: { label: 'TCP', tagType: 'warning', defaultPort: 53 },
+  local: { label: '本地', tagType: 'info', defaultPort: 0 },
+}
+
+const dnsScopeTip =
+  'DNS 决定「域名解析成哪个 IP、由哪台服务器来解析」。这份配置同时写入服务端 sing-box 与下发给客户端的订阅，改一次两端生效。'
+const strategyTip =
+  '控制服务端 sing-box 与下发订阅的默认域名解析偏好。sing-box 按策略严格执行；Clash（mihomo）仅有 ipv6 开关，除 ipv4_only 且无域名型 IPv6 节点外均开启双栈。'
+const serverTip =
+  '加密类型（DoH / DoT / DoH3）可防止运营商劫持和 DNS 污染；留空「经由出站」时，国内知名 DoH 会自动直连，海外 DoH 在客户端自动走代理组。'
+const ruleTip =
+  '规则自上而下匹配，未命中时走默认服务器。注意：路由规则里的自定义直连域名和 geosite-cn 已自动接入国内 DNS，无需在此重复维护大串常见国内域名。'
 
 const strategyOptions = computed(() => [
   { label: STRATEGY_META[''].label, value: '' },
@@ -78,110 +110,76 @@ const strategyOptions = computed(() => [
   })),
 ])
 
-const presetOptions = computed(() => dnsPresets.value.map((preset) => ({ label: preset.name, value: preset.id })))
-
-const selectedPreset = computed(() => dnsPresets.value.find((preset) => preset.id === selectedPresetId.value))
-
-/** 当前非空 tag，供默认服务器与规则引用 */
-const dnsTags = computed(() => dnsForm.servers.map((item) => String(item.tag ?? '').trim()).filter(Boolean))
-
+const dnsTags = computed(() => dnsForm.servers.map((item) => item.tag.trim()).filter(Boolean))
 const tagOptions = computed(() => dnsTags.value.map((tag) => ({ label: tag, value: tag })))
+const effectiveFinal = computed(() => dnsForm.final || dnsTags.value[0] || '')
 
-/** 重复的非空 tag（tag 列校验引用） */
-const duplicateTags = computed(() => {
-  const seen = new Set<string>()
-  const duplicated = new Set<string>()
-  for (const tag of dnsTags.value) {
-    if (seen.has(tag)) duplicated.add(tag)
-    seen.add(tag)
-  }
-  return duplicated
-})
+const serverRows = computed<ServerRow[]>(() =>
+  dnsForm.servers.map((s, index) => ({ ...s, index })),
+)
+const ruleRows = computed<RuleRow[]>(() =>
+  dnsForm.rules.map((r, index) => ({ ...r, index })),
+)
 
-/** 长说明收敛进 tooltip 的文案（原页面分节大段文字） */
-const dnsScopeTip =
-  'DNS 决定「域名解析成哪个 IP、由哪台服务器来解析」。这份配置会同时写进服务端 sing-box 自身（面板所在服务器出网解析）与下发给客户端的订阅，改一次两端行为一致。国内域名走国内 DNS、其余走 DoH 之类分流可兼顾速度与防污染；把查询 detour 到代理出站还能避开本地运营商的 DNS 劫持。'
-const strategyTip =
-  '控制服务端 sing-box 与下发订阅的默认域名解析偏好（影响访问目标域名，以及 sing-box 解析域名型节点地址）。prefer_ipv4 / prefer_ipv6 会同时查 A 与 AAAA 并按偏好排序、失败自动回落；ipv4_only / ipv6_only 则只查单栈记录。注意：sing-box 直接按该策略执行；Clash（mihomo）仅有 ipv6 开关，除 ipv4_only（且无 IPv6 节点入口）外均开启双栈。'
-const serverTip =
-  'tag 是规则与默认服务器引用它的名字，必须非空且唯一；类型 udp / tcp 为明文查询（可能被劫持污染），tls / https / h3 为加密查询（DoT / DoH / DoH3，防污染推荐），local 使用系统本地解析、不需要地址与端口；地址国内推荐 223.5.5.5、加密推荐 1.1.1.1；端口留空按类型取默认（53 / 853 / 443）；「经由出站」留空直连查询，填出站 tag 则由该出站代发（走代理防污染时用）。'
-const ruleTip =
-  '规则自上而下匹配：同一行填多个条件时任一命中即生效，多个值用英文逗号分隔（如 qq.com,baidu.com）；未命中任何规则的查询走下方「默认服务器」。'
+/** 表格列定义 */
+const serverColumns = defineTableColumns([
+  { key: 'tag', name: '名称', width: 200 },
+  { key: 'type', name: '协议', width: 92, align: 'center' },
+  { key: 'endpoint', name: '地址与端口', minWidth: 260 },
+  { key: 'detour', name: '经由出站', width: 150, align: 'center' },
+  { key: 'actions', name: '操作', width: 216, align: 'center', fixed: 'right' },
+])
 
-/** 表格覆盖不到的跨字段问题提示（首屏加载完成前不报空表误警；单元格级问题由 UTableEditor 列校验标出） */
+const ruleColumns = defineTableColumns([
+  { key: 'sort', name: '排序', width: 120, align: 'center' },
+  { key: 'match', name: '匹配条件', minWidth: 320 },
+  { key: 'server', name: '目标服务器', width: 160, align: 'center' },
+  { key: 'actions', name: '操作', width: 140, align: 'center', fixed: 'right' },
+])
+
+/** 跨字段配置问题（有错时阻止提交并展示清晰提示） */
 const dnsProblems = computed<string[]>(() => {
   if (dnsLoading.value || !dnsForm.enabled) return []
   const problems: string[] = []
   if (!dnsForm.servers.length) problems.push('启用 DNS 时至少需要一个 DNS 服务器。')
-  if (dnsForm.final && !dnsTags.value.includes(dnsForm.final)) problems.push('默认服务器不在现有 tag 中。')
+  if (dnsForm.final && !dnsTags.value.includes(dnsForm.final)) {
+    problems.push(`默认服务器「${dnsForm.final}」不在当前服务器列表中。`)
+  }
+  const invalidRuleServer = dnsForm.rules.find((r) => !r.server || !dnsTags.value.includes(r.server))
+  if (invalidRuleServer) {
+    problems.push(`存在分流规则引用了不存在的服务器「${invalidRuleServer.server || '空'}」。`)
+  }
   return problems
 })
 
-/** http3 / h3 需要 DoH 路径；local 不需要地址与端口 */
-function showPath(type: string): boolean {
-  return type === 'https' || type === 'h3'
+const isDirty = computed(() => {
+  if (!savedSnapshot.value) return false
+  return JSON.stringify(buildDNSPayload()) !== savedSnapshot.value
+})
+
+/** 格式化服务器端点（如 223.5.5.5:443/dns-query） */
+function formatEndpoint(server: DNSServer): string {
+  if (server.type === 'local') return '系统本地解析'
+  const host = server.server?.trim() || '—'
+  const port = server.serverPort || PROTOCOL_META[server.type]?.defaultPort
+  const isV6 = host.includes(':') && !host.startsWith('[')
+  const hostPort = port ? `${isV6 ? `[${host}]` : host}:${port}` : host
+  if (server.type === 'https' || server.type === 'h3') {
+    return `${hostPort}${server.path?.trim() || '/dns-query'}`
+  }
+  return hostPort
 }
 
-/** 服务器表格列：tag / 类型 / 地址 / 端口 / DoH 路径 / 经由出站 */
-const serverColumns: TableEditorColumn[] = [
-  {
-    key: 'tag',
-    name: 'tag',
-    minWidth: 110,
-    rules: {
-      required: 'tag 必填，规则与默认服务器靠它引用',
-      validator: (value: string) => {
-        const tag = String(value ?? '').trim()
-        return tag && duplicateTags.value.has(tag) ? `tag「${tag}」与其它服务器重复` : ''
-      },
-    },
-  },
-  { key: 'type', name: '类型', width: 106, rules: { required: '请选择查询类型' } },
-  {
-    key: 'server',
-    name: '地址',
-    minWidth: 150,
-    rules: {
-      validator: (value: string, data: Record<string, unknown>) =>
-        data.type && data.type !== 'local' && !String(value ?? '').trim() ? '除 local 类型外地址必填' : '',
-    },
-  },
-  { key: 'serverPort', name: '端口', width: 96 },
-  { key: 'path', name: 'DoH 路径', width: 110 },
-  { key: 'detour', name: '经由出站', minWidth: 110 },
-]
+/** 格式化规则匹配条件条目（供表格单元格清晰展示） */
+function ruleConditionParts(rule: DNSRule): { kind: string; value: string }[] {
+  const parts: { kind: string; value: string }[] = []
+  if (rule.domainSuffix?.trim()) parts.push({ kind: '后缀', value: rule.domainSuffix.trim() })
+  if (rule.domain?.trim()) parts.push({ kind: '精确', value: rule.domain.trim() })
+  if (rule.domainKeyword?.trim()) parts.push({ kind: '关键字', value: rule.domainKeyword.trim() })
+  return parts
+}
 
-/** 分流规则表格列：三类域名条件 + 目标服务器 */
-const ruleColumns: TableEditorColumn[] = [
-  { key: 'domain', name: '精确域名', minWidth: 130 },
-  { key: 'domainSuffix', name: '域名后缀', minWidth: 130 },
-  { key: 'domainKeyword', name: '域名关键字', minWidth: 110 },
-  {
-    key: 'server',
-    name: '目标服务器',
-    width: 140,
-    rules: {
-      required: '请选择目标服务器',
-      validator: (value: string) => {
-        const tag = String(value ?? '').trim()
-        return tag && !dnsTags.value.includes(tag) ? '目标服务器不在上方服务器列表中' : ''
-      },
-    },
-  },
-]
-
-// UTableEditor 的「新增 / 复制 / 空态添加」插入空对象：补默认类型，对齐原「新增服务器」的起点
-watch(
-  () => dnsForm.servers,
-  (servers) => {
-    for (const item of servers) {
-      if (!item.type) item.type = dnsTypes.value[0] ?? 'udp'
-    }
-  },
-)
-
-/** 深拷贝一份配置回填本地表单，避免预设对象被表单改动污染 */
-function fillDNS(config: DNSSettings): void {
+function fillDNS(config: DNSSettings, recordSnapshot = false): void {
   const next = copy(config)
   Object.assign(dnsForm, {
     enabled: next.enabled,
@@ -190,16 +188,35 @@ function fillDNS(config: DNSSettings): void {
     rules: next.rules ?? [],
     final: next.final ?? '',
   })
+  if (recordSnapshot) {
+    savedSnapshot.value = JSON.stringify(buildDNSPayload())
+  }
+}
+
+async function loadDetourOptions(): Promise<void> {
+  const options: { label: string; value: string }[] = [{ label: 'direct（显式直连）', value: 'direct' }]
+  const [groupsRes, outboundsRes] = await Promise.allSettled([listPolicyGroups(), listOutbounds()])
+  if (groupsRes.status === 'fulfilled') {
+    for (const g of groupsRes.value) {
+      if (g.enabled) options.push({ label: `${g.name}（策略组）`, value: g.name })
+    }
+  }
+  if (outboundsRes.status === 'fulfilled') {
+    for (const ob of outboundsRes.value) {
+      if (ob.enabled && ob.name !== 'direct') options.push({ label: `${ob.name}（出站）`, value: ob.name })
+    }
+  }
+  detourOptions.value = options
 }
 
 async function loadDNS(): Promise<void> {
   dnsLoading.value = true
   try {
-    const data = await getDNS()
+    const [data] = await Promise.all([getDNS(), loadDetourOptions()])
     dnsTypes.value = data.types
     dnsStrategies.value = data.strategies
     dnsPresets.value = data.presets
-    fillDNS(data.config)
+    fillDNS(data.config, true)
   } catch {
     // 错误已由请求封装统一提示
   } finally {
@@ -207,41 +224,136 @@ async function loadDNS(): Promise<void> {
   }
 }
 
-/** 应用预设只覆盖本地表单（会丢弃未保存改动，先确认），需再点「保存 DNS」才落库 */
-async function handleApplyPreset(): Promise<void> {
-  const preset = selectedPreset.value
-  if (!preset) return
+/** 点击预设卡片：确认后把预设填入当前编辑器（保留当前启用开关），需点「保存 DNS」才落库 */
+async function handleApplyPreset(preset: DNSPreset): Promise<void> {
   const ok = await confirmAction(
     '应用 DNS 预设',
-    `将用「${preset.name}」覆盖当前编辑中的服务器与规则，未保存的改动会丢失。确认继续吗？`,
+    `将用「${preset.name}」覆盖当前编辑中的策略、服务器与分流规则，未保存的改动会丢失。确认继续吗？`,
     false,
-    '应用',
+    '应用预设',
   )
   if (!ok) return
-  // 预设本身不带启用状态，保留用户当前的开关选择
   fillDNS({ ...preset.config, enabled: dnsForm.enabled })
-  message.success(
-    dnsForm.enabled ? '预设已填入，确认无误后点击「保存 DNS」' : '预设已填入，但 DNS 当前处于关闭状态，需打开开关并保存',
-  )
+  message.success('预设已填入编辑器，确认无误后点击「保存 DNS」生效')
 }
 
-/** 提交前清洗：去掉空白可选字段与空端口，避免被后端当作有效值 */
+// ---------- 服务器增删改与设为默认 ----------
+
+const serverDialogVisible = shallowRef(false)
+const editingServerIndex = shallowRef(-1)
+const editingServer = computed(() =>
+  editingServerIndex.value >= 0 ? (dnsForm.servers[editingServerIndex.value] ?? null) : null,
+)
+const otherServerTags = computed(() =>
+  dnsForm.servers
+    .filter((_, idx) => idx !== editingServerIndex.value)
+    .map((s) => s.tag.trim())
+    .filter(Boolean),
+)
+
+function openServerCreate(): void {
+  editingServerIndex.value = -1
+  serverDialogVisible.value = true
+}
+
+function openServerEdit(index: number): void {
+  editingServerIndex.value = index
+  serverDialogVisible.value = true
+}
+
+function handleServerSubmit(next: DNSServer): void {
+  if (editingServerIndex.value < 0) {
+    dnsForm.servers.push(next)
+    if (!dnsForm.final && dnsForm.servers.length === 1) {
+      dnsForm.final = next.tag
+    }
+    return
+  }
+  const prevTag = dnsForm.servers[editingServerIndex.value]?.tag
+  dnsForm.servers[editingServerIndex.value] = next
+  // 改名时同步级联默认服务器与分流规则里的引用，避免悬空
+  if (prevTag && prevTag !== next.tag) {
+    if (dnsForm.final === prevTag) dnsForm.final = next.tag
+    for (const rule of dnsForm.rules) {
+      if (rule.server === prevTag) rule.server = next.tag
+    }
+  }
+}
+
+function handleSetDefaultServer(tag: string): void {
+  dnsForm.final = tag
+}
+
+function handleServerDelete(index: number): void {
+  const target = dnsForm.servers[index]
+  if (!target) return
+  const usedByRules = dnsForm.rules.filter((r) => r.server === target.tag).length
+  if (usedByRules > 0) {
+    message.warn(`服务器「${target.tag}」正被 ${usedByRules} 条分流规则引用，请先修改或删除对应规则`)
+    return
+  }
+  dnsForm.servers.splice(index, 1)
+  if (dnsForm.final === target.tag) {
+    dnsForm.final = dnsForm.servers[0]?.tag ?? ''
+  }
+}
+
+// ---------- 分流规则增删改与排序 ----------
+
+const ruleDialogVisible = shallowRef(false)
+const editingRuleIndex = shallowRef(-1)
+const editingRule = computed(() =>
+  editingRuleIndex.value >= 0 ? (dnsForm.rules[editingRuleIndex.value] ?? null) : null,
+)
+
+function openRuleCreate(): void {
+  editingRuleIndex.value = -1
+  ruleDialogVisible.value = true
+}
+
+function openRuleEdit(index: number): void {
+  editingRuleIndex.value = index
+  ruleDialogVisible.value = true
+}
+
+function handleRuleSubmit(next: DNSRule): void {
+  if (editingRuleIndex.value < 0) {
+    dnsForm.rules.push(next)
+  } else {
+    dnsForm.rules[editingRuleIndex.value] = next
+  }
+}
+
+function moveRule(index: number, delta: number): void {
+  const target = index + delta
+  if (index < 0 || target < 0 || target >= dnsForm.rules.length) return
+  const list = [...dnsForm.rules]
+  ;[list[index], list[target]] = [list[target]!, list[index]!]
+  dnsForm.rules = list
+}
+
+function handleRuleDelete(index: number): void {
+  dnsForm.rules.splice(index, 1)
+}
+
+// ---------- 保存提交 ----------
+
 function buildDNSPayload(): DNSSettings {
   return {
     enabled: dnsForm.enabled,
     strategy: dnsForm.strategy || '',
     servers: dnsForm.servers.map((item) => {
       const type = item.type || dnsTypes.value[0] || 'udp'
-      const server: DNSServer = { tag: String(item.tag ?? '').trim(), type }
-      const address = String(item.server ?? '').trim()
+      const server: DNSServer = { tag: item.tag.trim(), type }
+      const address = item.server?.trim() ?? ''
       if (type !== 'local' && address) server.server = address
       if (type !== 'local' && item.serverPort) server.serverPort = item.serverPort
-      if (showPath(type) && item.path?.trim()) server.path = item.path.trim()
+      if ((type === 'https' || type === 'h3') && item.path?.trim()) server.path = item.path.trim()
       if (item.detour?.trim()) server.detour = item.detour.trim()
       return server
     }),
     rules: dnsForm.rules.map((rule) => {
-      const next: DNSRule = { server: rule.server || '' }
+      const next: DNSRule = { server: rule.server.trim() }
       if (rule.domain?.trim()) next.domain = rule.domain.trim()
       if (rule.domainSuffix?.trim()) next.domainSuffix = rule.domainSuffix.trim()
       if (rule.domainKeyword?.trim()) next.domainKeyword = rule.domainKeyword.trim()
@@ -252,10 +364,14 @@ function buildDNSPayload(): DNSSettings {
 }
 
 async function handleSaveDNS(): Promise<void> {
+  if (dnsProblems.value.length) {
+    message.warn(dnsProblems.value[0]!)
+    return
+  }
   dnsSaving.value = true
   try {
     const saved = await saveDNS(buildDNSPayload())
-    fillDNS(saved)
+    fillDNS(saved, true)
     message.success('DNS 配置已保存并已按新配置重建内核')
   } catch {
     // 校验失败等错误已由请求封装统一提示
@@ -269,256 +385,295 @@ onMounted(loadDNS)
 </script>
 
 <template>
-  <u-card class="settings-card">
-    <u-card-header>
-      <div class="card-header-row">
-        <span class="card-title">
-          DNS
-          <u-tip :content="dnsScopeTip" direction="bottom" alignment="start" :style="tipStyle">
-            <u-icon :size="14" class="tip-icon"><QuestionFilled /></u-icon>
-          </u-tip>
-        </span>
-        <u-button size="small" :loading="dnsLoading" @click="loadDNS">重新加载</u-button>
-      </div>
-    </u-card-header>
-    <u-card-content>
-      <div v-loading="dnsLoading && !dnsTypes.length">
-      <div class="settings-row">
-        <div class="settings-field">
-          <div class="settings-label">启用自定义 DNS</div>
-          <div class="settings-body">
-            <u-switch v-model="dnsForm.enabled" />
-            <div class="settings-desc">关闭后服务端配置与订阅都不注入 dns 段，解析交还内核 / 客户端默认行为。</div>
-          </div>
-        </div>
-        <div v-if="dnsForm.enabled" class="settings-field">
-          <div class="settings-label">
-            <span>解析策略</span>
-            <u-tip :content="strategyTip" direction="bottom" alignment="start" :style="tipStyle">
+  <div v-loading="dnsLoading && !dnsTypes.length" class="dns-page">
+    <!-- 卡片 1：基础开关、解析策略、默认服务器与快速预设 -->
+    <u-card>
+      <u-card-header>
+        <div class="card-header-row">
+          <span class="title-group">
+            <span>DNS 基础配置</span>
+            <u-tip :content="dnsScopeTip" direction="bottom" alignment="start" :style="tipStyle">
               <u-icon :size="14" class="tip-icon"><QuestionFilled /></u-icon>
             </u-tip>
-          </div>
-          <div class="settings-body">
-            <u-select
-              v-model="dnsForm.strategy"
-              :options="strategyOptions"
-              :clearable="false"
-              class="settings-input"
-            />
-            <div class="settings-desc">
-              {{
-                STRATEGY_META[dnsForm.strategy]?.desc ??
-                '优先返回 IPv4 还是 IPv6；拿不准选「不指定」，由内核按系统偏好决定。'
-              }}
-            </div>
-          </div>
-        </div>
-        <div v-if="dnsForm.enabled" class="settings-field">
-          <div class="settings-label">预设方案</div>
-          <div class="settings-body">
-            <div class="preset-line">
-              <u-select
-                v-model="selectedPresetId"
-                :options="presetOptions"
-                placeholder="选择预设"
-                class="preset-select"
-              />
-              <u-button size="small" :disabled="!selectedPreset" @click="handleApplyPreset">应用</u-button>
-            </div>
-            <div class="settings-desc">
-              {{ selectedPreset ? selectedPreset.description : '应用只把模板填入下方编辑器，需再点「保存 DNS」落库；从未保存过时面板默认按「国内外分流（推荐）」运行。' }}
-            </div>
+            <u-tag size="small" :type="dnsForm.enabled ? 'success' : 'info'">
+              {{ dnsForm.enabled ? '已启用' : '已关闭' }}
+            </u-tag>
+            <u-tag v-if="isDirty" size="small" type="warning">未保存</u-tag>
+          </span>
+          <div class="header-ops">
+            <u-button size="small" :loading="dnsLoading" @click="loadDNS">重新加载</u-button>
+            <u-button
+              size="small"
+              type="primary"
+              :loading="dnsSaving"
+              :disabled="dnsLoading || dnsProblems.length > 0"
+              @click="handleSaveDNS"
+            >
+              保存 DNS
+            </u-button>
           </div>
         </div>
-      </div>
-
-      <u-alert
-        v-if="!dnsForm.enabled"
-        type="info"
-        class="block-alert"
-        title="DNS 已关闭"
-        description="服务端配置与订阅都不会注入 DNS 段，需要分流或防污染时再打开。"
-      />
-
-      <template v-else>
-        <!-- 服务器表格：tag / 类型 / 地址 / 端口 / DoH 路径 / 经由出站，操作列由 UTableEditor 内置 -->
-        <section class="editor-block">
-          <div class="editor-head">
-            <div class="editor-title">
-              DNS 服务器
-              <u-tip :content="serverTip" direction="bottom" alignment="start" :style="tipStyle">
-                <u-icon :size="14" class="tip-icon"><QuestionFilled /></u-icon>
-              </u-tip>
-            </div>
+      </u-card-header>
+      <u-card-content>
+        <div class="toggle-row">
+          <div class="toggle-info">
+            <div class="field-title">启用自定义 DNS</div>
+            <p class="field-desc">关闭后服务端配置与客户端订阅都不注入 DNS 段，域名解析交还内核默认行为。</p>
           </div>
-          <u-table-editor v-model="dnsForm.servers" :columns="serverColumns" size="small" border>
-            <template #column:tag="{ model }">
-              <u-input
-                v-bind="model"
-                placeholder="如 ali"
-                title="服务器名字：规则与默认服务器靠它引用，必填且不可重复"
-              />
-            </template>
-            <template #column:type="{ model }">
-              <u-select
-                v-bind="model"
-                :options="typeOptions"
-                :clearable="false"
-                title="查询方式：udp / tcp 明文（可能被劫持污染），tls=DoT、https=DoH、h3=DoH3（加密防污染），local=系统本地解析"
-              />
-            </template>
-            <template #column:server="{ model, rowData }">
-              <u-input
-                v-if="rowData.type !== 'local'"
-                v-bind="model"
-                placeholder="如 223.5.5.5"
-                title="DNS 服务器地址（域名或 IP）；国内推荐 223.5.5.5，加密 DNS 推荐 1.1.1.1 / 8.8.8.8"
-              />
-              <span v-else class="cell-dim">—</span>
-            </template>
-            <template #column:serverPort="{ model, rowData }">
-              <u-number-input
-                v-if="rowData.type !== 'local'"
-                v-bind="model"
-                :min="1"
-                :max="65535"
-                placeholder="默认"
-                title="留空按类型取默认端口：udp/tcp 53、tls 853、https/h3 443"
-              />
-              <span v-else class="cell-dim">—</span>
-            </template>
-            <template #column:path="{ model, rowData }">
-              <u-input
-                v-if="showPath(rowData.type)"
-                v-bind="model"
-                placeholder="/dns-query"
-                title="DoH / DoH3 的请求路径，绝大多数服务商用默认值即可，无需修改"
-              />
-              <span v-else class="cell-dim">—</span>
-            </template>
-            <template #column:detour="{ model }">
-              <u-input
-                v-bind="model"
-                placeholder="可空，如 proxy"
-                title="留空直连查询；填出站 tag 则由该出站代发，可避开本地运营商的 DNS 劫持"
-              />
-            </template>
-          </u-table-editor>
-        </section>
-
-        <!-- 分流规则表格：域名条件 → 指定服务器 -->
-        <section class="editor-block">
-          <div class="editor-head">
-            <div class="editor-title">
-              分流规则
-              <u-tip :content="ruleTip" direction="bottom" alignment="start" :style="tipStyle">
-                <u-icon :size="14" class="tip-icon"><QuestionFilled /></u-icon>
-              </u-tip>
-            </div>
-          </div>
-          <u-table-editor v-model="dnsForm.rules" :columns="ruleColumns" size="small" border>
-            <template #column:domain="{ model }">
-              <u-input v-bind="model" placeholder="如 www.qq.com" title="只匹配填写的域名本身，不含子域；多个值英文逗号分隔" />
-            </template>
-            <template #column:domainSuffix="{ model }">
-              <u-input v-bind="model" placeholder="如 cn、baidu.com" title="匹配该后缀及其所有子域；多个值英文逗号分隔" />
-            </template>
-            <template #column:domainKeyword="{ model }">
-              <u-input v-bind="model" placeholder="如 taobao" title="域名中只要包含该词就命中；多个值英文逗号分隔" />
-            </template>
-            <template #column:server="{ model }">
-              <u-select
-                v-bind="model"
-                :options="tagOptions"
-                :clearable="false"
-                title="命中条件的查询交给哪个 DNS 服务器（上方服务器列表里的 tag）"
-              />
-            </template>
-          </u-table-editor>
-        </section>
-
-        <div class="settings-row">
-          <div class="settings-field">
-            <div class="settings-label">默认服务器</div>
-            <div class="settings-body">
-              <u-select
-                v-model="dnsForm.final"
-                :options="tagOptions"
-                placeholder="留空则取第一个服务器"
-                class="settings-input"
-              />
-              <div class="settings-desc">未命中任何规则的查询交给它；留空时使用服务器列表中的第一个。</div>
-            </div>
-          </div>
+          <u-switch v-model="dnsForm.enabled" />
         </div>
 
         <u-alert
-          v-if="dnsProblems.length"
-          type="warning"
-          class="block-alert"
-          title="配置还有问题"
-          :description="dnsProblems.join(' ')"
+          v-if="!dnsForm.enabled"
+          type="info"
+          class="status-alert"
+          title="自定义 DNS 已关闭"
+          description="保存后服务端与订阅均不再下发 DNS 配置；需要国内外分流或加密防污染时重新开启即可。"
         />
-      </template>
 
-      <div class="card-actions">
-        <u-button type="primary" :loading="dnsSaving" @click="handleSaveDNS">保存 DNS</u-button>
-      </div>
-      <p class="hint">保存后立即按新配置重建内核；起不来时自动回到上一份可用配置并提示失败原因。</p>
-      </div>
-    </u-card-content>
-  </u-card>
+        <template v-else>
+          <div class="base-grid">
+            <div class="base-item">
+              <div class="field-title">
+                <span>解析策略</span>
+                <u-tip :content="strategyTip" direction="bottom" alignment="start" :style="tipStyle">
+                  <u-icon :size="14" class="tip-icon"><QuestionFilled /></u-icon>
+                </u-tip>
+              </div>
+              <u-select
+                v-model="dnsForm.strategy"
+                :options="strategyOptions"
+                :clearable="false"
+                class="base-select"
+              />
+              <p class="field-desc">
+                {{
+                  STRATEGY_META[dnsForm.strategy]?.desc ??
+                  '优先返回 IPv4 还是 IPv6；拿不准选「不指定」，由内核按系统偏好决定。'
+                }}
+              </p>
+            </div>
+
+            <div class="base-item">
+              <div class="field-title">默认服务器</div>
+              <u-select
+                v-model="dnsForm.final"
+                :options="tagOptions"
+                :text="dnsForm.final || undefined"
+                placeholder="留空则使用第一台服务器"
+                clearable
+                class="base-select"
+              />
+              <p class="field-desc">未命中任何分流规则的域名查询交给它；留空时自动取下方第一台服务器。</p>
+            </div>
+          </div>
+
+          <div v-if="dnsPresets.length" class="preset-section">
+            <div class="preset-head">
+              <span class="field-title">快速预设</span>
+              <span class="preset-hint">点选模板填入下方编辑器，再点「保存 DNS」生效</span>
+            </div>
+            <div class="preset-grid">
+              <button
+                v-for="preset in dnsPresets"
+                :key="preset.id"
+                type="button"
+                class="preset-tile"
+                @click="handleApplyPreset(preset)"
+              >
+                <span class="preset-name">{{ preset.name }}</span>
+                <span class="preset-desc">{{ preset.description }}</span>
+              </button>
+            </div>
+          </div>
+        </template>
+      </u-card-content>
+    </u-card>
+
+    <template v-if="dnsForm.enabled">
+      <!-- 卡片 2：DNS 服务器列表 -->
+      <u-card>
+        <u-card-header>
+          <div class="card-header-row">
+            <span class="title-group">
+              <span>DNS 服务器</span>
+              <u-tip :content="serverTip" direction="bottom" alignment="start" :style="tipStyle">
+                <u-icon :size="14" class="tip-icon"><QuestionFilled /></u-icon>
+              </u-tip>
+              <span class="count-meta">共 {{ dnsForm.servers.length }} 台</span>
+            </span>
+            <u-button size="small" type="primary" plain @click="openServerCreate">新增服务器</u-button>
+          </div>
+        </u-card-header>
+        <u-card-content>
+          <u-table :columns="serverColumns" :data="serverRows" row-key="index" :stripe="false">
+            <template #empty>
+              <div class="table-empty">还没有 DNS 服务器，点击右上角「新增服务器」或从上方快速预设一键填充。</div>
+            </template>
+            <template #column:tag="{ rowData }">
+              <div class="tag-cell">
+                <span class="mono server-tag">{{ rowData.tag }}</span>
+                <u-tag v-if="rowData.tag === effectiveFinal" size="small" type="primary">默认</u-tag>
+              </div>
+            </template>
+            <template #column:type="{ rowData }">
+              <u-tag size="small" :type="PROTOCOL_META[rowData.type]?.tagType ?? 'info'">
+                {{ PROTOCOL_META[rowData.type]?.label ?? rowData.type }}
+              </u-tag>
+            </template>
+            <template #column:endpoint="{ rowData }">
+              <span class="mono endpoint-text" :title="formatEndpoint(rowData as DNSServer)">
+                {{ formatEndpoint(rowData as DNSServer) }}
+              </span>
+            </template>
+            <template #column:detour="{ rowData }">
+              <u-tag v-if="rowData.detour && rowData.detour !== 'direct'" size="small" type="primary">
+                {{ rowData.detour }}
+              </u-tag>
+              <u-tag v-else-if="rowData.detour === 'direct'" size="small" type="success">直连</u-tag>
+              <span v-else class="cell-dim">自动</span>
+            </template>
+            <template #column:actions="{ rowData }">
+              <u-action-group :max="3">
+                <u-action
+                  v-if="rowData.tag !== effectiveFinal"
+                  @run="handleSetDefaultServer(rowData.tag)"
+                >
+                  设为默认
+                </u-action>
+                <u-action @run="openServerEdit(rowData.index)">编辑</u-action>
+                <u-action type="danger" need-confirm @run="handleServerDelete(rowData.index)">删除</u-action>
+              </u-action-group>
+            </template>
+          </u-table>
+        </u-card-content>
+      </u-card>
+
+      <!-- 卡片 3：DNS 分流规则 -->
+      <u-card>
+        <u-card-header>
+          <div class="card-header-row">
+            <span class="title-group">
+              <span>分流规则</span>
+              <u-tip :content="ruleTip" direction="bottom" alignment="start" :style="tipStyle">
+                <u-icon :size="14" class="tip-icon"><QuestionFilled /></u-icon>
+              </u-tip>
+              <span class="count-meta">共 {{ dnsForm.rules.length }} 条</span>
+            </span>
+            <u-button size="small" type="primary" plain :disabled="!dnsTags.length" @click="openRuleCreate">
+              新增规则
+            </u-button>
+          </div>
+        </u-card-header>
+        <u-card-content>
+          <p class="rule-lead">
+            路由规则里的自定义直连域名与国内规则集（geosite-cn）在订阅中会自动接入国内 DNS，这里仅需补充少数特殊域名覆盖。
+          </p>
+          <u-table :columns="ruleColumns" :data="ruleRows" row-key="index" :stripe="false">
+            <template #empty>
+              <div class="table-empty">暂无自定义 DNS 分流规则，所有未命中内置分流的查询将交由默认服务器解析。</div>
+            </template>
+            <template #column:sort="{ rowData }">
+              <u-button text size="small" :disabled="rowData.index === 0" @click="moveRule(rowData.index, -1)">
+                上移
+              </u-button>
+              <u-button
+                text
+                size="small"
+                :disabled="rowData.index === dnsForm.rules.length - 1"
+                @click="moveRule(rowData.index, 1)"
+              >
+                下移
+              </u-button>
+            </template>
+            <template #column:match="{ rowData }">
+              <div class="cond-list">
+                <span
+                  v-for="part in ruleConditionParts(rowData as DNSRule)"
+                  :key="`${part.kind}-${part.value}`"
+                  class="cond-chip"
+                  :title="`${part.kind} · ${part.value}`"
+                >
+                  <span class="cond-kind">{{ part.kind }}</span>
+                  <span class="mono cond-val">{{ part.value }}</span>
+                </span>
+                <span v-if="!ruleConditionParts(rowData as DNSRule).length" class="cell-dim">未填写条件</span>
+              </div>
+            </template>
+            <template #column:server="{ rowData }">
+              <u-tag size="small" :type="dnsTags.includes(rowData.server) ? 'success' : 'danger'">
+                {{ rowData.server || '未指定' }}
+              </u-tag>
+            </template>
+            <template #column:actions="{ rowData }">
+              <u-action-group :max="2">
+                <u-action @run="openRuleEdit(rowData.index)">编辑</u-action>
+                <u-action type="danger" need-confirm @run="handleRuleDelete(rowData.index)">删除</u-action>
+              </u-action-group>
+            </template>
+          </u-table>
+        </u-card-content>
+      </u-card>
+
+      <u-alert
+        v-if="dnsProblems.length"
+        type="warning"
+        title="保存前请先修复以下问题"
+        :description="dnsProblems.join(' ')"
+      />
+    </template>
+
+    <!-- 底部操作栏：与「订阅发布」页签保持一致 -->
+    <div class="dns-footer">
+      <span class="dns-footer-hint">保存后立即按新配置重建内核；起不来时自动回到上一份可用配置并提示失败原因。</span>
+      <u-button
+        type="primary"
+        :loading="dnsSaving"
+        :disabled="dnsLoading || dnsProblems.length > 0"
+        @click="handleSaveDNS"
+      >
+        保存 DNS
+      </u-button>
+    </div>
+
+    <DnsServerDialog
+      v-model:visible="serverDialogVisible"
+      :editing="editingServer"
+      :types="dnsTypes"
+      :existing-tags="otherServerTags"
+      :detour-options="detourOptions"
+      @submit="handleServerSubmit"
+    />
+
+    <DnsRuleDialog
+      v-model:visible="ruleDialogVisible"
+      :editing="editingRule"
+      :server-tags="dnsTags"
+      @submit="handleRuleSubmit"
+    />
+  </div>
 </template>
 
 <style scoped>
-/* settings-card / hint / card-header-row / card-actions 为 App.vue 全局类 */
+/* card-header-row / mono / cell-dim 为 App.vue 全局类 */
 
-.block-alert {
-  margin: 10px 0;
-}
-
-.settings-row {
+.dns-page {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
-.settings-field {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.settings-label {
+.title-group {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  width: 118px;
-  flex-shrink: 0;
-  line-height: 28px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.settings-body {
-  flex: 1;
+.header-ops {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.settings-desc {
-  color: var(--u-text-color-second);
-  font-size: var(--u-font-size-main-small);
-}
-
-.settings-input {
-  width: 100%;
-}
-
-.card-title {
-  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
 .tip-icon {
@@ -527,38 +682,197 @@ onMounted(loadDNS)
   flex-shrink: 0;
 }
 
-/* 预设行：下拉选预设 + 应用按钮 */
-.preset-line {
+.count-meta {
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
+  font-weight: 400;
+}
+
+/* 顶部开关行 */
+.toggle-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
 
-.preset-select {
-  width: 260px;
-  max-width: 100%;
+.toggle-info {
+  min-width: 0;
 }
 
-/* 表格区块 */
-.editor-block {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--u-border-color);
-}
-
-.editor-head {
-  margin-bottom: 6px;
-}
-
-.editor-title {
+.field-title {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   font-weight: 600;
+  color: var(--u-text-color-title);
 }
 
-/* 条件列不适用时的占位（如 local 类型无需地址）：与全局 cell-dim 同名但色值刻意更深（second 而非 assist），scoped 覆盖生效 */
-.cell-dim {
+.field-desc {
+  margin: 4px 0 0;
   color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
+  line-height: 1.6;
+}
+
+.status-alert {
+  margin-top: 14px;
+}
+
+/* 解析策略与默认服务器双列布局 */
+.base-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px 24px;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(var(--u-border-color-rgb), 0.5);
+}
+
+.base-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.base-select {
+  width: 100%;
+  max-width: 420px;
+}
+
+/* 快速预设卡片网格 */
+.preset-section {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(var(--u-border-color-rgb), 0.5);
+}
+
+.preset-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.preset-hint {
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.preset-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--u-border-color-rgb), 0.7);
+  border-radius: var(--u-radius-default);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--u-transition-fast) var(--u-transition-ease-out),
+    background-color var(--u-transition-fast) var(--u-transition-ease-out);
+}
+
+.preset-tile:hover {
+  border-color: rgba(var(--u-color-primary-rgb), 0.55);
+  background: rgba(var(--u-color-primary-rgb), 0.05);
+}
+
+.preset-name {
+  font-weight: 600;
+  font-size: var(--u-font-size-main-default);
+  color: var(--u-text-color-title);
+}
+
+.preset-desc {
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
+  line-height: 1.5;
+}
+
+/* 表格内部样式 */
+.rule-lead {
+  margin: 0 0 12px;
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
+  line-height: 1.6;
+}
+
+.table-empty {
+  padding: 20px 12px;
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
+  text-align: center;
+}
+
+.tag-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.server-tag {
+  font-weight: 600;
+  color: var(--u-text-color-title);
+}
+
+.endpoint-text {
+  color: var(--u-text-color-main);
+  word-break: break-all;
+}
+
+.cond-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cond-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--u-radius-small);
+  background: var(--u-bg-color-middle);
+  font-size: var(--u-font-size-main-small);
+}
+
+.cond-kind {
+  color: var(--u-text-color-second);
+  flex-shrink: 0;
+}
+
+.cond-val {
+  color: var(--u-text-color-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 底部保存条 */
+.dns-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 4px 2px 8px;
+}
+
+.dns-footer-hint {
+  margin-right: auto;
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
 }
 </style>
