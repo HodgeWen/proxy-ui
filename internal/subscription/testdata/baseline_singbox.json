@@ -5,13 +5,14 @@
   },
   "dns": {
     "final": "cf-doh",
+    "independent_cache": true,
     "rules": [
       {
         "action": "route",
         "domain_suffix": [
           "cn"
         ],
-        "server": "ali"
+        "server": "ali-doh"
       },
       {
         "action": "route",
@@ -22,7 +23,14 @@
           "jd.com",
           "bilibili.com"
         ],
-        "server": "ali"
+        "server": "ali-doh"
+      },
+      {
+        "action": "route",
+        "rule_set": [
+          "geosite-cn"
+        ],
+        "server": "ali-doh"
       }
     ],
     "servers": [
@@ -39,11 +47,35 @@
         "type": "udp"
       },
       {
+        "domain_resolver": "ali",
+        "path": "/dns-query",
+        "server": "dns.alidns.com",
+        "server_port": 443,
+        "tag": "ali-doh",
+        "type": "https"
+      },
+      {
+        "domain_resolver": "ali",
+        "path": "/dns-query",
+        "server": "doh.pub",
+        "server_port": 443,
+        "tag": "dnspod-doh",
+        "type": "https"
+      },
+      {
         "detour": "auto-select",
         "path": "/dns-query",
         "server": "1.1.1.1",
         "server_port": 443,
         "tag": "cf-doh",
+        "type": "https"
+      },
+      {
+        "detour": "auto-select",
+        "path": "/dns-query",
+        "server": "8.8.8.8",
+        "server_port": 443,
+        "tag": "google-doh",
         "type": "https"
       }
     ],

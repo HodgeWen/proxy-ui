@@ -19,11 +19,9 @@ func RenderSingBox(d Data) (singbox.Config, error) {
 		}
 	}
 	proxyGroup := primaryProxyGroup(d)
-	clientDNS, directResolver := singboxClientDNS(d.DNS, proxyGroup, clientOutboundTags(d), hasIPv6DomainNode)
 	cfg := singbox.Config{
 		Log:          &singbox.LogConfig{Level: "info", Timestamp: true},
 		Experimental: &singbox.Experimental{CacheFile: &singbox.CacheFile{Enabled: true}},
-		DNS:          clientDNS,
 		Inbounds: []any{
 			map[string]any{
 				"type":         "tun",
@@ -57,23 +55,38 @@ func RenderSingBox(d Data) (singbox.Config, error) {
 	}
 	route.Rules = append(route.Rules, map[string]any{"ip_is_private": true, "outbound": "direct"})
 	seen := map[string]bool{}
+	var dnsHints singboxDNSRouteHints
 	for _, r := range d.Rules {
 		rule, refSet, err := singbox.RoutingRuleJSON(r)
 		if err != nil {
 			return singbox.Config{}, err
 		}
 		route.Rules = append(route.Rules, rule)
-		if refSet != nil && !seen[refSet.Tag] {
-			seen[refSet.Tag] = true
-			// 客户端规则集优先走策略组下载，无策略组时回退 direct
-			if proxyGroup != "" {
-				refSet.DownloadDetour = proxyGroup
-			} else {
-				refSet.DownloadDetour = "direct"
+		if refSet != nil {
+			if !seen[refSet.Tag] {
+				seen[refSet.Tag] = true
+				// 客户端规则集优先走策略组下载，无策略组时回退 direct
+				if proxyGroup != "" {
+					refSet.DownloadDetour = proxyGroup
+				} else {
+					refSet.DownloadDetour = "direct"
+				}
+				route.RuleSet = append(route.RuleSet, *refSet)
 			}
-			route.RuleSet = append(route.RuleSet, *refSet)
+			switch refSet.Tag {
+			case singbox.AntiADTag:
+				if r.Outbound == singbox.OutboundBlock {
+					dnsHints.hasAntiADBlock = true
+				}
+			case singbox.GeoCNTag:
+				if r.Outbound == directTag && r.RuleSet.MihomoBehavior != "ipcidr" {
+					dnsHints.hasGeoSiteCNDirect = true
+				}
+			}
 		}
 	}
+	clientDNS, directResolver := singboxClientDNS(d.DNS, proxyGroup, clientOutboundTags(d), hasIPv6DomainNode, dnsHints)
+	cfg.DNS = clientDNS
 	if directResolver != "" {
 		route.DefaultDomainResolver = directResolver
 	}
@@ -81,6 +94,12 @@ func RenderSingBox(d Data) (singbox.Config, error) {
 		cfg.Route = route
 	}
 	return cfg, nil
+}
+
+// singboxDNSRouteHints 客户端路由规则集对 DNS 分流的影响。
+type singboxDNSRouteHints struct {
+	hasAntiADBlock     bool // route.rule_set 含 anti-ad 且动作拦截
+	hasGeoSiteCNDirect bool // route.rule_set 含 geosite-cn（域名集）且动作直连
 }
 
 // clientOutboundTags 客户端配置里实际存在的出站 tag 集合（节点、策略组与 direct）。
@@ -98,8 +117,9 @@ func clientOutboundTags(d Data) map[string]bool {
 
 // singboxClientDNS 构造客户端专用 DNS 段，并返回应写入 route.default_domain_resolver 的直连解析器 tag：
 // 为未显式指定 detour 的远程加密 DNS 补齐代理出口，并确保解析节点/DoH 域名的默认解析器始终直连不死锁；
+// 在国内直连分流场景自动注入 anti-ad 拦截与 geosite-cn 直连 DNS 规则，避免国内 .com 域名绕海外 DoH；
 // 存在域名型 IPv6 节点且原策略为 ipv4_only 时回落为 prefer_ipv4，保证 AAAA 可解析。
-func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]bool, forceIPv6 bool) (map[string]any, string) {
+func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]bool, forceIPv6 bool, hints singboxDNSRouteHints) (map[string]any, string) {
 	base := d.JSON()
 	if base == nil {
 		return nil, ""
@@ -113,32 +133,66 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 			ruleTargets[r.Server] = true
 		}
 	}
-	directTag, needSyntheticLocal := d.DirectResolver()
+	directResolver, needSyntheticLocal := d.DirectResolver()
 	rawServers, _ := base["servers"].([]map[string]any)
+	domesticDoH := ""
 	for i, s := range d.Servers {
 		if i >= len(rawServers) {
 			break
 		}
 		entry := rawServers[i]
 		isRemote := s.Type == singbox.DNSTypeHTTPS || s.Type == singbox.DNSTypeH3 || s.Type == singbox.DNSTypeTLS
+		if s.Detour == directTag && isRemote && domesticDoH == "" {
+			domesticDoH = s.Tag
+		}
 		// 显式 detour 若指向服务端专属出站（客户端没有这个 tag），下发后远程 DNS 无法工作、
-		// 甚至被客户端拒绝加载，因此仅在这种情况下回落到代理组；指向真实存在的组则尊重原选择。
-		if s.Detour != "" && !clientTags[s.Detour] && proxyGroup != "" {
+		// 甚至被客户端拒绝加载，因此仅在这种情况下回落到代理组；指向 direct 时保持省略（直连）。
+		if s.Detour != "" && s.Detour != directTag && !clientTags[s.Detour] && proxyGroup != "" {
 			entry["detour"] = proxyGroup
 		}
 		if s.Detour == "" && proxyGroup != "" && isRemote && (s.Tag == d.Final || !ruleTargets[s.Tag]) {
 			entry["detour"] = proxyGroup
 		}
-		if s.Tag != directTag && s.Type != singbox.DNSTypeLocal && s.Server != "" &&
+		if s.Tag != directResolver && s.Type != singbox.DNSTypeLocal && s.Server != "" &&
 			!singbox.IsIPAddr(s.Server) {
-			entry["domain_resolver"] = directTag
+			entry["domain_resolver"] = directResolver
 		}
 	}
 	if needSyntheticLocal {
-		rawServers = append(rawServers, map[string]any{"type": singbox.DNSTypeLocal, "tag": directTag})
+		rawServers = append(rawServers, map[string]any{"type": singbox.DNSTypeLocal, "tag": directResolver})
 	}
 	base["servers"] = rawServers
-	return base, directTag
+
+	effectiveFinal := d.Final
+	if effectiveFinal == "" && len(d.Servers) > 0 {
+		effectiveFinal = d.Servers[0].Tag
+	}
+	domesticTarget := domesticDoH
+	if domesticTarget == "" && !needSyntheticLocal {
+		domesticTarget = directResolver
+	}
+
+	rawRules, _ := base["rules"].([]map[string]any)
+	var finalRules []map[string]any
+	if hints.hasAntiADBlock {
+		finalRules = append(finalRules, map[string]any{
+			"action":   "reject",
+			"rule_set": []string{singbox.AntiADTag},
+		})
+	}
+	finalRules = append(finalRules, rawRules...)
+	if hints.hasGeoSiteCNDirect && domesticTarget != "" && domesticTarget != effectiveFinal {
+		finalRules = append(finalRules, map[string]any{
+			"action":   "route",
+			"rule_set": []string{singbox.GeoCNTag},
+			"server":   domesticTarget,
+		})
+	}
+	if len(finalRules) > 0 {
+		base["rules"] = finalRules
+		base["independent_cache"] = true
+	}
+	return base, directResolver
 }
 
 // nodeOutboundJSON 把订阅节点映射为 sing-box 客户端出站 JSON 对象。

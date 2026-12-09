@@ -1,7 +1,14 @@
 ipv6: true
+unified-delay: true
+tcp-concurrent: true
+profile:
+  store-selected: true
+  store-fake-ip: true
 dns:
   enable: true
   ipv6: true
+  ipv6-timeout: 100
+  cache-algorithm: arc
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-range6: fc00::/18
@@ -9,52 +16,103 @@ dns:
     - "*.lan"
     - "*.local"
     - "*.localhost"
+    - "*.localdomain"
     - "*.arpa"
+    - "*.home.arpa"
     - time.*.com
+    - time.*.gov
+    - time.*.edu.cn
+    - time.*.apple.com
+    - "*.time.edu.cn"
     - ntp.*.com
     - +.pool.ntp.org
+    - "*.ntp.org.cn"
+    - stun.*.*
+    - stun.*.*.*
     - localhost.ptlogin2.qq.com
     - "*.msftconnecttest.com"
     - "*.msftncsi.com"
+    - swscan.apple.com
+    - mesu.apple.com
+    - music.163.com
+    - "*.music.163.com"
+    - "*.126.net"
+    - y.qq.com
+    - "*.y.qq.com"
+    - rule-set:geosite-cn
   default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
   proxy-server-nameserver:
     - 223.5.5.5
     - 119.29.29.29
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
   direct-nameserver:
     - 223.5.5.5
     - 119.29.29.29
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
   nameserver:
     - 223.5.5.5
     - 119.29.29.29
-  fallback:
-    - "https://1.1.1.1/dns-query#auto-select"
-  fallback-filter:
-    geoip: true
-    geoip-code: CN
+    - "https://dns.alidns.com/dns-query#DIRECT"
+    - "https://doh.pub/dns-query#DIRECT"
   nameserver-policy:
     +.cn:
+      - "https://dns.alidns.com/dns-query#DIRECT"
       - 223.5.5.5
       - 119.29.29.29
+      - "https://doh.pub/dns-query#DIRECT"
     +.qq.com:
+      - "https://dns.alidns.com/dns-query#DIRECT"
       - 223.5.5.5
       - 119.29.29.29
+      - "https://doh.pub/dns-query#DIRECT"
     +.baidu.com:
+      - "https://dns.alidns.com/dns-query#DIRECT"
       - 223.5.5.5
       - 119.29.29.29
+      - "https://doh.pub/dns-query#DIRECT"
     +.taobao.com:
+      - "https://dns.alidns.com/dns-query#DIRECT"
       - 223.5.5.5
       - 119.29.29.29
+      - "https://doh.pub/dns-query#DIRECT"
     +.jd.com:
+      - "https://dns.alidns.com/dns-query#DIRECT"
       - 223.5.5.5
       - 119.29.29.29
+      - "https://doh.pub/dns-query#DIRECT"
     +.bilibili.com:
+      - "https://dns.alidns.com/dns-query#DIRECT"
       - 223.5.5.5
       - 119.29.29.29
+      - "https://doh.pub/dns-query#DIRECT"
     rule-set:geosite-cn:
       - 223.5.5.5
       - 119.29.29.29
+      - "https://dns.alidns.com/dns-query#DIRECT"
+      - "https://doh.pub/dns-query#DIRECT"
+sniffer:
+  enable: true
+  force-dns-mapping: true
+  parse-pure-ip: true
+  override-destination: true
+  sniff:
+    HTTP:
+      ports:
+        - 80
+        - 8080-8880
+      override-destination: true
+    TLS:
+      ports:
+        - 443
+        - 8443
+  skip-domain:
+    - Mijia Cloud
+    - dlg.io.mi.com
+    - +.push.apple.com
 proxies:
   - name: vless-reality
     type: vless
@@ -176,6 +234,10 @@ proxies:
     password: anytls-fixed-password
     udp: true
     sni: anytls.example.com
+    client-fingerprint: chrome
+    idle-session-check-interval: 30
+    idle-session-timeout: 30
+    min-idle-session: 0
   - name: anytls-main-ipv6
     type: anytls
     server: 2001:db8::1
@@ -183,6 +245,10 @@ proxies:
     password: anytls-fixed-password
     udp: true
     sni: anytls.example.com
+    client-fingerprint: chrome
+    idle-session-check-interval: 30
+    idle-session-timeout: 30
+    min-idle-session: 0
   - name: trojan-ws
     type: trojan
     server: relay.example.com
@@ -253,7 +319,8 @@ proxy-groups:
       - hy2-main
       - hy2-main-ipv6
     url: https://www.gstatic.com/generate_204
-    interval: 300
+    interval: 60
+    lazy: true
   - name: proxy
     type: select
     proxies:

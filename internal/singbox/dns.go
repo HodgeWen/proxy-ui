@@ -89,28 +89,34 @@ var DNSPresets = []DNSPreset{
 	},
 	{
 		ID: DNSPresetAntiPoll, Name: "国内外分流（推荐）",
-		Description: "国内域名走阿里/腾讯 DNS、其余走 Cloudflare DoH，兼顾速度、容灾与防污染",
+		Description: "国内域名走阿里/腾讯 DoH（并发 UDP 兜底）、其余走 Cloudflare/Google DoH，兼顾速度、容灾与防污染",
 		Config: DNSConfig{
 			Strategy: StrategyPreferIPv4,
 			Servers: []DNSServer{
 				{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
 				{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
+				{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "dns.alidns.com", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
+				{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "doh.pub", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
 				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
+				{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
 			},
 			Rules: []DNSRule{
-				{DomainSuffix: "cn", Server: "ali"},
-				{DomainSuffix: "qq.com,baidu.com,taobao.com,jd.com,bilibili.com", Server: "ali"},
+				{DomainSuffix: "cn", Server: "ali-doh"},
+				{DomainSuffix: "qq.com,baidu.com,taobao.com,jd.com,bilibili.com", Server: "ali-doh"},
 			},
 			Final: "cf-doh",
 		},
 	},
 	{
 		ID: DNSPresetRemoteDoH, Name: "全部 DoH（隐私优先）",
-		Description: "全部查询走 Cloudflare DoH，抗污染最好；首次解析延迟略高",
+		Description: "全部查询走 Cloudflare/Google DoH，抗污染最好；首次解析延迟略高",
 		Config: DNSConfig{
 			Strategy: StrategyPreferIPv4,
-			Servers:  []DNSServer{{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"}},
-			Final:    "cf-doh",
+			Servers: []DNSServer{
+				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
+				{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
+			},
+			Final: "cf-doh",
 		},
 	},
 	{
@@ -121,11 +127,14 @@ var DNSPresets = []DNSPreset{
 			Servers: []DNSServer{
 				{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
 				{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
+				{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "dns.alidns.com", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
+				{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "doh.pub", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
 				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
+				{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
 			},
 			Rules: []DNSRule{
-				{DomainSuffix: "cn", Server: "ali"},
-				{DomainSuffix: "qq.com,baidu.com,taobao.com,jd.com,bilibili.com", Server: "ali"},
+				{DomainSuffix: "cn", Server: "ali-doh"},
+				{DomainSuffix: "qq.com,baidu.com,taobao.com,jd.com,bilibili.com", Server: "ali-doh"},
 			},
 			Final: "cf-doh",
 		},
@@ -226,7 +235,7 @@ func (d *DNSConfig) serverJSON() (dns map[string]any, directTag string, needRout
 			break
 		}
 		if s.Tag != directTag && s.Type != DNSTypeLocal && s.Server != "" &&
-			s.Detour == "" && !IsIPAddr(s.Server) {
+			(s.Detour == "" || s.Detour == "direct") && !IsIPAddr(s.Server) {
 			rawServers[i]["domain_resolver"] = directTag
 		}
 	}
@@ -290,7 +299,8 @@ func (s DNSServer) json() map[string]any {
 			server["path"] = s.Path
 		}
 	}
-	if s.Detour != "" {
+	// sing-box 1.11+ 禁止显式 detour 指向空 direct 出站（省略即直连）
+	if s.Detour != "" && s.Detour != "direct" {
 		server["detour"] = s.Detour
 	}
 	return server

@@ -55,7 +55,11 @@ func RenderClash(d Data) ([]byte, error) {
 		dnsStrategy = d.DNS.Strategy
 	}
 	cfg := clashConfig{
-		IPv6: hasIPv6Node || dnsStrategy != singbox.StrategyIPv4Only,
+		IPv6:          hasIPv6Node || dnsStrategy != singbox.StrategyIPv4Only,
+		UnifiedDelay:  true,
+		TCPConcurrent: true,
+		Profile:       &clashProfile{StoreSelected: true, StoreFakeIP: true},
+		Sniffer:       clashDefaultSniffer(),
 	}
 	proxyGroup := primaryProxyGroup(d)
 	for _, n := range d.Nodes {
@@ -70,7 +74,9 @@ func RenderClash(d Data) ([]byte, error) {
 	}
 	providers := map[string]singbox.RuleSetSource{}
 	var providerOrder []string
-	var dnsHints clashDNSRouteHints
+	dnsHints := clashDNSRouteHints{
+		finalIsProxy: d.Final != "" && d.Final != directTag && d.Final != singbox.OutboundBlock,
+	}
 	clientTags := clientOutboundTags(d)
 	// 先插入私网/局域网直连规则（与 RenderSingBox 的 ip_is_private 对齐），再接用户规则并跳过完全重复行
 	cfg.Rules = append(cfg.Rules, clashPrivateRules...)
@@ -153,11 +159,68 @@ func clashProviderExt(url string) string {
 // clashConfig mihomo 配置结构（字段顺序即输出顺序）。
 type clashConfig struct {
 	IPv6          bool              `yaml:"ipv6"`
+	UnifiedDelay  bool              `yaml:"unified-delay"`
+	TCPConcurrent bool              `yaml:"tcp-concurrent"`
+	Profile       *clashProfile     `yaml:"profile,omitempty"`
 	DNS           *clashDNS         `yaml:"dns,omitempty"`
+	Sniffer       *clashSniffer     `yaml:"sniffer,omitempty"`
 	Proxies       []clashProxy      `yaml:"proxies"`
 	ProxyGroups   []clashProxyGroup `yaml:"proxy-groups"`
 	RuleProviders yaml.MapSlice     `yaml:"rule-providers,omitempty"`
 	Rules         []string          `yaml:"rules"`
+}
+
+// clashProfile mihomo 运行态持久化配置（记住手动选组并落盘 Fake-IP 映射，避免重启冷启动卡顿）。
+type clashProfile struct {
+	StoreSelected bool `yaml:"store-selected"`
+	StoreFakeIP   bool `yaml:"store-fake-ip"`
+}
+
+// clashSniffer mihomo 流量嗅探配置（与 RenderSingBox 的 action: sniff 对齐，
+// 避免浏览器 DoH 或直连 IP 绕过域名分流规则；不嗅探 QUIC 以免干扰国内 HTTP/3 站点）。
+type clashSniffer struct {
+	Enable              bool               `yaml:"enable"`
+	ForceDNSMapping     bool               `yaml:"force-dns-mapping"`
+	ParsePureIP         bool               `yaml:"parse-pure-ip"`
+	OverrideDestination bool               `yaml:"override-destination"`
+	Sniff               clashSniffProtocol `yaml:"sniff"`
+	SkipDomain          []string           `yaml:"skip-domain,omitempty"`
+}
+
+// clashSniffProtocol 按协议声明嗅探端口（结构体固定输出顺序）。
+type clashSniffProtocol struct {
+	HTTP clashSniffPorts `yaml:"HTTP"`
+	TLS  clashSniffPorts `yaml:"TLS"`
+}
+
+// clashSniffPorts 单协议嗅探端口与目标覆盖开关。
+type clashSniffPorts struct {
+	Ports               []any `yaml:"ports"`
+	OverrideDestination bool  `yaml:"override-destination,omitempty"`
+}
+
+// clashDefaultSniffer 返回默认 mihomo 流量嗅探配置。
+func clashDefaultSniffer() *clashSniffer {
+	return &clashSniffer{
+		Enable:              true,
+		ForceDNSMapping:     true,
+		ParsePureIP:         true,
+		OverrideDestination: true,
+		Sniff: clashSniffProtocol{
+			HTTP: clashSniffPorts{
+				Ports:               []any{80, "8080-8880"},
+				OverrideDestination: true,
+			},
+			TLS: clashSniffPorts{
+				Ports: []any{443, 8443},
+			},
+		},
+		SkipDomain: []string{
+			"Mijia Cloud",
+			"dlg.io.mi.com",
+			"+.push.apple.com",
+		},
+	}
 }
 
 // clashRuleProvider 远程规则源定义。
@@ -171,18 +234,34 @@ type clashRuleProvider struct {
 	Proxy    string `yaml:"proxy,omitempty"` // 经由代理组下载（避免直连 GitHub 失败）
 }
 
-// clashDefaultFakeIPFilter fake-ip 模式下必须回落真实 IP 的本地、校时与系统探测域名。
+// clashDefaultFakeIPFilter fake-ip 模式下必须回落真实 IP 的本地、校时、STUN、系统探测与常见音乐客户端域名。
 var clashDefaultFakeIPFilter = []string{
 	"*.lan",
 	"*.local",
 	"*.localhost",
+	"*.localdomain",
 	"*.arpa",
+	"*.home.arpa",
 	"time.*.com",
+	"time.*.gov",
+	"time.*.edu.cn",
+	"time.*.apple.com",
+	"*.time.edu.cn",
 	"ntp.*.com",
 	"+.pool.ntp.org",
+	"*.ntp.org.cn",
+	"stun.*.*",
+	"stun.*.*.*",
 	"localhost.ptlogin2.qq.com",
 	"*.msftconnecttest.com",
 	"*.msftncsi.com",
+	"swscan.apple.com",
+	"mesu.apple.com",
+	"music.163.com",
+	"*.music.163.com",
+	"*.126.net",
+	"y.qq.com",
+	"*.y.qq.com",
 }
 
 // clashFallbackFilter mihomo fallback-filter 配置：按 GeoIP 判断是否采用 fallback 响应。
@@ -191,17 +270,20 @@ type clashFallbackFilter struct {
 	GeoIPCode string `yaml:"geoip-code"`
 }
 
-// clashDNSRouteHints 路由规则对 DNS 分流渲染的影响（由规则集引用推导出）。
+// clashDNSRouteHints 路由规则对 DNS 分流渲染的影响（由规则集引用与兜底出站推导出）。
 type clashDNSRouteHints struct {
 	cnDirect        bool // 存在 geosite-cn 或 geoip-cn 直连分流规则
 	hasGeoSiteCN    bool // rule-providers 含 geosite-cn
 	hasGeoSiteNotCN bool // rule-providers 含 geosite-geolocation-!cn
+	finalIsProxy    bool // 兜底出站为代理组（白名单模式：非 CN 域名交由远端节点解析）
 }
 
 // clashDNS mihomo dns 配置。
 type clashDNS struct {
 	Enable             bool                 `yaml:"enable"`
 	IPv6               bool                 `yaml:"ipv6"`
+	IPv6Timeout        int                  `yaml:"ipv6-timeout,omitempty"`
+	CacheAlgorithm     string               `yaml:"cache-algorithm,omitempty"`
 	EnhancedMode       string               `yaml:"enhanced-mode"`
 	FakeIPRange        string               `yaml:"fake-ip-range"`
 	FakeIPRange6       string               `yaml:"fake-ip-range6,omitempty"`
@@ -217,7 +299,8 @@ type clashDNS struct {
 
 // clashDNSOf 把面板 DNS 配置映射为 mihomo dns 段；未启用返回 nil。
 // clientTags 为客户端配置里实际存在的出站 tag（节点、策略组与 DIRECT），用于判定 detour 是否可用；
-// hints 为路由规则集分流信号，存在国内直连分流且同时有直连与远程加密 DNS 时启用 nameserver + fallback 分流。
+// hints 为路由规则集分流信号：国内直连分流下，白名单模式（兜底为代理）仅用国内并发 DNS 做 GeoIP 判定、
+// 不输出 fallback 避免代理 DoH 回环卡顿；黑名单模式（兜底为 direct）则保留 fallback 防污染。
 func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]bool, forceIPv6 bool, hints clashDNSRouteHints) *clashDNS {
 	if d == nil || !d.Enabled || len(d.Servers) == 0 {
 		return nil
@@ -231,14 +314,20 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 	}
 	enableIPv6 := forceIPv6 || d.Strategy != singbox.StrategyIPv4Only
 	out := &clashDNS{
-		Enable:       true,
-		IPv6:         enableIPv6,
-		EnhancedMode: "fake-ip",
-		FakeIPRange:  "198.18.0.1/16",
-		FakeIPFilter: append([]string(nil), clashDefaultFakeIPFilter...),
+		Enable:         true,
+		IPv6:           enableIPv6,
+		CacheAlgorithm: "arc",
+		EnhancedMode:   "fake-ip",
+		FakeIPRange:    "198.18.0.1/16",
+		FakeIPFilter:   append([]string(nil), clashDefaultFakeIPFilter...),
 	}
 	if enableIPv6 {
+		out.IPv6Timeout = 100
 		out.FakeIPRange6 = "fc00::/18"
+	}
+	// 国内域名直连集加入 fake-ip-filter，直接返回真实国内 IP，跳过 Fake-IP 分配与二次解析
+	if hints.hasGeoSiteCN {
+		out.FakeIPFilter = appendUnique(out.FakeIPFilter, "rule-set:"+singbox.GeoCNTag)
 	}
 	// default-nameserver 仅收纯 IP 的明文 UDP/TCP（解析 DoH 域名用）；
 	// direct-nameserver 与 proxy-server-nameserver 在此基础上也接纳显式 detour: direct 的加密 DNS。
@@ -299,8 +388,11 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 	useSplitDNS := hints.cnDirect && len(splitDomestic) > 0 && len(remoteNS) > 0
 	if useSplitDNS {
 		out.Nameserver = append([]string(nil), splitDomestic...)
-		out.Fallback = append([]string(nil), remoteNS...)
-		out.FallbackFilter = &clashFallbackFilter{GeoIP: true, GeoIPCode: "CN"}
+		// 仅黑名单模式（兜底直连）启用 fallback 防污染；白名单模式（兜底代理）下非 CN 域名直接交远端节点解析
+		if !hints.finalIsProxy {
+			out.Fallback = append([]string(nil), remoteNS...)
+			out.FallbackFilter = &clashFallbackFilter{GeoIP: true, GeoIPCode: "CN"}
+		}
 	} else {
 		if d.Final != "" {
 			if srv, ok := byTag[d.Final]; ok {
@@ -345,7 +437,7 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 				out.NameserverPol = append(out.NameserverPol, yaml.MapItem{Key: key, Value: append([]string(nil), splitDomestic...)})
 			}
 		}
-		if hints.hasGeoSiteNotCN {
+		if !hints.finalIsProxy && hints.hasGeoSiteNotCN {
 			key := "rule-set:" + singbox.GeoNotCNTag
 			if !seenPolicy[key] {
 				seenPolicy[key] = true
@@ -473,8 +565,10 @@ func clashDomainPatterns(r singbox.DNSRule) []string {
 			out = append(out, "+."+strings.TrimPrefix(v, "."))
 		}
 	}
+	// mihomo nameserver-policy 不支持纯关键词匹配；仅当含点号（域名片段）时映射为后缀，纯关键词直接跳过
 	for v := range strings.SplitSeq(r.DomainKeyword, ",") {
-		if v = strings.TrimSpace(v); v != "" {
+		v = strings.Trim(strings.TrimSpace(v), ".")
+		if strings.Contains(v, ".") {
 			out = append(out, "+."+v)
 		}
 	}
@@ -488,34 +582,38 @@ type clashProxyGroup struct {
 	Proxies  []string `yaml:"proxies"`
 	URL      string   `yaml:"url,omitempty"`
 	Interval int      `yaml:"interval,omitempty"`
+	Lazy     bool     `yaml:"lazy,omitempty"`
 }
 
 // clashProxy 节点代理（协议特定字段 omitempty，按协议取用）。
 type clashProxy struct {
-	Name              string            `yaml:"name"`
-	Type              string            `yaml:"type"`
-	Server            string            `yaml:"server"`
-	Port              int               `yaml:"port"`
-	UUID              string            `yaml:"uuid,omitempty"`
-	AlterID           *int              `yaml:"alterId,omitempty"`
-	Password          string            `yaml:"password,omitempty"`
-	Flow              string            `yaml:"flow,omitempty"`
-	UDP               bool              `yaml:"udp,omitempty"`
-	TLS               bool              `yaml:"tls,omitempty"`
-	SkipCertVerify    bool              `yaml:"skip-cert-verify,omitempty"`
-	ServerName        string            `yaml:"servername,omitempty"`
-	SNI               string            `yaml:"sni,omitempty"`
-	ALPN              []string          `yaml:"alpn,omitempty"`
-	Obfs              string            `yaml:"obfs,omitempty"`
-	ObfsPassword      string            `yaml:"obfs-password,omitempty"`
-	Up                string            `yaml:"up,omitempty"`
-	Down              string            `yaml:"down,omitempty"`
-	CongestionControl string            `yaml:"congestion-controller,omitempty"`
-	Cipher            string            `yaml:"cipher,omitempty"`
-	Network           string            `yaml:"network,omitempty"`
-	WSOpts            *clashWSOpts      `yaml:"ws-opts,omitempty"`
-	RealityOpts       *clashRealityOpts `yaml:"reality-opts,omitempty"`
-	Fingerprint       string            `yaml:"client-fingerprint,omitempty"`
+	Name                     string            `yaml:"name"`
+	Type                     string            `yaml:"type"`
+	Server                   string            `yaml:"server"`
+	Port                     int               `yaml:"port"`
+	UUID                     string            `yaml:"uuid,omitempty"`
+	AlterID                  *int              `yaml:"alterId,omitempty"`
+	Password                 string            `yaml:"password,omitempty"`
+	Flow                     string            `yaml:"flow,omitempty"`
+	UDP                      bool              `yaml:"udp,omitempty"`
+	TLS                      bool              `yaml:"tls,omitempty"`
+	SkipCertVerify           bool              `yaml:"skip-cert-verify,omitempty"`
+	ServerName               string            `yaml:"servername,omitempty"`
+	SNI                      string            `yaml:"sni,omitempty"`
+	ALPN                     []string          `yaml:"alpn,omitempty"`
+	Obfs                     string            `yaml:"obfs,omitempty"`
+	ObfsPassword             string            `yaml:"obfs-password,omitempty"`
+	Up                       string            `yaml:"up,omitempty"`
+	Down                     string            `yaml:"down,omitempty"`
+	CongestionControl        string            `yaml:"congestion-controller,omitempty"`
+	Cipher                   string            `yaml:"cipher,omitempty"`
+	Network                  string            `yaml:"network,omitempty"`
+	WSOpts                   *clashWSOpts      `yaml:"ws-opts,omitempty"`
+	RealityOpts              *clashRealityOpts `yaml:"reality-opts,omitempty"`
+	Fingerprint              string            `yaml:"client-fingerprint,omitempty"`
+	IdleSessionCheckInterval int               `yaml:"idle-session-check-interval,omitempty"`
+	IdleSessionTimeout       int               `yaml:"idle-session-timeout,omitempty"`
+	MinIdleSession           *int              `yaml:"min-idle-session,omitempty"`
 }
 
 // clashWSOpts WebSocket / HTTPUpgrade 传输参数。
@@ -552,7 +650,8 @@ func clashGroupOf(g singbox.GroupEntry) clashProxyGroup {
 	}
 	if group.Type != "select" {
 		group.URL = "https://www.gstatic.com/generate_204"
-		group.Interval = 300
+		group.Interval = 60
+		group.Lazy = true
 	}
 	return group
 }
@@ -630,6 +729,10 @@ func clashProxyOf(n Node, defaultServer string) (clashProxy, error) {
 		p.SNI = sni(c.TLS)
 		p.ALPN = c.TLS.ALPN
 		p.SkipCertVerify = n.Insecure
+		p.Fingerprint = "chrome"
+		p.IdleSessionCheckInterval = 30
+		p.IdleSessionTimeout = 30
+		p.MinIdleSession = new(0)
 	case *singbox.TrojanConfig:
 		p.Type = "trojan"
 		p.Password = n.Cred.Password

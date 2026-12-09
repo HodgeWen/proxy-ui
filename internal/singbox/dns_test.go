@@ -142,6 +142,12 @@ func TestDNSJSON(t *testing.T) {
 		t.Errorf("DNS 规则 domain_keyword 不符: %v", rule["domain_keyword"])
 	}
 
+	// 显式 detour=direct 时渲染 JSON 省略 detour（sing-box 1.11+ 禁止指向空 direct 出站）
+	directDoH := DNSServer{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "dns.alidns.com", ServerPort: 443, Path: "/dns-query", Detour: "direct"}.json()
+	if _, hasDetour := directDoH["detour"]; hasDetour {
+		t.Errorf("detour=direct 不应输出到 sing-box JSON: %v", directDoH)
+	}
+
 	// 未启用 / nil / 无服务器 → nil
 	for _, tc := range []*DNSConfig{
 		nil,
@@ -276,7 +282,7 @@ func TestDNSPresets(t *testing.T) {
 	if rendered := v6Cfg.JSON(); rendered == nil || rendered["strategy"] != StrategyPreferIPv6 {
 		t.Errorf("双栈 IPv6 优先预设 JSON 渲染不符: %v", rendered)
 	}
-	// 国内外分流与双栈 IPv6 优先预设须同时包含阿里与腾讯两个国内 DNS，避免单点 UDP 丢包卡死
+	// 国内外分流与双栈 IPv6 优先预设须同时包含阿里与腾讯的纯 IP UDP 与国内 DoH
 	for _, pid := range []string{DNSPresetAntiPoll, DNSPresetDualStackIPv6} {
 		var servers []string
 		for _, p := range DNSPresets {
@@ -286,9 +292,25 @@ func TestDNSPresets(t *testing.T) {
 				}
 			}
 		}
-		for _, wantIP := range []string{"223.5.5.5", "119.29.29.29"} {
+		for _, wantHost := range []string{"223.5.5.5", "119.29.29.29", "dns.alidns.com", "doh.pub"} {
+			if !contains(servers, wantHost) {
+				t.Errorf("预设 %s 缺少国内 DNS %s: %v", pid, wantHost, servers)
+			}
+		}
+	}
+	// 含远程 DoH 的预设须同时包含 Cloudflare 与 Google 双源，避免单点故障
+	for _, pid := range []string{DNSPresetAntiPoll, DNSPresetRemoteDoH, DNSPresetDualStackIPv6} {
+		var servers []string
+		for _, p := range DNSPresets {
+			if p.ID == pid {
+				for _, s := range p.Config.Servers {
+					servers = append(servers, s.Server)
+				}
+			}
+		}
+		for _, wantIP := range []string{"1.1.1.1", "8.8.8.8"} {
 			if !contains(servers, wantIP) {
-				t.Errorf("预设 %s 缺少国内 DNS %s: %v", pid, wantIP, servers)
+				t.Errorf("预设 %s 缺少远程 DoH %s: %v", pid, wantIP, servers)
 			}
 		}
 	}

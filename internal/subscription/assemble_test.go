@@ -523,19 +523,37 @@ func TestRenderSingBoxRoute(t *testing.T) {
 			t.Errorf("规则集 %s 类型 = %q, want remote", rs.Tag, rs.Type)
 		}
 	}
-	// DNS 段、远程 DoH detour 与直连默认域名解析器
+	// DNS 段、远程 DoH 双源 detour、国内 DoH 直连不带 detour、anti-ad 拦截与 geosite-cn 直连规则
 	if cfg.DNS == nil {
 		t.Fatal("启用 DNS 时应渲染 dns 段")
 	}
 	dnsServers, _ := cfg.DNS["servers"].([]map[string]any)
-	var cfDetour any
+	remoteDetours := map[string]any{}
 	for _, srv := range dnsServers {
-		if srv["tag"] == "cf-doh" {
-			cfDetour = srv["detour"]
+		tag, _ := srv["tag"].(string)
+		if tag == "cf-doh" || tag == "google-doh" {
+			remoteDetours[tag] = srv["detour"]
+		}
+		if tag == "ali-doh" || tag == "dnspod-doh" {
+			if _, hasDetour := srv["detour"]; hasDetour {
+				t.Errorf("国内直连 DoH %s 不应写入 detour 字段: %v", tag, srv)
+			}
+			if srv["domain_resolver"] != "ali" {
+				t.Errorf("国内直连 DoH %s 应补 domain_resolver=ali: %v", tag, srv)
+			}
 		}
 	}
-	if cfDetour != "proxy" {
-		t.Errorf("远程 DoH cf-doh 应设置 detour=proxy, got %v", cfDetour)
+	for _, tag := range []string{"cf-doh", "google-doh"} {
+		if remoteDetours[tag] != "proxy" {
+			t.Errorf("远程 DoH %s 应设置 detour=proxy, got %v", tag, remoteDetours[tag])
+		}
+	}
+	if cfg.DNS["independent_cache"] != true {
+		t.Errorf("有 DNS 分流规则时应开启 independent_cache: %v", cfg.DNS)
+	}
+	dnsRules, _ := cfg.DNS["rules"].([]map[string]any)
+	if len(dnsRules) == 0 || dnsRules[0]["action"] != "reject" {
+		t.Errorf("含 anti-ad 拦截规则时首条 DNS 规则应为 reject: %v", dnsRules)
 	}
 	if cfg.Route.DefaultDomainResolver != "ali" {
 		t.Errorf("default_domain_resolver 应取直连明文 DNS ali, got %q", cfg.Route.DefaultDomainResolver)
@@ -639,9 +657,14 @@ func TestRenderSingBoxCheckConfig(t *testing.T) {
 		Tag: singbox.AntiADTag, URL: singbox.AntiADBuiltinURL,
 		MihomoURL: singbox.AntiADMihomoURL, MihomoBehavior: "domain",
 	}
+	cnDomainSrc := &singbox.RuleSetSource{
+		Tag: singbox.GeoCNTag, URL: "https://example.com/geosite-cn.srs",
+		MihomoURL: singbox.GeoCNMihomoURL, MihomoBehavior: "domain",
+	}
 	groups := []singbox.GroupEntry{{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"direct"}}}
 	rules := []singbox.RuleEntry{
 		{MatchType: singbox.MatchRuleSet, RuleSet: adSrc, Outbound: singbox.OutboundBlock},
+		{MatchType: singbox.MatchRuleSet, RuleSet: cnDomainSrc, Outbound: "direct"},
 		{MatchType: singbox.MatchDomain, MatchMethod: singbox.MethodSuffix, Value: "cn", Outbound: "direct"},
 	}
 	d, err := Assemble("example.com", specs, groups, rules, "proxy", singbox.DefaultDNSConfig())
@@ -651,6 +674,20 @@ func TestRenderSingBoxCheckConfig(t *testing.T) {
 	cfg, err := RenderSingBox(d)
 	if err != nil {
 		t.Fatalf("渲染 sing-box 失败: %v", err)
+	}
+	dnsRules, _ := cfg.DNS["rules"].([]map[string]any)
+	hasAntiADReject, hasGeoSiteCNRoute := false, false
+	for _, r := range dnsRules {
+		rs, _ := r["rule_set"].([]string)
+		if len(rs) == 1 && rs[0] == singbox.AntiADTag && r["action"] == "reject" {
+			hasAntiADReject = true
+		}
+		if len(rs) == 1 && rs[0] == singbox.GeoCNTag && r["action"] == "route" && r["server"] == "ali-doh" {
+			hasGeoSiteCNRoute = true
+		}
+	}
+	if !hasAntiADReject || !hasGeoSiteCNRoute {
+		t.Errorf("客户端 DNS 规则应注入 anti-ad reject 与 geosite-cn -> ali-doh: %v", dnsRules)
 	}
 	if err := singbox.New(t.TempDir()).CheckConfig(cfg); err != nil {
 		t.Fatalf("客户端 sing-box 配置应通过内核 CheckConfig 校验: %v", err)
@@ -1263,5 +1300,63 @@ func TestAssembleAndRenderIPv6Variants(t *testing.T) {
 	}
 	if err := singbox.New(t.TempDir()).CheckConfig(cfg5); err != nil {
 		t.Fatalf("泛域名 SNI 回落配置应通过内核 CheckConfig 校验: %v", err)
+	}
+}
+
+// TestPrimaryProxyGroup 校验默认代理组选取顺序：非 direct/block 的 Final > 路由规则首个引用策略组 > Groups[0]。
+func TestPrimaryProxyGroup(t *testing.T) {
+	groups := []singbox.GroupEntry{
+		{Name: "auto", Mode: singbox.GroupModeAuto, Members: []string{"n1"}},
+		{Name: "proxy", Mode: singbox.GroupModeFixed, Members: []string{"n1"}},
+	}
+	tests := []struct {
+		name string
+		data Data
+		want string
+	}{
+		{
+			name: "Final 为策略组时优先用 Final",
+			data: Data{
+				Groups: groups,
+				Rules:  []singbox.RuleEntry{{Outbound: "auto"}},
+				Final:  "proxy",
+			},
+			want: "proxy",
+		},
+		{
+			name: "Final 为 direct 时优先取路由规则首个引用的策略组",
+			data: Data{
+				Groups: groups,
+				Rules: []singbox.RuleEntry{
+					{Outbound: singbox.OutboundBlock},
+					{Outbound: "direct"},
+					{Outbound: "proxy"},
+					{Outbound: "auto"},
+				},
+				Final: "direct",
+			},
+			want: "proxy",
+		},
+		{
+			name: "Final 为 direct 且规则无策略组引用时回退首个策略组",
+			data: Data{
+				Groups: groups,
+				Rules:  []singbox.RuleEntry{{Outbound: "direct"}},
+				Final:  "direct",
+			},
+			want: "auto",
+		},
+		{
+			name: "无策略组返回空串",
+			data: Data{Final: "direct"},
+			want: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := primaryProxyGroup(tt.data); got != tt.want {
+				t.Errorf("primaryProxyGroup() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

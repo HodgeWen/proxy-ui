@@ -251,15 +251,24 @@ func renameCollidingGroups(groups []singbox.GroupEntry, nodeSet map[string]bool)
 }
 
 // primaryProxyGroup 返回订阅里作为默认代理出口的策略组名（供客户端规则集下载与远程 DNS 绕过防火墙）；
-// 优先取非 direct/block 的 Final，其次取首个策略组；无可用策略组时返回空串。
+// 优先取非 direct/block 的 Final，其次取路由规则中首个引用的策略组，再回退首个策略组；无可用策略组时返回空串。
 func primaryProxyGroup(d Data) string {
-	if d.Final != "" && d.Final != "direct" && d.Final != singbox.OutboundBlock {
+	if d.Final != "" && d.Final != directTag && d.Final != singbox.OutboundBlock {
 		return d.Final
 	}
-	if len(d.Groups) > 0 {
-		return d.Groups[0].Name
+	if len(d.Groups) == 0 {
+		return ""
 	}
-	return ""
+	groupSet := make(map[string]bool, len(d.Groups))
+	for _, g := range d.Groups {
+		groupSet[g.Name] = true
+	}
+	for _, r := range d.Rules {
+		if groupSet[r.Outbound] {
+			return r.Outbound
+		}
+	}
+	return d.Groups[0].Name
 }
 
 // nodeServer 返回节点实际使用的服务器地址；节点未指定独立 Server 时沿用订阅主地址。

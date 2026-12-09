@@ -111,12 +111,12 @@ var guideTopics = []guideTopic{
 		Guide: `1. 双端生效语义：
    - 面板 DNS 配置同时作用于服务端内置 sing-box（控制出网域名解析与 route.default_domain_resolver）与下发给客户端的订阅（sing-box dns 段 + mihomo dns 段）。
 2. 内置预设（推荐先调用 get_dns_config 查看 presets）：
-   - direct（本地 DNS）、anti_poll（国内外分流：阿里 223.5.5.5 + DNSPod 119.29.29.29 备用 + CF DoH 1.1.1.1，推荐）、remote_doh（全部 DoH）、prefer_ipv6（双栈 IPv6 优先）。
+   - direct（本地 DNS）、anti_poll（国内外分流：阿里/腾讯 UDP + 阿里/腾讯直连 DoH + CF/Google 双源远程 DoH，推荐）、remote_doh（全部 DoH：CF + Google 双源）、prefer_ipv6（双栈 IPv6 优先）。
 3. 易错点：
    - type="local"（系统本地解析）时 server 与 serverPort 必须留空；其它类型（udp/tcp/tls/https/h3）必须填写 server。
    - server 标签 tag 必须非空且唯一；final 若填写必须在 servers 中存在；rules 里的 server 也必须为单一已存在的服务器 tag，匹配条件（domain/domainSuffix/domainKeyword）的多值用英文逗号分隔。
    - **域名型 DoH/DoT 防死锁**：sing-box 1.14 要求域名型远程 DNS 必须有直连 domain_resolver；面板会自动选取无 detour 的 local 或纯 IP 明文服务器（全缺失时自动合成 dns-local 兜底）。
-   - 若把某 DNS 服务器的 detour 指向面板上的自定义出站（客户端订阅里没有该出站），导出订阅时会自动回落到主策略组；若指向策略组或 direct 则原样保留。
+   - 若把某 DNS 服务器的 detour 指向面板上的自定义出站（客户端订阅里没有该出站），导出订阅时会自动回落到主策略组；若指向策略组则原样保留；指向 direct 时 mihomo 渲染为 #DIRECT，sing-box 侧按 1.14 规范省略 detour（默认直连）。
    - strategy 在 sing-box 严格生效（prefer_ipv4/prefer_ipv6/ipv4_only/ipv6_only）；在 mihomo 下只有 ipv6 布尔开关（除 ipv4_only 且无 IPv6 节点外均开启双栈）。`,
 	},
 	{

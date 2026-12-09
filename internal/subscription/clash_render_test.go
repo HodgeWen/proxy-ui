@@ -17,7 +17,24 @@ import (
 
 // clashConfigDoc 反序列化后的 clash 配置（断言用）。
 type clashConfigDoc struct {
-	IPv6          bool             `yaml:"ipv6"`
+	IPv6          bool `yaml:"ipv6"`
+	UnifiedDelay  bool `yaml:"unified-delay"`
+	TCPConcurrent bool `yaml:"tcp-concurrent"`
+	Profile       *struct {
+		StoreSelected bool `yaml:"store-selected"`
+		StoreFakeIP   bool `yaml:"store-fake-ip"`
+	} `yaml:"profile"`
+	Sniffer *struct {
+		Enable              bool `yaml:"enable"`
+		ForceDNSMapping     bool `yaml:"force-dns-mapping"`
+		ParsePureIP         bool `yaml:"parse-pure-ip"`
+		OverrideDestination bool `yaml:"override-destination"`
+		Sniff               map[string]struct {
+			Ports               []any `yaml:"ports"`
+			OverrideDestination bool  `yaml:"override-destination"`
+		} `yaml:"sniff"`
+		SkipDomain []string `yaml:"skip-domain"`
+	} `yaml:"sniffer"`
 	Proxies       []map[string]any `yaml:"proxies"`
 	ProxyGroups   []map[string]any `yaml:"proxy-groups"`
 	RuleProviders map[string]struct {
@@ -33,6 +50,8 @@ type clashConfigDoc struct {
 	DNS   struct {
 		Enable         bool     `yaml:"enable"`
 		IPv6           bool     `yaml:"ipv6"`
+		IPv6Timeout    int      `yaml:"ipv6-timeout"`
+		CacheAlgorithm string   `yaml:"cache-algorithm"`
 		EnhancedMode   string   `yaml:"enhanced-mode"`
 		FakeIPRange    string   `yaml:"fake-ip-range"`
 		FakeIPRange6   string   `yaml:"fake-ip-range6"`
@@ -153,15 +172,45 @@ func TestRenderClashStructure(t *testing.T) {
 		t.Errorf("Hysteria2 proxy ALPN 应含 h3: %v", hy2)
 	}
 
-	// proxy-groups：auto → url-test、fixed → select
+	// unified-delay / tcp-concurrent / profile / sniffer 段
+	if !doc.UnifiedDelay || !doc.TCPConcurrent {
+		t.Errorf("应输出 unified-delay 与 tcp-concurrent: %v / %v", doc.UnifiedDelay, doc.TCPConcurrent)
+	}
+	if doc.Profile == nil || !doc.Profile.StoreSelected || !doc.Profile.StoreFakeIP {
+		t.Errorf("profile 应启用 store-selected 与 store-fake-ip: %+v", doc.Profile)
+	}
+	if doc.Sniffer == nil || !doc.Sniffer.Enable || !doc.Sniffer.ForceDNSMapping ||
+		!doc.Sniffer.ParsePureIP || !doc.Sniffer.OverrideDestination {
+		t.Errorf("sniffer 开关字段不符: %+v", doc.Sniffer)
+	}
+	if httpSniff, ok := doc.Sniffer.Sniff["HTTP"]; !ok || !httpSniff.OverrideDestination || len(httpSniff.Ports) != 2 {
+		t.Errorf("sniffer.sniff.HTTP 不符: %+v", doc.Sniffer.Sniff)
+	}
+	if tlsSniff, ok := doc.Sniffer.Sniff["TLS"]; !ok || len(tlsSniff.Ports) != 2 {
+		t.Errorf("sniffer.sniff.TLS 不符: %+v", doc.Sniffer.Sniff)
+	}
+	if _, hasQUIC := doc.Sniffer.Sniff["QUIC"]; hasQUIC {
+		t.Errorf("sniffer 不应嗅探 QUIC 以免干扰国内 HTTP/3 站: %+v", doc.Sniffer.Sniff)
+	}
+	if !slices.Equal(doc.Sniffer.SkipDomain, []string{"Mijia Cloud", "dlg.io.mi.com", "+.push.apple.com"}) {
+		t.Errorf("sniffer.skip-domain = %v", doc.Sniffer.SkipDomain)
+	}
+
+	// proxy-groups：auto → url-test（interval=60, lazy=true）、fixed → select
 	if len(doc.ProxyGroups) != 2 {
 		t.Fatalf("应有 2 个 proxy-group, got %d", len(doc.ProxyGroups))
 	}
 	if doc.ProxyGroups[0]["name"] != "proxy" || doc.ProxyGroups[0]["type"] != "url-test" {
 		t.Errorf("auto 组应映射为 url-test: %v", doc.ProxyGroups[0])
 	}
+	if intOf(doc.ProxyGroups[0]["interval"]) != 60 || doc.ProxyGroups[0]["lazy"] != true {
+		t.Errorf("url-test 组应设置 interval=60 与 lazy=true: %v", doc.ProxyGroups[0])
+	}
 	if doc.ProxyGroups[1]["type"] != "select" {
 		t.Errorf("fixed 组应映射为 select: %v", doc.ProxyGroups[1])
+	}
+	if _, hasLazy := doc.ProxyGroups[1]["lazy"]; hasLazy {
+		t.Errorf("select 组不应写入 lazy: %v", doc.ProxyGroups[1])
 	}
 	// direct 成员转大写 DIRECT
 	members, _ := doc.ProxyGroups[1]["proxies"].([]any)
@@ -223,30 +272,29 @@ func TestRenderClashStructure(t *testing.T) {
 		t.Errorf("最后一条规则应为 MATCH,proxy, got %q", last)
 	}
 
-	// dns 段（含 geoip-cn 直连分流 + 默认国内外分流预设 → 国内并发 nameserver + 代理 fallback）
-	if !doc.DNS.Enable {
-		t.Error("应渲染 dns.enable = true")
+	// dns 段（白名单模式 MATCH,proxy + geoip-cn 直连分流 + 默认国内外分流预设 → 国内 UDP+DoH 并发 nameserver，无 fallback 回环）
+	if !doc.DNS.Enable || doc.DNS.CacheAlgorithm != "arc" || doc.DNS.IPv6Timeout != 100 {
+		t.Errorf("dns 基础/缓存/IPv6 超时字段不符: %+v", doc.DNS)
 	}
-	if doc.DNS.EnhancedMode != "fake-ip" || doc.DNS.FakeIPRange == "" || len(doc.DNS.FakeIPFilter) == 0 {
-		t.Errorf("应渲染 fake-ip 配置与过滤列表: %+v", doc.DNS)
+	if doc.DNS.EnhancedMode != "fake-ip" || doc.DNS.FakeIPRange == "" || len(doc.DNS.FakeIPFilter) != len(clashDefaultFakeIPFilter) {
+		t.Errorf("应渲染 fake-ip 配置与完整过滤列表: %+v", doc.DNS)
 	}
-	if len(doc.DNS.Nameserver) != 2 || doc.DNS.Nameserver[0] != "223.5.5.5" || doc.DNS.Nameserver[1] != "119.29.29.29" {
-		t.Errorf("国内分流时 nameserver 应为国内并发 DNS: %v", doc.DNS.Nameserver)
+	wantCNPool := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"}
+	wantCNNameserver := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query#DIRECT", "https://doh.pub/dns-query#DIRECT"}
+	if !slices.Equal(doc.DNS.Nameserver, wantCNNameserver) {
+		t.Errorf("国内分流时 nameserver 应为国内 UDP+DoH 并发 DNS: got %v, want %v", doc.DNS.Nameserver, wantCNNameserver)
 	}
-	if len(doc.DNS.Fallback) != 1 || doc.DNS.Fallback[0] != "https://1.1.1.1/dns-query#proxy" {
-		t.Errorf("国内分流时 fallback 应为远程 DoH#proxy: %v", doc.DNS.Fallback)
+	if len(doc.DNS.Fallback) != 0 || doc.DNS.FallbackFilter != nil {
+		t.Errorf("白名单模式下不应输出 fallback / fallback-filter: fallback=%v filter=%+v", doc.DNS.Fallback, doc.DNS.FallbackFilter)
 	}
-	if doc.DNS.FallbackFilter == nil || !doc.DNS.FallbackFilter.GeoIP || doc.DNS.FallbackFilter.GeoIPCode != "CN" {
-		t.Errorf("国内分流时 fallback-filter 应启用 geoip CN: %+v", doc.DNS.FallbackFilter)
-	}
-	if len(doc.DNS.DefaultNS) != 2 || len(doc.DNS.ProxyServerNS) != 2 || len(doc.DNS.DirectNS) != 2 {
-		t.Errorf("dns default/proxy-server/direct nameserver 应含双源国内 DNS: %+v", doc.DNS)
+	if len(doc.DNS.DefaultNS) != 2 || !slices.Equal(doc.DNS.ProxyServerNS, wantCNPool) || !slices.Equal(doc.DNS.DirectNS, wantCNPool) {
+		t.Errorf("dns default/proxy-server/direct nameserver 不符: %+v", doc.DNS)
 	}
 	if len(doc.DNS.NameserverPol) == 0 {
 		t.Error("dns.nameserver-policy 不应为空（按域名分流）")
 	}
-	if got := doc.DNS.NameserverPol["+.cn"]; len(got) != 2 || got[0] != "223.5.5.5" || got[1] != "119.29.29.29" {
-		t.Errorf("dns.nameserver-policy +.cn 应展开双源国内 DNS: %v", got)
+	if got := doc.DNS.NameserverPol["+.cn"]; len(got) != 4 || got[0] != "https://dns.alidns.com/dns-query#DIRECT" {
+		t.Errorf("dns.nameserver-policy +.cn 应展开国内并发池: %v", got)
 	}
 	if _, exists := doc.DNS.NameserverPol["rule-set:geosite-cn"]; exists {
 		t.Errorf("rule-providers 未包含 geosite-cn 时不应注入 rule-set:geosite-cn: %v", doc.DNS.NameserverPol)
@@ -560,8 +608,14 @@ func TestRenderClashMoreProtocols(t *testing.T) {
 	}
 
 	anytls := findProxy(t, doc, "n-anytls")
-	if anytls["type"] != "anytls" || anytls["password"] == "" || anytls["sni"] != "example.com" {
+	if anytls["type"] != "anytls" || anytls["password"] == "" || anytls["sni"] != "example.com" ||
+		anytls["client-fingerprint"] != "chrome" ||
+		intOf(anytls["idle-session-check-interval"]) != 30 ||
+		intOf(anytls["idle-session-timeout"]) != 30 {
 		t.Errorf("AnyTLS proxy 字段不符: %v", anytls)
+	}
+	if minIdle, ok := anytls["min-idle-session"]; !ok || intOf(minIdle) != 0 {
+		t.Errorf("AnyTLS proxy 应显式输出 min-idle-session: 0: %v", anytls)
 	}
 
 	vmess := findProxy(t, doc, "n-vmess")
@@ -858,8 +912,8 @@ func TestRenderClashFormatAndOrder(t *testing.T) {
 	}
 	text := string(raw)
 
-	// 顶层键顺序：ipv6 < dns < proxies < proxy-groups < rule-providers < rules
-	keys := []string{"\nipv6:", "\ndns:", "\nproxies:", "\nproxy-groups:", "\nrule-providers:", "\nrules:"}
+	// 顶层键顺序：ipv6 < unified-delay < tcp-concurrent < profile < dns < sniffer < proxies < proxy-groups < rule-providers < rules
+	keys := []string{"\nipv6:", "\nunified-delay:", "\ntcp-concurrent:", "\nprofile:", "\ndns:", "\nsniffer:", "\nproxies:", "\nproxy-groups:", "\nrule-providers:", "\nrules:"}
 	padded := "\n" + text
 	prev := -1
 	for _, k := range keys {
@@ -880,7 +934,7 @@ func TestRenderClashFormatAndOrder(t *testing.T) {
 	for _, want := range []string{
 		"dns:\n  enable: true",
 		"  fake-ip-filter:\n    - \"*.lan\"",
-		"  nameserver-policy:\n    +.cn:\n      - 223.5.5.5",
+		"  nameserver-policy:\n    +.cn:\n      - \"https://dns.alidns.com/dns-query#DIRECT\"",
 		"proxies:\n  - name: n-vless",
 		"    alpn:\n      - h3",
 		"proxy-groups:\n  - name: proxy",
@@ -927,8 +981,11 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 		{MatchType: singbox.MatchRuleSet, RuleSet: geoipCNSrc, Outbound: "direct"},
 	}
 
-	t.Run("国内分流+默认预设启用nameserver并发与fallback防污染", func(t *testing.T) {
-		d, err := Assemble("example.com", specs, groups, cnRules, "proxy", singbox.DefaultDNSConfig())
+	t.Run("白名单模式国内分流+默认预设仅用国内并发DNS不输出fallback且国内直连集直通RealIP", func(t *testing.T) {
+		rules := append(append([]singbox.RuleEntry(nil), cnRules...),
+			singbox.RuleEntry{MatchType: singbox.MatchRuleSet, RuleSet: geositeNotCNSrc, Outbound: "proxy"},
+		)
+		d, err := Assemble("example.com", specs, groups, rules, "proxy", singbox.DefaultDNSConfig())
 		if err != nil {
 			t.Fatalf("组装失败: %v", err)
 		}
@@ -937,31 +994,33 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			t.Fatalf("渲染失败: %v", err)
 		}
 		doc := parseClash(t, raw)
-		wantCN := []string{"223.5.5.5", "119.29.29.29"}
-		wantRemote := []string{"https://1.1.1.1/dns-query#proxy"}
-		if !slices.Equal(doc.DNS.DefaultNS, wantCN) {
-			t.Errorf("default-nameserver = %v, want %v", doc.DNS.DefaultNS, wantCN)
+		wantDefault := []string{"223.5.5.5", "119.29.29.29"}
+		wantCNPool := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"}
+		wantCN := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query#DIRECT", "https://doh.pub/dns-query#DIRECT"}
+		wantRulePol := []string{"https://dns.alidns.com/dns-query#DIRECT", "223.5.5.5", "119.29.29.29", "https://doh.pub/dns-query#DIRECT"}
+		if !slices.Equal(doc.DNS.DefaultNS, wantDefault) {
+			t.Errorf("default-nameserver = %v, want %v", doc.DNS.DefaultNS, wantDefault)
 		}
-		if !slices.Equal(doc.DNS.DirectNS, wantCN) || !slices.Equal(doc.DNS.ProxyServerNS, wantCN) {
-			t.Errorf("direct/proxy-server-nameserver = %v / %v, want %v", doc.DNS.DirectNS, doc.DNS.ProxyServerNS, wantCN)
+		if !slices.Equal(doc.DNS.DirectNS, wantCNPool) || !slices.Equal(doc.DNS.ProxyServerNS, wantCNPool) {
+			t.Errorf("direct/proxy-server-nameserver = %v / %v, want %v", doc.DNS.DirectNS, doc.DNS.ProxyServerNS, wantCNPool)
 		}
 		if !slices.Equal(doc.DNS.Nameserver, wantCN) {
 			t.Errorf("nameserver = %v, want %v", doc.DNS.Nameserver, wantCN)
 		}
-		if !slices.Equal(doc.DNS.Fallback, wantRemote) {
-			t.Errorf("fallback = %v, want %v", doc.DNS.Fallback, wantRemote)
+		if !slices.Contains(doc.DNS.FakeIPFilter, "rule-set:"+singbox.GeoCNTag) {
+			t.Errorf("存在 geosite-cn 直连规则时 fake-ip-filter 应包含 rule-set:geosite-cn: %v", doc.DNS.FakeIPFilter)
 		}
-		if doc.DNS.FallbackFilter == nil || !doc.DNS.FallbackFilter.GeoIP || doc.DNS.FallbackFilter.GeoIPCode != "CN" {
-			t.Errorf("fallback-filter = %+v, want geoip=true geoip-code=CN", doc.DNS.FallbackFilter)
+		if len(doc.DNS.Fallback) != 0 || doc.DNS.FallbackFilter != nil {
+			t.Errorf("白名单模式下不应输出 fallback / fallback-filter: fallback=%v filter=%+v", doc.DNS.Fallback, doc.DNS.FallbackFilter)
 		}
 		if !slices.Equal(doc.DNS.NameserverPol["rule-set:geosite-cn"], wantCN) {
 			t.Errorf("nameserver-policy[rule-set:geosite-cn] = %v, want %v", doc.DNS.NameserverPol["rule-set:geosite-cn"], wantCN)
 		}
-		if !slices.Equal(doc.DNS.NameserverPol["+.qq.com"], wantCN) {
-			t.Errorf("nameserver-policy[+.qq.com] = %v, want %v", doc.DNS.NameserverPol["+.qq.com"], wantCN)
+		if !slices.Equal(doc.DNS.NameserverPol["+.qq.com"], wantRulePol) {
+			t.Errorf("nameserver-policy[+.qq.com] = %v, want %v", doc.DNS.NameserverPol["+.qq.com"], wantRulePol)
 		}
 		if _, exists := doc.DNS.NameserverPol["rule-set:"+singbox.GeoNotCNTag]; exists {
-			t.Errorf("未配置 %s 时不应注入对应策略", singbox.GeoNotCNTag)
+			t.Errorf("白名单模式下不应向 nameserver-policy 注入 rule-set:%s: %v", singbox.GeoNotCNTag, doc.DNS.NameserverPol)
 		}
 		// AST 验证 nameserver-policy 仍为合法 MappingNode
 		file, err := parser.ParseBytes(raw, 0)
@@ -975,7 +1034,42 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 		}
 	})
 
-	t.Run("含geosite-geolocation-!cn与显式direct国内DoH/DoT/DoH3", func(t *testing.T) {
+	t.Run("黑名单模式国内分流保留双源fallback与geosite-geolocation-!cn", func(t *testing.T) {
+		rules := append(append([]singbox.RuleEntry(nil), cnRules...),
+			singbox.RuleEntry{MatchType: singbox.MatchRuleSet, RuleSet: geositeNotCNSrc, Outbound: "proxy"},
+		)
+		d, err := Assemble("example.com", specs, groups, rules, "direct", singbox.DefaultDNSConfig())
+		if err != nil {
+			t.Fatalf("组装失败: %v", err)
+		}
+		raw, err := RenderClash(d)
+		if err != nil {
+			t.Fatalf("渲染失败: %v", err)
+		}
+		doc := parseClash(t, raw)
+		wantCN := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query#DIRECT", "https://doh.pub/dns-query#DIRECT"}
+		wantRemote := []string{
+			"https://1.1.1.1/dns-query#proxy",
+			"https://8.8.8.8/dns-query#proxy",
+		}
+		if !slices.Equal(doc.DNS.Nameserver, wantCN) {
+			t.Errorf("nameserver = %v, want %v", doc.DNS.Nameserver, wantCN)
+		}
+		if !slices.Equal(doc.DNS.Fallback, wantRemote) {
+			t.Errorf("黑名单模式 fallback 应含双源远程 DoH#proxy: got %v, want %v", doc.DNS.Fallback, wantRemote)
+		}
+		if doc.DNS.FallbackFilter == nil || !doc.DNS.FallbackFilter.GeoIP || doc.DNS.FallbackFilter.GeoIPCode != "CN" {
+			t.Errorf("黑名单模式 fallback-filter = %+v, want geoip=true geoip-code=CN", doc.DNS.FallbackFilter)
+		}
+		if !slices.Equal(doc.DNS.NameserverPol["rule-set:geosite-cn"], wantCN) {
+			t.Errorf("rule-set:geosite-cn = %v, want %v", doc.DNS.NameserverPol["rule-set:geosite-cn"], wantCN)
+		}
+		if !slices.Equal(doc.DNS.NameserverPol["rule-set:"+singbox.GeoNotCNTag], wantRemote) {
+			t.Errorf("黑名单模式 rule-set:%s = %v, want %v", singbox.GeoNotCNTag, doc.DNS.NameserverPol["rule-set:"+singbox.GeoNotCNTag], wantRemote)
+		}
+	})
+
+	t.Run("黑名单模式含geosite-geolocation-!cn与显式direct国内DoH/DoT/DoH3", func(t *testing.T) {
 		rules := append(append([]singbox.RuleEntry(nil), cnRules...),
 			singbox.RuleEntry{MatchType: singbox.MatchRuleSet, RuleSet: geositeNotCNSrc, Outbound: "proxy"},
 		)
@@ -990,7 +1084,7 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			},
 			Final: "cf-doh",
 		}
-		d, err := Assemble("example.com", specs, groups, rules, "proxy", dnsCfg)
+		d, err := Assemble("example.com", specs, groups, rules, "direct", dnsCfg)
 		if err != nil {
 			t.Fatalf("组装失败: %v", err)
 		}
@@ -1183,7 +1277,7 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			t.Errorf("存在公网直连 DNS 时 nameserver 不应混入 system 或内网 DNS: %v", doc.DNS.Nameserver)
 		}
 
-		// 仅有私网旁路由 DNS + 远程 DoH 时，default/direct/proxy-server/nameserver 均回退为私网 DNS
+		// 仅有私网旁路由 DNS + 远程 DoH 时，黑名单模式下 default/direct/proxy-server/nameserver 回退私网 DNS 且保留 fallback
 		lanDNS := &singbox.DNSConfig{
 			Enabled: true,
 			Servers: []singbox.DNSServer{
@@ -1192,7 +1286,7 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			},
 			Final: "cf-doh",
 		}
-		d2, err := Assemble("example.com", specs, groups, cnRules, "proxy", lanDNS)
+		d2, err := Assemble("example.com", specs, groups, cnRules, "direct", lanDNS)
 		if err != nil {
 			t.Fatalf("旁路由组装失败: %v", err)
 		}
@@ -1207,9 +1301,29 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			!slices.Equal(doc2.DNS.DirectNS, wantLAN) ||
 			!slices.Equal(doc2.DNS.Nameserver, wantLAN) ||
 			!slices.Equal(doc2.DNS.Fallback, []string{"https://1.1.1.1/dns-query#proxy"}) {
-			t.Errorf("旁路由分流结果不符: %+v", doc2.DNS)
+			t.Errorf("旁路由黑名单分流结果不符: %+v", doc2.DNS)
 		}
 	})
+}
+
+// TestClashDomainPatterns 校验 DNS 规则域名模式映射：跳过纯关键词（不生成无效 +.keyword），保留含点域名片段。
+func TestClashDomainPatterns(t *testing.T) {
+	got := clashDomainPatterns(singbox.DNSRule{
+		Domain:        "a.example.com, b.example.com",
+		DomainSuffix:  ".cn,qq.com",
+		DomainKeyword: "alicdn, .bdstatic., cdn.example.com, .sub.foo.org.",
+	})
+	want := []string{
+		"a.example.com",
+		"b.example.com",
+		"+.cn",
+		"+.qq.com",
+		"+.cdn.example.com",
+		"+.sub.foo.org",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("clashDomainPatterns = %v, want %v", got, want)
+	}
 }
 
 // TestRenderClashPrivateRules 私网/局域网直连规则自动前置、覆盖常见 IPv4/IPv6 CIDR、
