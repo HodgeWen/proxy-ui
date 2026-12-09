@@ -1076,7 +1076,7 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			Enabled: true,
 			Servers: []singbox.DNSServer{
 				{Tag: "ali-udp", Type: singbox.DNSTypeUDP, Server: "223.5.5.5"},
-				{Tag: "ali-doh", Type: singbox.DNSTypeHTTPS, Server: "dns.alidns.com", Detour: "direct"},
+				{Tag: "ali-doh", Type: singbox.DNSTypeHTTPS, Server: "dns.alidns.com"}, // detour 留空也应识别为国内直连加密 DNS
 				{Tag: "dnspod-dot", Type: singbox.DNSTypeTLS, Server: "dot.pub", Detour: "direct"},
 				{Tag: "ali-h3", Type: singbox.DNSTypeH3, Server: "dns.alidns.com", Detour: "direct"},
 				{Tag: "cf-doh", Type: singbox.DNSTypeHTTPS, Server: "1.1.1.1"},

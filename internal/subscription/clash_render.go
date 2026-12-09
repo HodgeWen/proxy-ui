@@ -471,8 +471,18 @@ func isPlainIPDNS(s singbox.DNSServer) bool {
 		net.ParseIP(strings.Trim(s.Server, "[]")) != nil
 }
 
+// isKnownDomesticDNSHost 判断是否为知名国内公共 DNS 地址（即使 detour 留空也不应误走代理）。
+func isKnownDomesticDNSHost(server string) bool {
+	switch strings.ToLower(strings.Trim(strings.TrimSpace(server), "[]")) {
+	case "223.5.5.5", "223.6.6.6", "1.12.12.12", "120.53.53.53",
+		"dns.alidns.com", "doh.pub", "dot.pub":
+		return true
+	}
+	return false
+}
+
 func isDirectEncryptedDNS(s singbox.DNSServer) bool {
-	return isEncryptedDNS(s.Type) && s.Detour == directTag
+	return isEncryptedDNS(s.Type) && (s.Detour == directTag || (s.Detour == "" && isKnownDomesticDNSHost(s.Server)))
 }
 
 func isPrivateDNSAddr(server string) bool {

@@ -142,7 +142,8 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 		}
 		entry := rawServers[i]
 		isRemote := s.Type == singbox.DNSTypeHTTPS || s.Type == singbox.DNSTypeH3 || s.Type == singbox.DNSTypeTLS
-		if s.Detour == directTag && isRemote && domesticDoH == "" {
+		isDirectEnc := isDirectEncryptedDNS(s)
+		if isDirectEnc && domesticDoH == "" {
 			domesticDoH = s.Tag
 		}
 		// 显式 detour 若指向服务端专属出站（客户端没有这个 tag），下发后远程 DNS 无法工作、
@@ -150,7 +151,7 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 		if s.Detour != "" && s.Detour != directTag && !clientTags[s.Detour] && proxyGroup != "" {
 			entry["detour"] = proxyGroup
 		}
-		if s.Detour == "" && proxyGroup != "" && isRemote && (s.Tag == d.Final || !ruleTargets[s.Tag]) {
+		if s.Detour == "" && proxyGroup != "" && isRemote && !isDirectEnc && (s.Tag == d.Final || !ruleTargets[s.Tag]) {
 			entry["detour"] = proxyGroup
 		}
 		if s.Tag != directResolver && s.Type != singbox.DNSTypeLocal && s.Server != "" &&
