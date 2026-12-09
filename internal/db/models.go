@@ -25,18 +25,31 @@ const (
 	SettingServerIPv6 = "server_ipv6" // 订阅附加 IPv6 节点入口（纯 IPv6 地址或纯 AAAA 域名，空为关闭）
 )
 
+// Server 远程服务器（节点模式的 proxy-ui）。本机不入表，约定 ServerID=0。
+type Server struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`            // 主键
+	Name      string    `gorm:"uniqueIndex;size:64" json:"name"` // 名称（只在面板显示）
+	Host      string    `gorm:"size:255" json:"host"`            // 节点地址：客户端连接与主控连 agent 共用（域名 / IP）
+	AgentPort int       `json:"agentPort"`                       // agent 端口，默认 2096
+	IPv6      string    `gorm:"size:255" json:"ipv6"`            // 可选 IPv6 入口（同 server_ipv6 语义）
+	Secret    string    `gorm:"size:128" json:"-"`               // 接入密钥（派生 TLS 公钥与鉴权令牌；仅接入命令接口返回）
+	CreatedAt time.Time `json:"createdAt"`                       // 创建时间
+	UpdatedAt time.Time `json:"updatedAt"`                       // 更新时间
+}
+
 // Inbound 入站：内核里真实的监听（协议 + 监听地址/端口 + TLS/Reality/混淆等连接层参数）。
 // 同一入站下可挂多个用户（InboundUser），各自凭据、共享该端口。
 type Inbound struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`            // 主键
-	Name       string    `gorm:"uniqueIndex;size:64" json:"name"` // 名称（即内核入站 tag）
-	Protocol   string    `gorm:"size:32;index" json:"protocol"`   // 协议：vless/hysteria2/tuic/anytls/trojan/vmess/shadowsocks
-	Listen     string    `gorm:"size:64" json:"listen"`           // 监听地址：:: 双栈 / 0.0.0.0 仅 IPv4 / 127.0.0.1 走反代
-	ListenPort int       `gorm:"uniqueIndex" json:"listenPort"`   // 监听端口（默认随机空闲端口，不默认 443）
-	Enabled    bool      `gorm:"default:true" json:"enabled"`     // 是否启用
-	Config     string    `gorm:"type:text" json:"config"`         // 连接层配置（JSON：TLS/Reality/混淆/带宽/算法，不含用户凭据）
-	CreatedAt  time.Time `json:"createdAt"`                       // 创建时间
-	UpdatedAt  time.Time `json:"updatedAt"`                       // 更新时间
+	ID         uint      `gorm:"primaryKey" json:"id"`                                                     // 主键
+	ServerID   uint      `gorm:"default:0;uniqueIndex:idx_inbound_server_port,priority:1" json:"serverId"` // 所属服务器，0 = 本机
+	Name       string    `gorm:"uniqueIndex;size:64" json:"name"`                                          // 名称（即内核入站 tag，全局唯一：统计 series、策略组成员与订阅节点名共用）
+	Protocol   string    `gorm:"size:32;index" json:"protocol"`                                            // 协议：vless/hysteria2/tuic/anytls/trojan/vmess/shadowsocks
+	Listen     string    `gorm:"size:64" json:"listen"`                                                    // 监听地址：:: 双栈 / 0.0.0.0 仅 IPv4 / 127.0.0.1 走反代
+	ListenPort int       `gorm:"uniqueIndex:idx_inbound_server_port,priority:2" json:"listenPort"`         // 监听端口（默认随机空闲端口，不默认 443）
+	Enabled    bool      `gorm:"default:true" json:"enabled"`                                              // 是否启用
+	Config     string    `gorm:"type:text" json:"config"`                                                  // 连接层配置（JSON：TLS/Reality/混淆/带宽/算法，不含用户凭据）
+	CreatedAt  time.Time `json:"createdAt"`                                                                // 创建时间
+	UpdatedAt  time.Time `json:"updatedAt"`                                                                // 更新时间
 }
 
 // InboundUser 入站内的用户：持有该入站上的独立凭据；Name 同时是内核统计里的 user 名。
