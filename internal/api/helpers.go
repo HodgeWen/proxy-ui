@@ -117,10 +117,10 @@ func (a *API) renameTagRefs(tx *gorm.DB, oldName, newName string) error {
 	return a.renameDNSDetours(tx, oldName, newName)
 }
 
-// groupMemberRefCount 统计 name 作为策略组成员的出现次数。
+// groupMemberRefCount 统计 name 作为启用中策略组成员的出现次数。
 func groupMemberRefCount(tx *gorm.DB, name string) (int, error) {
 	var groups []db.PolicyGroup
-	if err := tx.Find(&groups).Error; err != nil {
+	if err := tx.Where("enabled = ?", true).Find(&groups).Error; err != nil {
 		return 0, err
 	}
 	total := 0

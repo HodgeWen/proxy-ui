@@ -124,8 +124,8 @@ func (a *API) enabledGroupTags() (map[string]bool, error) {
 	return tags, nil
 }
 
-// buildDNS 读取面板 DNS 设置（未设置时用默认国内外分流配置）。
-func (a *API) buildDNS() (*singbox.DNSConfig, error) {
+// readDNS 读取面板保存的原始 DNS 配置（未设置时返回默认国内外分流配置，保留策略组 detour 供设置页与体检回显）。
+func (a *API) readDNS() (*singbox.DNSConfig, error) {
 	raw := a.getSetting(db.SettingDNS)
 	if raw == "" {
 		return singbox.DefaultDNSConfig(), nil
@@ -134,7 +134,18 @@ func (a *API) buildDNS() (*singbox.DNSConfig, error) {
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return nil, fmt.Errorf("DNS 配置不合法: %w", err)
 	}
-	// 策略组只服务客户端；服务端把指向策略组的 detour 改为 direct，避免引用客户端出站
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// buildDNS 构建服务端内核使用的 DNS 配置：策略组只服务客户端，服务端把指向策略组的 detour 改写为 direct。
+func (a *API) buildDNS() (*singbox.DNSConfig, error) {
+	cfg, err := a.readDNS()
+	if err != nil {
+		return nil, err
+	}
 	groupTags, err := a.enabledGroupTags()
 	if err != nil {
 		return nil, err
@@ -144,10 +155,7 @@ func (a *API) buildDNS() (*singbox.DNSConfig, error) {
 			cfg.Servers[i].Detour = db.OutboundTypeDirect
 		}
 	}
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
-	return &cfg, nil
+	return cfg, nil
 }
 
 // resolveCertPaths 把面板存储证书 ID 解析为证书/私钥绝对路径（含存在性校验）。

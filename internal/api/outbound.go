@@ -142,7 +142,7 @@ func (a *API) HandleOutboundDelete(c *gin.Context) {
 		return
 	}
 	if err := a.deleteOutbound(id); err != nil {
-		Fail(c, http.StatusInternalServerError, err.Error())
+		failStatusErr(c, err)
 		return
 	}
 	a.applyThenOK(c, deletedResp{Deleted: id})
@@ -194,17 +194,20 @@ func (a *API) updateOutbound(id uint, req outboundReq) (outboundView, error) {
 func (a *API) deleteOutbound(id uint) error {
 	var ob db.Outbound
 	if err := a.db.First(&ob, id).Error; err != nil {
-		return fmt.Errorf("出站不存在: %d", id)
+		return &statusErr{http.StatusNotFound, fmt.Sprintf("出站不存在: %d", id)}
 	}
 	refs, err := a.tagRefCount(a.db, ob.Name)
 	if err != nil {
-		return fmt.Errorf("查询出站引用失败: %w", err)
+		return &statusErr{http.StatusInternalServerError, "查询出站引用失败: " + err.Error()}
 	}
 	if refs > 0 {
-		return fmt.Errorf("出站 %s 仍被 %d 处引用（路由规则 / 策略组成员 / 兜底出站 / DNS detour），请先改为其它出站或策略组", ob.Name, refs)
+		return &statusErr{
+			http.StatusBadRequest,
+			fmt.Sprintf("出站 %s 仍被 %d 处引用（路由规则 / 策略组成员 / 兜底出站 / DNS detour），请先改为其它出站或策略组", ob.Name, refs),
+		}
 	}
 	if err := a.db.Delete(&db.Outbound{}, id).Error; err != nil {
-		return fmt.Errorf("删除出站失败: %w", err)
+		return &statusErr{http.StatusInternalServerError, "删除出站失败: " + err.Error()}
 	}
 	return nil
 }

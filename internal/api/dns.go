@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -20,9 +21,9 @@ type dnsView struct {
 	Presets []singbox.DNSPreset `json:"presets"`    // 内置预设
 }
 
-// HandleDNSGet GET /api/dns DNS 设置（未设置返回默认国内外分流配置）。
+// HandleDNSGet GET /api/dns DNS 设置（未设置返回默认国内外分流配置，保留策略组 detour 原值）。
 func (a *API) HandleDNSGet(c *gin.Context) {
-	cfg, err := a.buildDNS()
+	cfg, err := a.readDNS()
 	if err != nil {
 		Fail(c, http.StatusInternalServerError, "读取 DNS 配置失败: "+err.Error())
 		return
@@ -33,27 +34,54 @@ func (a *API) HandleDNSGet(c *gin.Context) {
 	})
 }
 
-// HandleDNSSet PUT /api/dns 保存 DNS 配置（校验后落库并热应用内核）。
+// HandleDNSSet PUT /api/dns 保存 DNS 配置（规范化并校验后落库并热应用内核）。
 func (a *API) HandleDNSSet(c *gin.Context) {
 	var cfg singbox.DNSConfig
 	if err := c.ShouldBindJSON(&cfg); err != nil {
 		Fail(c, http.StatusBadRequest, "参数错误: "+err.Error())
 		return
 	}
-	if err := cfg.Validate(); err != nil {
-		Fail(c, http.StatusBadRequest, err.Error())
+	saved, err := a.saveDNSConfig(cfg)
+	if err != nil {
+		failStatusErr(c, err)
 		return
+	}
+	a.applyThenOK(c, saved)
+}
+
+// saveDNSConfig 规范化、校验并持久化 DNS 配置（REST 与 AI 工具共用）。
+func (a *API) saveDNSConfig(cfg singbox.DNSConfig) (singbox.DNSConfig, error) {
+	cfg.Normalize()
+	if err := cfg.Validate(); err != nil {
+		return singbox.DNSConfig{}, &statusErr{http.StatusBadRequest, err.Error()}
+	}
+	if cfg.Enabled {
+		for _, s := range cfg.Servers {
+			if s.Detour == "" || s.Detour == db.OutboundTypeDirect {
+				continue
+			}
+			if s.Detour == singbox.OutboundBlock {
+				return singbox.DNSConfig{}, &statusErr{
+					http.StatusBadRequest,
+					fmt.Sprintf("DNS 服务器 %s 的经由出站不能为 block，请留空（直连）或选择出站 / 策略组", s.Tag),
+				}
+			}
+			if err := a.validateRouteFinal(s.Detour); err != nil {
+				return singbox.DNSConfig{}, &statusErr{
+					http.StatusBadRequest,
+					fmt.Sprintf("DNS 服务器 %s 的经由出站 %q 不存在或已停用（可留空、填 direct 或启用中的出站 / 策略组）", s.Tag, s.Detour),
+				}
+			}
+		}
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
-		Fail(c, http.StatusInternalServerError, "序列化 DNS 配置失败: "+err.Error())
-		return
+		return singbox.DNSConfig{}, &statusErr{http.StatusInternalServerError, "序列化 DNS 配置失败: " + err.Error()}
 	}
 	if err := a.setSetting(db.SettingDNS, string(raw)); err != nil {
-		Fail(c, http.StatusInternalServerError, "保存 DNS 配置失败: "+err.Error())
-		return
+		return singbox.DNSConfig{}, &statusErr{http.StatusInternalServerError, "保存 DNS 配置失败: " + err.Error()}
 	}
-	a.applyThenOK(c, cfg)
+	return cfg, nil
 }
 
 // ---------- DNS AI 工具 ----------
@@ -65,7 +93,7 @@ func (a *API) registerDNSAITools() {
 		Description: "查询面板 DNS 配置（与设置页一致：含当前 config、支持的服务器类型 types、解析策略 strategies 及内置预设 presets）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
-			cfg, err := a.buildDNS()
+			cfg, err := a.readDNS()
 			if err != nil {
 				return nil, err
 			}
@@ -111,17 +139,7 @@ func (a *API) registerDNSAITools() {
 			if err := decodeToolArgs(args, &cfg); err != nil {
 				return nil, err
 			}
-			if err := cfg.Validate(); err != nil {
-				return nil, err
-			}
-			raw, err := json.Marshal(cfg)
-			if err != nil {
-				return nil, err
-			}
-			if err := a.setSetting(db.SettingDNS, string(raw)); err != nil {
-				return nil, err
-			}
-			return cfg, nil
+			return a.saveDNSConfig(cfg)
 		},
 	})
 }

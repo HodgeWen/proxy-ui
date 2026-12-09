@@ -141,14 +141,47 @@ var DNSPresets = []DNSPreset{
 	},
 }
 
-// DefaultDNSConfig 默认 DNS 配置（国内外分流预设）。
+// DefaultDNSConfig 默认 DNS 配置（国内外分流预设，返回独立切片副本避免污染全局预设）。
 func DefaultDNSConfig() *DNSConfig {
 	cfg := DNSPresets[1].Config
 	cfg.Enabled = true
+	cfg.Servers = slices.Clone(cfg.Servers)
+	cfg.Rules = slices.Clone(cfg.Rules)
 	return &cfg
 }
 
-// Validate 校验 DNS 配置：服务器 tag 唯一且非空、类型受支持、规则引用的服务器存在。
+// Normalize 规范化 DNS 配置：去除各字段首尾空白，并清理不适用字段。
+func (d *DNSConfig) Normalize() {
+	if d == nil {
+		return
+	}
+	d.Strategy = strings.TrimSpace(d.Strategy)
+	d.Final = strings.TrimSpace(d.Final)
+	for i := range d.Servers {
+		s := &d.Servers[i]
+		s.Tag = strings.TrimSpace(s.Tag)
+		s.Type = strings.TrimSpace(s.Type)
+		s.Server = strings.TrimSpace(s.Server)
+		s.Path = strings.TrimSpace(s.Path)
+		s.Detour = strings.TrimSpace(s.Detour)
+		if s.Type == DNSTypeLocal {
+			s.Server = ""
+			s.ServerPort = 0
+			s.Path = ""
+		} else if s.Type != DNSTypeHTTPS && s.Type != DNSTypeH3 {
+			s.Path = ""
+		}
+	}
+	for i := range d.Rules {
+		r := &d.Rules[i]
+		r.Domain = strings.TrimSpace(r.Domain)
+		r.DomainSuffix = strings.TrimSpace(r.DomainSuffix)
+		r.DomainKeyword = strings.TrimSpace(r.DomainKeyword)
+		r.Server = strings.TrimSpace(r.Server)
+	}
+}
+
+// Validate 校验 DNS 配置：服务器 tag 唯一且非空、类型/端口/路径合法、规则条件与引用有效。
 func (d *DNSConfig) Validate() error {
 	if d == nil || !d.Enabled {
 		return nil
@@ -160,21 +193,27 @@ func (d *DNSConfig) Validate() error {
 		return &FieldError{Field: "dns.servers", Msg: "启用 DNS 时至少需要一个 DNS 服务器"}
 	}
 	tags := make(map[string]bool, len(d.Servers))
-	for i, s := range d.Servers {
-		if s.Tag == "" {
+	for _, s := range d.Servers {
+		tag := strings.TrimSpace(s.Tag)
+		if tag == "" {
 			return &FieldError{Field: "dns.servers", Msg: "DNS 服务器 tag 不能为空"}
 		}
-		if tags[s.Tag] {
-			return &FieldError{Field: "dns.servers", Msg: "DNS 服务器 tag 重复: " + s.Tag}
+		if tags[tag] {
+			return &FieldError{Field: "dns.servers", Msg: "DNS 服务器 tag 重复: " + tag}
 		}
-		tags[s.Tag] = true
+		tags[tag] = true
 		if !contains(SupportedDNSTypes, s.Type) {
 			return &FieldError{Field: "dns.servers", Msg: "不支持的 DNS 服务器类型: " + s.Type}
 		}
-		if s.Type != DNSTypeLocal && s.Server == "" {
-			return &FieldError{Field: "dns.servers", Msg: "DNS 服务器 " + s.Tag + " 缺少服务器地址"}
+		if s.Type != DNSTypeLocal && strings.TrimSpace(s.Server) == "" {
+			return &FieldError{Field: "dns.servers", Msg: "DNS 服务器 " + tag + " 缺少服务器地址"}
 		}
-		_ = i
+		if s.ServerPort < 0 || s.ServerPort > 65535 {
+			return &FieldError{Field: "dns.servers", Msg: "DNS 服务器 " + tag + " 端口须在 1~65535 之间"}
+		}
+		if (s.Type == DNSTypeHTTPS || s.Type == DNSTypeH3) && s.Path != "" && !strings.HasPrefix(s.Path, "/") {
+			return &FieldError{Field: "dns.servers", Msg: "DNS 服务器 " + tag + " 的 DoH 路径须以 / 开头"}
+		}
 	}
 	if d.Final != "" && !tags[d.Final] {
 		return &FieldError{Field: "dns.final", Msg: "默认 DNS 服务器不存在: " + d.Final}
@@ -182,6 +221,9 @@ func (d *DNSConfig) Validate() error {
 	for _, r := range d.Rules {
 		if !tags[r.Server] {
 			return &FieldError{Field: "dns.rules", Msg: "DNS 规则引用的服务器不存在: " + r.Server}
+		}
+		if len(SplitRuleValue(r.Domain)) == 0 && len(SplitRuleValue(r.DomainSuffix)) == 0 && len(SplitRuleValue(r.DomainKeyword)) == 0 {
+			return &FieldError{Field: "dns.rules", Msg: "DNS 分流规则至少需要填写精确域名、域名后缀或域名关键字中的一项"}
 		}
 	}
 	return nil

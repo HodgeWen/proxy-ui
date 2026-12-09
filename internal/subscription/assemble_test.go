@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1358,5 +1359,85 @@ func TestPrimaryProxyGroup(t *testing.T) {
 				t.Errorf("primaryProxyGroup() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestRenderSingBoxDNSDetourAndDirectDomains 回归验证：
+// 1. 被 DNS 规则引用的远程 DoH 仍应补全代理 detour；
+// 2. 无代理组时服务端专属 detour 应被删除而非残留悬空 tag；
+// 3. 自定义直连域名路由规则自动接入客户端国内 DNS，并可通过真实 sing-box CheckConfig 校验。
+func TestRenderSingBoxDNSDetourAndDirectDomains(t *testing.T) {
+	specs := []NodeSpec{nodeSpec(t, "n1", singbox.ProtoVLESS, 20001)}
+	groups := []singbox.GroupEntry{{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"n1"}}}
+	dnsCfg := &singbox.DNSConfig{
+		Enabled: true,
+		Servers: []singbox.DNSServer{
+			{Tag: "ali", Type: singbox.DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
+			{Tag: "ali-doh", Type: singbox.DNSTypeHTTPS, Server: "223.5.5.5", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
+			{Tag: "cf-doh", Type: singbox.DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
+			{Tag: "google-doh", Type: singbox.DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
+		},
+		Rules: []singbox.DNSRule{
+			{DomainSuffix: "openai.com", Server: "google-doh"},
+		},
+		Final: "cf-doh",
+	}
+	rules := []singbox.RuleEntry{
+		{MatchType: singbox.MatchDomain, MatchMethod: singbox.MethodSuffix, Value: "szyzh.cc", Outbound: "direct"},
+	}
+	d, err := Assemble("example.com", specs, groups, rules, "proxy", dnsCfg)
+	if err != nil {
+		t.Fatalf("组装失败: %v", err)
+	}
+	cfg, err := RenderSingBox(d)
+	if err != nil {
+		t.Fatalf("渲染失败: %v", err)
+	}
+	servers, _ := cfg.DNS["servers"].([]map[string]any)
+	gotDetour := map[string]any{}
+	for _, s := range servers {
+		gotDetour[s["tag"].(string)] = s["detour"]
+	}
+	if gotDetour["google-doh"] != "proxy" {
+		t.Errorf("被规则引用的远程 DoH google-doh 应设置 detour=proxy, got %v", gotDetour["google-doh"])
+	}
+	dnsRules, _ := cfg.DNS["rules"].([]map[string]any)
+	foundSzyzh := false
+	for _, r := range dnsRules {
+		if suffixes, _ := r["domain_suffix"].([]string); slices.Contains(suffixes, "szyzh.cc") && r["server"] == "ali-doh" {
+			foundSzyzh = true
+		}
+	}
+	if !foundSzyzh {
+		t.Errorf("自定义直连域名路由规则 szyzh.cc 应自动接入客户端国内 DNS ali-doh: %+v", dnsRules)
+	}
+	if err := singbox.New(t.TempDir()).CheckConfig(cfg); err != nil {
+		t.Fatalf("sing-box 客户端配置应通过 CheckConfig 校验: %v", err)
+	}
+
+	// 无代理组时，指向服务端专属出站的 detour 应被清理而非残留悬空 tag
+	noGroupDNS := &singbox.DNSConfig{
+		Enabled: true,
+		Servers: []singbox.DNSServer{
+			{Tag: "doh", Type: singbox.DNSTypeHTTPS, Server: "1.1.1.1", Detour: "server-only-out"},
+		},
+		Final: "doh",
+	}
+	dNoGroup := Data{
+		Server: "example.com",
+		Nodes:  d.Nodes,
+		Final:  "direct",
+		DNS:    noGroupDNS,
+	}
+	cfgNoGroup, err := RenderSingBox(dNoGroup)
+	if err != nil {
+		t.Fatalf("无代理组渲染失败: %v", err)
+	}
+	ngServers, _ := cfgNoGroup.DNS["servers"].([]map[string]any)
+	if _, hasDetour := ngServers[0]["detour"]; hasDetour {
+		t.Errorf("无代理组时悬空的服务端 detour 应删除: %+v", ngServers[0])
+	}
+	if err := singbox.New(t.TempDir()).CheckConfig(cfgNoGroup); err != nil {
+		t.Fatalf("无代理组清理悬空 detour 后应通过 CheckConfig 校验: %v", err)
 	}
 }

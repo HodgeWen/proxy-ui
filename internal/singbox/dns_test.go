@@ -36,6 +36,10 @@ func TestDNSValidate(t *testing.T) {
 		{"默认服务器不存在", func(d *DNSConfig) { d.Final = "nope" }},
 		{"规则引用服务器不存在", func(d *DNSConfig) { d.Rules[0].Server = "nope" }},
 		{"解析策略不支持", func(d *DNSConfig) { d.Strategy = "prefer_ipv7" }},
+		{"服务器端口超范围", func(d *DNSConfig) { d.Servers[0].ServerPort = 70000 }},
+		{"服务器端口为负", func(d *DNSConfig) { d.Servers[0].ServerPort = -1 }},
+		{"DoH 路径不以斜杠开头", func(d *DNSConfig) { d.Servers[1].Path = "dns-query" }},
+		{"规则缺少匹配条件", func(d *DNSConfig) { d.Rules[0].DomainSuffix = " , " }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -242,6 +246,43 @@ func TestDefaultDNSConfig(t *testing.T) {
 	}
 	if cfg.JSON() == nil {
 		t.Error("默认 DNS 配置应能渲染 dns 段")
+	}
+	// 修改返回配置的切片元素不应污染全局预设
+	origDetour := DNSPresets[1].Config.Servers[0].Detour
+	cfg.Servers[0].Detour = "mutated"
+	if DNSPresets[1].Config.Servers[0].Detour != origDetour {
+		t.Errorf("DefaultDNSConfig 返回值不应与全局预设共享底层切片")
+	}
+}
+
+// TestDNSNormalize 规范化去除首尾空白并清理不适用字段。
+func TestDNSNormalize(t *testing.T) {
+	cfg := DNSConfig{
+		Enabled:  true,
+		Strategy: " prefer_ipv4 ",
+		Final:    " doh ",
+		Servers: []DNSServer{
+			{Tag: " local ", Type: DNSTypeLocal, Server: "1.1.1.1", ServerPort: 53, Path: "/x"},
+			{Tag: " udp ", Type: DNSTypeUDP, Server: " 223.5.5.5 ", Path: "/ignored", Detour: " direct "},
+			{Tag: " doh ", Type: DNSTypeHTTPS, Server: " 1.1.1.1 ", Path: " /dns-query ", Detour: " proxy "},
+		},
+		Rules: []DNSRule{{DomainSuffix: " cn ", Server: " udp "}},
+	}
+	cfg.Normalize()
+	if cfg.Strategy != StrategyPreferIPv4 || cfg.Final != "doh" {
+		t.Errorf("Strategy/Final 未规范化: %+v", cfg)
+	}
+	if cfg.Servers[0].Tag != "local" || cfg.Servers[0].Server != "" || cfg.Servers[0].ServerPort != 0 || cfg.Servers[0].Path != "" {
+		t.Errorf("local 不适用字段应清空: %+v", cfg.Servers[0])
+	}
+	if cfg.Servers[1].Path != "" || cfg.Servers[1].Server != "223.5.5.5" || cfg.Servers[1].Detour != "direct" {
+		t.Errorf("UDP 字段未规范化: %+v", cfg.Servers[1])
+	}
+	if cfg.Servers[2].Path != "/dns-query" || cfg.Servers[2].Detour != "proxy" {
+		t.Errorf("DoH 字段未规范化: %+v", cfg.Servers[2])
+	}
+	if cfg.Rules[0].DomainSuffix != "cn" || cfg.Rules[0].Server != "udp" {
+		t.Errorf("规则字段未规范化: %+v", cfg.Rules[0])
 	}
 }
 

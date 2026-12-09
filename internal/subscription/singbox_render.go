@@ -62,6 +62,9 @@ func RenderSingBox(d Data) (singbox.Config, error) {
 			return singbox.Config{}, err
 		}
 		route.Rules = append(route.Rules, rule)
+		if r.MatchType == singbox.MatchDomain && r.Outbound == directTag {
+			dnsHints.directDomainRules = append(dnsHints.directDomainRules, rule)
+		}
 		if refSet != nil {
 			if !seen[refSet.Tag] {
 				seen[refSet.Tag] = true
@@ -96,10 +99,11 @@ func RenderSingBox(d Data) (singbox.Config, error) {
 	return cfg, nil
 }
 
-// singboxDNSRouteHints 客户端路由规则集对 DNS 分流的影响。
+// singboxDNSRouteHints 客户端路由规则集与自定义直连域名对 DNS 分流的影响。
 type singboxDNSRouteHints struct {
-	hasAntiADBlock     bool // route.rule_set 含 anti-ad 且动作拦截
-	hasGeoSiteCNDirect bool // route.rule_set 含 geosite-cn（域名集）且动作直连
+	hasAntiADBlock     bool             // route.rule_set 含 anti-ad 且动作拦截
+	hasGeoSiteCNDirect bool             // route.rule_set 含 geosite-cn（域名集）且动作直连
+	directDomainRules  []map[string]any // 自定义直连域名路由规则，自动接入国内 DNS 解析避免重复维护
 }
 
 // clientOutboundTags 客户端配置里实际存在的出站 tag 集合（节点、策略组与 direct）。
@@ -127,12 +131,6 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 	if forceIPv6 && d.Strategy == singbox.StrategyIPv4Only {
 		base["strategy"] = singbox.StrategyPreferIPv4
 	}
-	ruleTargets := make(map[string]bool, len(d.Rules))
-	for _, r := range d.Rules {
-		if r.Server != "" {
-			ruleTargets[r.Server] = true
-		}
-	}
 	directResolver, needSyntheticLocal := d.DirectResolver()
 	rawServers, _ := base["servers"].([]map[string]any)
 	domesticDoH := ""
@@ -147,11 +145,15 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 			domesticDoH = s.Tag
 		}
 		// 显式 detour 若指向服务端专属出站（客户端没有这个 tag），下发后远程 DNS 无法工作、
-		// 甚至被客户端拒绝加载，因此仅在这种情况下回落到代理组；指向 direct 时保持省略（直连）。
-		if s.Detour != "" && s.Detour != directTag && !clientTags[s.Detour] && proxyGroup != "" {
-			entry["detour"] = proxyGroup
+		// 甚至被客户端拒绝加载：有代理组时回落到代理组，无代理组时删除悬空 detour（直连）。
+		if s.Detour != "" && s.Detour != directTag && !clientTags[s.Detour] {
+			if proxyGroup != "" {
+				entry["detour"] = proxyGroup
+			} else {
+				delete(entry, "detour")
+			}
 		}
-		if s.Detour == "" && proxyGroup != "" && isRemote && !isDirectEnc && (s.Tag == d.Final || !ruleTargets[s.Tag]) {
+		if s.Detour == "" && proxyGroup != "" && isRemote && !isDirectEnc {
 			entry["detour"] = proxyGroup
 		}
 		if s.Tag != directResolver && s.Type != singbox.DNSTypeLocal && s.Server != "" &&
@@ -182,12 +184,45 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 		})
 	}
 	finalRules = append(finalRules, rawRules...)
-	if hints.hasGeoSiteCNDirect && domesticTarget != "" && domesticTarget != effectiveFinal {
-		finalRules = append(finalRules, map[string]any{
-			"action":   "route",
-			"rule_set": []string{singbox.GeoCNTag},
-			"server":   domesticTarget,
-		})
+	if domesticTarget != "" && domesticTarget != effectiveFinal {
+		// 对用户手工已配置的 DNS 规则去重，避免同一域名条件重复输出
+		seenDirect := map[string]bool{}
+		for _, r := range rawRules {
+			for _, field := range []string{"domain", "domain_suffix", "domain_keyword", "domain_regex"} {
+				if vals, ok := r[field].([]string); ok {
+					for _, v := range vals {
+						seenDirect[field+"\x00"+v] = true
+					}
+				}
+			}
+		}
+		for _, r := range hints.directDomainRules {
+			dnsRule := map[string]any{"action": "route", "server": domesticTarget}
+			for _, field := range []string{"domain", "domain_suffix", "domain_keyword", "domain_regex"} {
+				if vals, ok := r[field].([]string); ok {
+					var uniq []string
+					for _, v := range vals {
+						if !seenDirect[field+"\x00"+v] {
+							seenDirect[field+"\x00"+v] = true
+							uniq = append(uniq, v)
+						}
+					}
+					if len(uniq) > 0 {
+						dnsRule[field] = uniq
+					}
+				}
+			}
+			if len(dnsRule) > 2 {
+				finalRules = append(finalRules, dnsRule)
+			}
+		}
+		if hints.hasGeoSiteCNDirect {
+			finalRules = append(finalRules, map[string]any{
+				"action":   "route",
+				"rule_set": []string{singbox.GeoCNTag},
+				"server":   domesticTarget,
+			})
+		}
 	}
 	if len(finalRules) > 0 {
 		base["rules"] = finalRules

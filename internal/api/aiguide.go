@@ -322,7 +322,7 @@ func (a *API) diagnoseCerts(add func(severity, category, target, msg string)) {
 
 // diagnoseDNS 体检 DNS 配置及 detour 引用有效性，返回解析后的 DNSConfig（失败返回 nil）。
 func (a *API) diagnoseDNS(add func(severity, category, target, msg string)) *singbox.DNSConfig {
-	cfg, err := a.buildDNS()
+	cfg, err := a.readDNS()
 	if err != nil {
 		add("error", "dns", "", err.Error())
 		return nil
@@ -331,6 +331,11 @@ func (a *API) diagnoseDNS(add func(severity, category, target, msg string)) *sin
 		return cfg
 	}
 	validTags := a.activeOutboundTags()
+	if groupTags, err := a.enabledGroupTags(); err == nil {
+		for tag := range groupTags {
+			validTags[tag] = true
+		}
+	}
 	for _, s := range cfg.Servers {
 		if s.Detour != "" && !validTags[s.Detour] {
 			add("error", "dns", s.Tag, fmt.Sprintf("DNS 服务器 detour 指向的出站 %q 不存在或未启用", s.Detour))

@@ -1372,3 +1372,85 @@ func TestRenderClashPrivateRules(t *testing.T) {
 		t.Errorf("用户规则应紧接在私网规则之后, got %q", doc.Rules[len(clashPrivateRules)])
 	}
 }
+
+// TestRenderClashDNSRuleRemoteAndDirectDomain 回归验证：
+// 1. 规则指向远程 DoH 时必须带 #proxy，且该 DoH 仍纳入黑名单模式 fallback；
+// 2. 非分流模式下知名国内 DoH（detour 留空）不误加 #proxy；
+// 3. 缺 mihomoUrl 的规则集在 Clash 中跳过，不生成空 URL rule-provider；
+// 4. 自定义直连域名路由规则自动进入 fake-ip-filter 与国内 DNS 分流。
+func TestRenderClashDNSRuleRemoteAndDirectDomain(t *testing.T) {
+	specs := []NodeSpec{nodeSpec(t, "n1", singbox.ProtoVLESS, 20001)}
+	groups := []singbox.GroupEntry{{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"n1"}}}
+	geositeCNSrc := &singbox.RuleSetSource{
+		Tag: singbox.GeoCNTag, URL: "https://example.com/geosite-cn.srs",
+		MihomoURL: singbox.GeoCNMihomoURL, MihomoBehavior: "domain",
+	}
+	singOnlySrc := &singbox.RuleSetSource{
+		Tag: "sing-only", URL: "https://example.com/sing-only.srs",
+		MihomoURL: "", MihomoBehavior: "domain",
+	}
+	dnsCfg := &singbox.DNSConfig{
+		Enabled: true,
+		Servers: []singbox.DNSServer{
+			{Tag: "ali-doh", Type: singbox.DNSTypeHTTPS, Server: "223.5.5.5", Path: "/dns-query", Detour: "direct"},
+			{Tag: "cf-doh", Type: singbox.DNSTypeHTTPS, Server: "1.1.1.1", Path: "/dns-query"},
+			{Tag: "google-doh", Type: singbox.DNSTypeHTTPS, Server: "8.8.8.8", Path: "/dns-query"},
+		},
+		Rules: []singbox.DNSRule{
+			{DomainSuffix: "openai.com", Server: "google-doh"},
+		},
+		Final: "cf-doh",
+	}
+	rules := []singbox.RuleEntry{
+		{MatchType: singbox.MatchDomain, MatchMethod: singbox.MethodSuffix, Value: "szyzh.cc", Outbound: "direct"},
+		{MatchType: singbox.MatchDomain, MatchMethod: singbox.MethodExact, Value: "my.corp.net", Outbound: "direct"},
+		{MatchType: singbox.MatchRuleSet, RuleSet: singOnlySrc, Outbound: "proxy"},
+		{MatchType: singbox.MatchRuleSet, RuleSet: geositeCNSrc, Outbound: "direct"},
+	}
+	d, err := Assemble("example.com", specs, groups, rules, "direct", dnsCfg)
+	if err != nil {
+		t.Fatalf("组装失败: %v", err)
+	}
+	raw, err := RenderClash(d)
+	if err != nil {
+		t.Fatalf("渲染失败: %v", err)
+	}
+	doc := parseClash(t, raw)
+
+	// 1. 规则指向远程 DoH 必须附带 #proxy，且 google-doh 不被移出 fallback
+	if got := doc.DNS.NameserverPol["+.openai.com"]; !slices.Equal(got, []string{"https://8.8.8.8/dns-query#proxy"}) {
+		t.Errorf("远程 DoH 规则应附带 #proxy: got %v", got)
+	}
+	if !slices.Contains(doc.DNS.Fallback, "https://8.8.8.8/dns-query#proxy") {
+		t.Errorf("被规则引用的远程 DoH 仍应留在 fallback: got %v", doc.DNS.Fallback)
+	}
+	// 2. 缺 mihomoUrl 的规则集应被跳过
+	if _, exists := doc.RuleProviders["sing-only"]; exists {
+		t.Errorf("空 mihomoUrl 规则集不应生成 rule-provider: %v", doc.RuleProviders)
+	}
+	for _, r := range doc.Rules {
+		if strings.Contains(r, "sing-only") {
+			t.Errorf("空 mihomoUrl 规则集不应输出 RULE-SET 行: %q", r)
+		}
+	}
+	// 3. 自定义直连域名自动进入 fake-ip-filter 与 nameserver-policy
+	for _, want := range []string{"+.szyzh.cc", "my.corp.net"} {
+		if !slices.Contains(doc.DNS.FakeIPFilter, want) {
+			t.Errorf("自定义直连域名 %q 应自动加入 fake-ip-filter: %v", want, doc.DNS.FakeIPFilter)
+		}
+		if got := doc.DNS.NameserverPol[want]; !slices.Equal(got, []string{"https://223.5.5.5/dns-query"}) {
+			t.Errorf("自定义直连域名 %q 应自动走国内 DNS: got %v", want, got)
+		}
+	}
+
+	// 4. 非分流模式下，知名国内 DoH（detour 留空）作为 final 不应误加 #proxy
+	domesticOnly := &singbox.DNSConfig{
+		Enabled: true,
+		Servers: []singbox.DNSServer{{Tag: "ali-doh", Type: singbox.DNSTypeHTTPS, Server: "223.5.5.5", Path: "/dns-query"}},
+		Final:   "ali-doh",
+	}
+	out := clashDNSOf(domesticOnly, "proxy", clashTestTags(), false, clashDNSRouteHints{})
+	if !slices.Equal(out.Nameserver, []string{"https://223.5.5.5/dns-query"}) {
+		t.Errorf("知名国内 DoH 留空 detour 不应追加 #proxy: got %v", out.Nameserver)
+	}
+}

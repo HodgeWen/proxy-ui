@@ -129,7 +129,7 @@ func (a *API) HandleGroupDelete(c *gin.Context) {
 		return
 	}
 	if err := a.deleteGroup(id); err != nil {
-		Fail(c, http.StatusInternalServerError, err.Error())
+		failStatusErr(c, err)
 		return
 	}
 	a.applyThenOK(c, deletedResp{Deleted: id})
@@ -183,17 +183,20 @@ func (a *API) updateGroup(id uint, req groupReq) (groupView, error) {
 func (a *API) deleteGroup(id uint) error {
 	var group db.PolicyGroup
 	if err := a.db.First(&group, id).Error; err != nil {
-		return fmt.Errorf("策略组不存在: %d", id)
+		return &statusErr{http.StatusNotFound, fmt.Sprintf("策略组不存在: %d", id)}
 	}
 	refs, err := a.selfExcludedRefCount(a.db, group.ID, group.Name)
 	if err != nil {
-		return fmt.Errorf("查询策略组引用失败: %w", err)
+		return &statusErr{http.StatusInternalServerError, "查询策略组引用失败: " + err.Error()}
 	}
 	if refs > 0 {
-		return fmt.Errorf("策略组 %s 仍被 %d 处引用（路由规则 / 其它策略组 / 兜底出站 / DNS detour），请先改为其它出站或策略组", group.Name, refs)
+		return &statusErr{
+			http.StatusBadRequest,
+			fmt.Sprintf("策略组 %s 仍被 %d 处引用（路由规则 / 其它策略组 / 兜底出站 / DNS detour），请先改为其它出站或策略组", group.Name, refs),
+		}
 	}
 	if err := a.db.Delete(&db.PolicyGroup{}, id).Error; err != nil {
-		return fmt.Errorf("删除策略组失败: %w", err)
+		return &statusErr{http.StatusInternalServerError, "删除策略组失败: " + err.Error()}
 	}
 	return nil
 }
@@ -282,9 +285,9 @@ func (a *API) applyGroupReq(tx *gorm.DB, group *db.PolicyGroup, req groupReq, id
 		return fmt.Errorf("名称 %s 与入站同名", group.Name)
 	}
 	// 停用一个仍被引用的组会让规则/兜底出站悬空：校验放在这里，REST 与 AI 工具的
-	// 全部写路径都走同一个口径（此前只挡住 PATCH 启停接口）
+	// 全部写路径都走同一个口径（跳过自身成员，避免历史自引用坏数据无法停用）
 	if wasEnabled && !group.Enabled && id != 0 {
-		refs, err := a.tagRefCount(tx, oldName)
+		refs, err := a.selfExcludedRefCount(tx, id, oldName)
 		if err != nil {
 			return fmt.Errorf("查询策略组引用失败: %w", err)
 		}

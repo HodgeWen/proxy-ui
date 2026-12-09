@@ -419,14 +419,30 @@ func (a *API) HandleRuleSetItemUpdate(c *gin.Context) {
 	a.applyThenOK(c, view)
 }
 
-// updateRuleSetItem 按 ID 更新内容项；Enabled 为 true 时同事务停用同规则集其它内容项。
+// updateRuleSetItem 按 ID 更新内容项；Enabled 为 true 时同事务停用同规则集其它内容项，
+// 若停用当前唯一启用项且规则集仍被启用中的路由规则引用则拒绝，防止内核因无可用源而重建失败。
 func (a *API) updateRuleSetItem(itemID uint, req ruleSetItemReq) (ruleSetItemView, error) {
 	var item db.RuleSetItem
 	if err := a.db.First(&item, itemID).Error; err != nil {
 		return ruleSetItemView{}, &statusErr{http.StatusNotFound, "内容项不存在"}
 	}
+	wasEnabled := item.Enabled
 	if err := a.applyRuleSetItem(&item, req); err != nil {
 		return ruleSetItemView{}, &statusErr{http.StatusBadRequest, err.Error()}
+	}
+	if wasEnabled && !item.Enabled {
+		var activeRules int64
+		if err := a.db.Model(&db.Rule{}).
+			Where("match_type = ? AND rule_set_id = ? AND enabled = ?", db.RuleMatchRuleSet, item.RuleSetID, true).
+			Count(&activeRules).Error; err != nil {
+			return ruleSetItemView{}, &statusErr{http.StatusInternalServerError, "查询规则引用失败: " + err.Error()}
+		}
+		if activeRules > 0 {
+			return ruleSetItemView{}, &statusErr{
+				http.StatusBadRequest,
+				fmt.Sprintf("该规则集正被 %d 条启用中的路由规则引用，不可停用唯一启用来源；请改启其它内容项或先停用相关规则", activeRules),
+			}
+		}
 	}
 	err := a.db.Transaction(func(tx *gorm.DB) error {
 		if item.Enabled {

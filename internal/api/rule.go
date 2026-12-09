@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -130,10 +131,31 @@ func (a *API) HandleRulesOrder(c *gin.Context) {
 	a.applyThenOK(c, gin.H{"ordered": len(req.IDs)})
 }
 
-// reorderRules 按给定 ID 顺序重排规则（1..N）。
+// reorderRules 按给定 ID 顺序重排规则（1..N）；未列出的规则按原顺序顺延在末尾，避免序号冲突。
 func (a *API) reorderRules(ids []uint) error {
 	return a.db.Transaction(func(tx *gorm.DB) error {
-		for i, id := range ids {
+		var all []db.Rule
+		if err := tx.Order("`order`, id").Find(&all).Error; err != nil {
+			return err
+		}
+		existing := make(map[uint]bool, len(all))
+		for _, r := range all {
+			existing[r.ID] = true
+		}
+		ordered := make([]uint, 0, len(all))
+		seen := make(map[uint]bool, len(all))
+		for _, id := range ids {
+			if existing[id] && !seen[id] {
+				seen[id] = true
+				ordered = append(ordered, id)
+			}
+		}
+		for _, r := range all {
+			if !seen[r.ID] {
+				ordered = append(ordered, r.ID)
+			}
+		}
+		for i, id := range ordered {
 			if err := tx.Model(&db.Rule{}).Where("id = ?", id).Update("`order`", i+1).Error; err != nil {
 				return err
 			}
@@ -158,11 +180,17 @@ func (a *API) HandleRuleSetEnabled(c *gin.Context) {
 		Fail(c, http.StatusNotFound, "规则不存在")
 		return
 	}
-	// 启用时要校验出站仍在：规则停用期间出站可能已被删除，直接放行会留下不可用的配置
+	// 启用时要校验出站与规则集来源仍在：停用期间出站可能已被删除、规则集可能无启用项
 	if req.Enabled {
 		if err := a.validateOutboundTag(rule.Outbound); err != nil {
 			Fail(c, http.StatusBadRequest, err.Error())
 			return
+		}
+		if rule.MatchType == db.RuleMatchRuleSet {
+			if err := a.validateActiveRuleSetSource(rule.RuleSetID); err != nil {
+				Fail(c, http.StatusBadRequest, err.Error())
+				return
+			}
 		}
 	}
 	if err := a.db.Model(&rule).Update("enabled", req.Enabled).Error; err != nil {
@@ -284,6 +312,11 @@ func (a *API) applyRuleReq(rule *db.Rule, req ruleReq) error {
 		if rule.MatchMethod != db.RuleMethodCIDR {
 			return fmt.Errorf("IP 规则只支持网段匹配（cidr），当前为: %s", rule.MatchMethod)
 		}
+		for _, cidr := range singbox.SplitRuleValue(rule.Value) {
+			if _, err := netip.ParsePrefix(cidr); err != nil {
+				return fmt.Errorf("IP 网段格式不合法 %q（须为 CIDR，如 10.0.0.0/8 或 2001:db8::/32）", cidr)
+			}
+		}
 		rule.RuleSetID = 0
 	case db.RuleMatchRuleSet:
 		if rule.RuleSetID == 0 {
@@ -294,12 +327,17 @@ func (a *API) applyRuleReq(rule *db.Rule, req ruleReq) error {
 		if count == 0 {
 			return fmt.Errorf("引用的规则集不存在: %d", rule.RuleSetID)
 		}
+		if rule.Enabled {
+			if err := a.validateActiveRuleSetSource(rule.RuleSetID); err != nil {
+				return err
+			}
+		}
 		rule.MatchMethod = ""
 		rule.Value = ""
 	default:
 		return fmt.Errorf("不支持的匹配对象: %s（可选 domain/ip/rule_set）", rule.MatchType)
 	}
-	if rule.MatchType != db.RuleMatchRuleSet && strings.TrimSpace(rule.Value) == "" {
+	if rule.MatchType != db.RuleMatchRuleSet && len(singbox.SplitRuleValue(rule.Value)) == 0 {
 		return fmt.Errorf("匹配值不能为空")
 	}
 	if rule.Outbound == "" {
@@ -311,6 +349,18 @@ func (a *API) applyRuleReq(rule *db.Rule, req ruleReq) error {
 		if err := a.validateOutboundTag(rule.Outbound); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateActiveRuleSetSource 校验规则集具备启用中的 sing-box 源地址（供启用规则前校验）。
+func (a *API) validateActiveRuleSetSource(setID uint) error {
+	src, err := a.ruleSetSourceOf(setID)
+	if err != nil {
+		return err
+	}
+	if src.URL == "" {
+		return fmt.Errorf("规则集 %s 启用中的内容项缺少 sing-box 源地址（.srs），请先在规则集页签补全", src.Tag)
 	}
 	return nil
 }

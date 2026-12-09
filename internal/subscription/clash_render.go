@@ -85,6 +85,18 @@ func RenderClash(d Data) ([]byte, error) {
 		privateSet[line] = true
 	}
 	for _, r := range d.Rules {
+		if r.MatchType == singbox.MatchDomain && r.Outbound == directTag {
+			for _, v := range singbox.SplitRuleValue(r.Value) {
+				switch r.MatchMethod {
+				case singbox.MethodExact:
+					dnsHints.directDomains = appendUnique(dnsHints.directDomains, v)
+				case singbox.MethodSuffix:
+					if trimmed := strings.TrimPrefix(v, "."); trimmed != "" {
+						dnsHints.directDomains = appendUnique(dnsHints.directDomains, "+."+trimmed)
+					}
+				}
+			}
+		}
 		lines, provider := clashRulesOf(r)
 		if provider != nil {
 			if _, seen := providers[provider.Tag]; !seen {
@@ -271,12 +283,13 @@ type clashFallbackFilter struct {
 	GeoIPCode string `yaml:"geoip-code"`
 }
 
-// clashDNSRouteHints 路由规则对 DNS 分流渲染的影响（由规则集引用与兜底出站推导出）。
+// clashDNSRouteHints 路由规则对 DNS 分流渲染的影响（由规则集引用、自定义直连域名与兜底出站推导出）。
 type clashDNSRouteHints struct {
-	cnDirect        bool // 存在 geosite-cn 或 geoip-cn 直连分流规则
-	hasGeoSiteCN    bool // rule-providers 含 geosite-cn
-	hasGeoSiteNotCN bool // rule-providers 含 geosite-geolocation-!cn
-	finalIsProxy    bool // 兜底出站为代理组（白名单模式：非 CN 域名交由远端节点解析）
+	cnDirect        bool     // 存在 geosite-cn 或 geoip-cn 直连分流规则
+	hasGeoSiteCN    bool     // rule-providers 含 geosite-cn
+	hasGeoSiteNotCN bool     // rule-providers 含 geosite-geolocation-!cn
+	finalIsProxy    bool     // 兜底出站为代理组（白名单模式：非 CN 域名交由远端节点解析）
+	directDomains   []string // 自定义直连域名（exact / suffix），自动加入 fake-ip-filter 与国内 DNS 分流
 }
 
 // clashDNS mihomo dns 配置。
@@ -326,9 +339,12 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		out.IPv6Timeout = 100
 		out.FakeIPRange6 = "fc00::/18"
 	}
-	// 国内域名直连集加入 fake-ip-filter，直接返回真实国内 IP，跳过 Fake-IP 分配与二次解析
+	// 国内域名直连集与自定义直连域名加入 fake-ip-filter，直接返回真实 IP，跳过 Fake-IP 分配与二次解析
 	if hints.hasGeoSiteCN {
 		out.FakeIPFilter = appendUnique(out.FakeIPFilter, "rule-set:"+singbox.GeoCNTag)
+	}
+	for _, pat := range hints.directDomains {
+		out.FakeIPFilter = appendUnique(out.FakeIPFilter, pat)
 	}
 	// default-nameserver 仅收纯 IP 的明文 UDP/TCP（解析域名型 DoH 用）；
 	// direct-nameserver / proxy-server-nameserver / nameserver 存在公网直连加密 DNS（DoH/DoT/DoH3）时
@@ -365,9 +381,8 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 			}
 			addDomestic(s, addr, true)
 		case isEncryptedDNS(s.Type):
-			if s.Detour != "" || s.Tag == d.Final || !ruleTargets[s.Tag] {
-				remoteNS = appendUnique(remoteNS, clashDNSServerAddr(s, proxyGroup, true, clientTags))
-			}
+			// isDirectEncryptedDNS 已在上方分支拦截；此处均为远程加密 DNS，统一纳入远程池
+			remoteNS = appendUnique(remoteNS, clashDNSServerAddr(s, proxyGroup, true, clientTags))
 		case s.Type == singbox.DNSTypeLocal:
 			// system 仅作无公网直连 DNS 时的回退，不混入公网并发列表
 			addDomestic(s, clashDNSServerAddr(s, proxyGroup, false, clientTags), false)
@@ -418,7 +433,8 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		if !ok {
 			continue
 		}
-		serverAddr := clashDNSServerAddr(srv, proxyGroup, false, clientTags)
+		// 指向远程加密 DNS（非直连国内加密 DNS）的规则同样需附带 #proxyGroup，避免在墙内直连 1.1.1.1/8.8.8.8 被阻断
+		serverAddr := clashDNSServerAddr(srv, proxyGroup, !isDirectEncryptedDNS(srv), clientTags)
 		targets := []string{serverAddr}
 		// 国内分流模式下，指向公网国内直连 DNS 的规则统一走首选国内并发池（有直连 DoH 时不再混用明文 UDP）
 		if useSplitDNS && len(preferredPublicDomestic) > 0 && slices.Contains(publicDomesticNS, serverAddr) {
@@ -439,6 +455,13 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		}
 	}
 	if useSplitDNS {
+		for _, pat := range hints.directDomains {
+			if seenPolicy[pat] {
+				continue
+			}
+			seenPolicy[pat] = true
+			out.NameserverPol = append(out.NameserverPol, yaml.MapItem{Key: pat, Value: append([]string(nil), splitDomestic...)})
+		}
 		if hints.hasGeoSiteCN {
 			key := "rule-set:" + singbox.GeoCNTag
 			if !seenPolicy[key] {
@@ -530,7 +553,7 @@ func clashDNSServerAddr(s singbox.DNSServer, proxyGroup string, routeRemoteViaPr
 		}
 		return base
 	}
-	if routeRemoteViaProxy && proxyGroup != "" && !strings.ContainsAny(proxyGroup, "#&") && isEncryptedDNS(s.Type) {
+	if routeRemoteViaProxy && proxyGroup != "" && !strings.ContainsAny(proxyGroup, "#&") && isEncryptedDNS(s.Type) && !isDirectEncryptedDNS(s) {
 		return base + "#" + proxyGroup
 	}
 	return base
@@ -827,7 +850,8 @@ func applyClashTransport(p *clashProxy, stream singbox.Stream, sni string) error
 func clashRulesOf(r singbox.RuleEntry) ([]string, *singbox.RuleSetSource) {
 	outbound := clashOutbound(r.Outbound)
 	if r.MatchType == singbox.MatchRuleSet {
-		if r.RuleSet == nil {
+		// 规则集缺失 mihomo 源地址时跳过，避免输出空 URL 的无效 rule-provider 导致客户端加载失败
+		if r.RuleSet == nil || strings.TrimSpace(r.RuleSet.MihomoURL) == "" {
 			return nil, nil
 		}
 		// ipcidr 规则集不加 no-resolve：fake-ip 下只有域名，需解析出真实 IP 才能命中（如国内 IP 直连）
