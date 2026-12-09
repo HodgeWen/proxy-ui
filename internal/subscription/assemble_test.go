@@ -538,8 +538,8 @@ func TestRenderSingBoxRoute(t *testing.T) {
 			if _, hasDetour := srv["detour"]; hasDetour {
 				t.Errorf("国内直连 DoH %s 不应写入 detour 字段: %v", tag, srv)
 			}
-			if srv["domain_resolver"] != "ali" {
-				t.Errorf("国内直连 DoH %s 应补 domain_resolver=ali: %v", tag, srv)
+			if _, hasDR := srv["domain_resolver"]; hasDR {
+				t.Errorf("纯 IP 国内直连 DoH %s 无需 domain_resolver: %v", tag, srv)
 			}
 		}
 	}

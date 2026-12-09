@@ -180,10 +180,10 @@ func TestRenderClashStructure(t *testing.T) {
 		t.Errorf("profile 应启用 store-selected 与 store-fake-ip: %+v", doc.Profile)
 	}
 	if doc.Sniffer == nil || !doc.Sniffer.Enable || !doc.Sniffer.ForceDNSMapping ||
-		!doc.Sniffer.ParsePureIP || !doc.Sniffer.OverrideDestination {
-		t.Errorf("sniffer 开关字段不符: %+v", doc.Sniffer)
+		!doc.Sniffer.ParsePureIP || doc.Sniffer.OverrideDestination {
+		t.Errorf("sniffer 开关字段不符（应关闭 override-destination 避免国内真 IP 二次解析）: %+v", doc.Sniffer)
 	}
-	if httpSniff, ok := doc.Sniffer.Sniff["HTTP"]; !ok || !httpSniff.OverrideDestination || len(httpSniff.Ports) != 2 {
+	if httpSniff, ok := doc.Sniffer.Sniff["HTTP"]; !ok || httpSniff.OverrideDestination || len(httpSniff.Ports) != 2 {
 		t.Errorf("sniffer.sniff.HTTP 不符: %+v", doc.Sniffer.Sniff)
 	}
 	if tlsSniff, ok := doc.Sniffer.Sniff["TLS"]; !ok || len(tlsSniff.Ports) != 2 {
@@ -279,10 +279,10 @@ func TestRenderClashStructure(t *testing.T) {
 	if doc.DNS.EnhancedMode != "fake-ip" || doc.DNS.FakeIPRange == "" || len(doc.DNS.FakeIPFilter) != len(clashDefaultFakeIPFilter) {
 		t.Errorf("应渲染 fake-ip 配置与完整过滤列表: %+v", doc.DNS)
 	}
-	wantCNPool := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"}
-	wantCNNameserver := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query#DIRECT", "https://doh.pub/dns-query#DIRECT"}
+	wantCNPool := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
+	wantCNNameserver := []string{"https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"}
 	if !slices.Equal(doc.DNS.Nameserver, wantCNNameserver) {
-		t.Errorf("国内分流时 nameserver 应为国内 UDP+DoH 并发 DNS: got %v, want %v", doc.DNS.Nameserver, wantCNNameserver)
+		t.Errorf("国内分流时 nameserver 应优先纯 IP 加密 DoH 并发池: got %v, want %v", doc.DNS.Nameserver, wantCNNameserver)
 	}
 	if len(doc.DNS.Fallback) != 0 || doc.DNS.FallbackFilter != nil {
 		t.Errorf("白名单模式下不应输出 fallback / fallback-filter: fallback=%v filter=%+v", doc.DNS.Fallback, doc.DNS.FallbackFilter)
@@ -293,8 +293,8 @@ func TestRenderClashStructure(t *testing.T) {
 	if len(doc.DNS.NameserverPol) == 0 {
 		t.Error("dns.nameserver-policy 不应为空（按域名分流）")
 	}
-	if got := doc.DNS.NameserverPol["+.cn"]; len(got) != 4 || got[0] != "https://dns.alidns.com/dns-query#DIRECT" {
-		t.Errorf("dns.nameserver-policy +.cn 应展开国内并发池: %v", got)
+	if !slices.Equal(doc.DNS.NameserverPol["+.cn"], wantCNNameserver) {
+		t.Errorf("dns.nameserver-policy +.cn 应展开纯 IP 国内 DoH 并发池: %v", doc.DNS.NameserverPol["+.cn"])
 	}
 	if _, exists := doc.DNS.NameserverPol["rule-set:geosite-cn"]; exists {
 		t.Errorf("rule-providers 未包含 geosite-cn 时不应注入 rule-set:geosite-cn: %v", doc.DNS.NameserverPol)
@@ -934,7 +934,7 @@ func TestRenderClashFormatAndOrder(t *testing.T) {
 	for _, want := range []string{
 		"dns:\n  enable: true",
 		"  fake-ip-filter:\n    - \"*.lan\"",
-		"  nameserver-policy:\n    +.cn:\n      - \"https://dns.alidns.com/dns-query#DIRECT\"",
+		"  nameserver-policy:\n    +.cn:\n      - \"https://223.5.5.5/dns-query#DIRECT\"",
 		"proxies:\n  - name: n-vless",
 		"    alpn:\n      - h3",
 		"proxy-groups:\n  - name: proxy",
@@ -995,9 +995,8 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 		}
 		doc := parseClash(t, raw)
 		wantDefault := []string{"223.5.5.5", "119.29.29.29"}
-		wantCNPool := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"}
-		wantCN := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query#DIRECT", "https://doh.pub/dns-query#DIRECT"}
-		wantRulePol := []string{"https://dns.alidns.com/dns-query#DIRECT", "223.5.5.5", "119.29.29.29", "https://doh.pub/dns-query#DIRECT"}
+		wantCNPool := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
+		wantCN := []string{"https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"}
 		if !slices.Equal(doc.DNS.DefaultNS, wantDefault) {
 			t.Errorf("default-nameserver = %v, want %v", doc.DNS.DefaultNS, wantDefault)
 		}
@@ -1016,8 +1015,8 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 		if !slices.Equal(doc.DNS.NameserverPol["rule-set:geosite-cn"], wantCN) {
 			t.Errorf("nameserver-policy[rule-set:geosite-cn] = %v, want %v", doc.DNS.NameserverPol["rule-set:geosite-cn"], wantCN)
 		}
-		if !slices.Equal(doc.DNS.NameserverPol["+.qq.com"], wantRulePol) {
-			t.Errorf("nameserver-policy[+.qq.com] = %v, want %v", doc.DNS.NameserverPol["+.qq.com"], wantRulePol)
+		if !slices.Equal(doc.DNS.NameserverPol["+.qq.com"], wantCN) {
+			t.Errorf("nameserver-policy[+.qq.com] = %v, want %v", doc.DNS.NameserverPol["+.qq.com"], wantCN)
 		}
 		if _, exists := doc.DNS.NameserverPol["rule-set:"+singbox.GeoNotCNTag]; exists {
 			t.Errorf("白名单模式下不应向 nameserver-policy 注入 rule-set:%s: %v", singbox.GeoNotCNTag, doc.DNS.NameserverPol)
@@ -1047,7 +1046,7 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 			t.Fatalf("渲染失败: %v", err)
 		}
 		doc := parseClash(t, raw)
-		wantCN := []string{"223.5.5.5", "119.29.29.29", "https://dns.alidns.com/dns-query#DIRECT", "https://doh.pub/dns-query#DIRECT"}
+		wantCN := []string{"https://223.5.5.5/dns-query#DIRECT", "https://1.12.12.12/dns-query#DIRECT"}
 		wantRemote := []string{
 			"https://1.1.1.1/dns-query#proxy",
 			"https://8.8.8.8/dns-query#proxy",
@@ -1096,13 +1095,11 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 
 		wantDefault := []string{"223.5.5.5"}
 		wantDirectPool := []string{
-			"223.5.5.5",
 			"https://dns.alidns.com/dns-query",
 			"tls://dot.pub:853",
 			"h3://dns.alidns.com/dns-query",
 		}
 		wantNameserver := []string{
-			"223.5.5.5",
 			"https://dns.alidns.com/dns-query#DIRECT",
 			"tls://dot.pub:853#DIRECT",
 			"h3://dns.alidns.com/dns-query#DIRECT",

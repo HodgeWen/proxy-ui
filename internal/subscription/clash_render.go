@@ -200,16 +200,17 @@ type clashSniffPorts struct {
 }
 
 // clashDefaultSniffer 返回默认 mihomo 流量嗅探配置。
+// 不开启 override-destination：仍能提取 SNI/Host 命中域名分流规则，
+// 但不再抹掉 fake-ip-filter 已解析出的国内真实 IP 强行触发二次 DNS 解析。
 func clashDefaultSniffer() *clashSniffer {
 	return &clashSniffer{
 		Enable:              true,
 		ForceDNSMapping:     true,
 		ParsePureIP:         true,
-		OverrideDestination: true,
+		OverrideDestination: false,
 		Sniff: clashSniffProtocol{
 			HTTP: clashSniffPorts{
-				Ports:               []any{80, "8080-8880"},
-				OverrideDestination: true,
+				Ports: []any{80, "8080-8880"},
 			},
 			TLS: clashSniffPorts{
 				Ports: []any{443, 8443},
@@ -329,12 +330,12 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 	if hints.hasGeoSiteCN {
 		out.FakeIPFilter = appendUnique(out.FakeIPFilter, "rule-set:"+singbox.GeoCNTag)
 	}
-	// default-nameserver 仅收纯 IP 的明文 UDP/TCP（解析 DoH 域名用）；
-	// direct-nameserver 与 proxy-server-nameserver 在此基础上也接纳显式 detour: direct 的加密 DNS。
-	// 公网直连与私网直连分层收集：存在公网源时优先仅用公网源，避免企业内网 DNS 混入并发池。
+	// default-nameserver 仅收纯 IP 的明文 UDP/TCP（解析域名型 DoH 用）；
+	// direct-nameserver / proxy-server-nameserver / nameserver 存在公网直连加密 DNS（DoH/DoT/DoH3）时
+	// 优先仅用加密直连池，避免运营商拦截/丢弃明文 UDP 53 拖垮解析；未配直连加密 DNS 时回退公网明文 UDP。
 	var defaultNS, publicDefaultNS []string
-	var directPool, publicDirectPool []string
-	var domesticNS, publicDomesticNS, remoteNS []string
+	var directPool, publicDirectPool, publicDirectEncPool []string
+	var domesticNS, publicDomesticNS, publicDomesticEncNS, remoteNS []string
 	addDomestic := func(s singbox.DNSServer, addr string, allowPublic bool) {
 		domesticNS = appendUnique(domesticNS, addr)
 		if allowPublic && !isPrivateDNSAddr(s.Server) {
@@ -356,10 +357,13 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		case isDirectEncryptedDNS(s):
 			plain := clashDNSServer(s)
 			directPool = appendUnique(directPool, plain)
+			addr := clashDNSServerAddr(s, proxyGroup, false, clientTags)
 			if !isPrivateDNSAddr(s.Server) {
 				publicDirectPool = appendUnique(publicDirectPool, plain)
+				publicDirectEncPool = appendUnique(publicDirectEncPool, plain)
+				publicDomesticEncNS = appendUnique(publicDomesticEncNS, addr)
 			}
-			addDomestic(s, clashDNSServerAddr(s, proxyGroup, false, clientTags), true)
+			addDomestic(s, addr, true)
 		case isEncryptedDNS(s.Type):
 			if s.Detour != "" || s.Tag == d.Final || !ruleTargets[s.Tag] {
 				remoteNS = appendUnique(remoteNS, clashDNSServerAddr(s, proxyGroup, true, clientTags))
@@ -375,7 +379,7 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 	if len(pickedDefault) == 0 {
 		pickedDefault = []string{"223.5.5.5", "119.29.29.29"}
 	}
-	pickedDirect := pickPreferred(publicDirectPool, directPool)
+	pickedDirect := pickPreferred(publicDirectEncPool, pickPreferred(publicDirectPool, directPool))
 	if len(pickedDirect) == 0 {
 		pickedDirect = pickedDefault
 	}
@@ -384,7 +388,8 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 	out.ProxyServerNameser = append([]string(nil), pickedDirect...)
 	out.DirectNameser = append([]string(nil), pickedDirect...)
 
-	splitDomestic := pickPreferred(publicDomesticNS, domesticNS)
+	preferredPublicDomestic := pickPreferred(publicDomesticEncNS, publicDomesticNS)
+	splitDomestic := pickPreferred(preferredPublicDomestic, domesticNS)
 	useSplitDNS := hints.cnDirect && len(splitDomestic) > 0 && len(remoteNS) > 0
 	if useSplitDNS {
 		out.Nameserver = append([]string(nil), splitDomestic...)
@@ -416,8 +421,8 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		serverAddr := clashDNSServerAddr(srv, proxyGroup, false, clientTags)
 		targets := []string{serverAddr}
 		// 国内分流模式下，指向公共直连 DNS 的规则也展开多源并发，避免高频国内域名单点丢包卡死
-		if useSplitDNS && len(publicDomesticNS) > 1 && slices.Contains(publicDomesticNS, serverAddr) {
-			for _, peer := range publicDomesticNS {
+		if useSplitDNS && len(preferredPublicDomestic) > 1 && slices.Contains(preferredPublicDomestic, serverAddr) {
+			for _, peer := range preferredPublicDomestic {
 				targets = appendUnique(targets, peer)
 			}
 		}

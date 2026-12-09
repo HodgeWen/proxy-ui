@@ -47,17 +47,15 @@
         "type": "udp"
       },
       {
-        "domain_resolver": "ali",
         "path": "/dns-query",
-        "server": "dns.alidns.com",
+        "server": "223.5.5.5",
         "server_port": 443,
         "tag": "ali-doh",
         "type": "https"
       },
       {
-        "domain_resolver": "ali",
         "path": "/dns-query",
-        "server": "doh.pub",
+        "server": "1.12.12.12",
         "server_port": 443,
         "tag": "dnspod-doh",
         "type": "https"

@@ -95,8 +95,8 @@ var DNSPresets = []DNSPreset{
 			Servers: []DNSServer{
 				{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
 				{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
-				{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "dns.alidns.com", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
-				{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "doh.pub", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
+				{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "223.5.5.5", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
+				{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "1.12.12.12", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
 				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
 				{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
 			},
@@ -127,8 +127,8 @@ var DNSPresets = []DNSPreset{
 			Servers: []DNSServer{
 				{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
 				{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
-				{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "dns.alidns.com", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
-				{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "doh.pub", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
+				{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "223.5.5.5", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
+				{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "1.12.12.12", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
 				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
 				{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
 			},
