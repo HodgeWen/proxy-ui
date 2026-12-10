@@ -16,7 +16,7 @@ import {
   message,
 } from '@veltra/desktop'
 import type { FormExposed } from '@veltra/desktop'
-import { computed, nextTick, onMounted, reactive, shallowRef, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 
 import {
   createServer,
@@ -125,12 +125,17 @@ async function handleSpeedTest(): Promise<void> {
   }
 }
 
-// ---------- 新建 / 编辑 ----------
+// ---------- 新建 / 编辑 / 接入命令 ----------
 
-const formVisible = shallowRef(false)
+type DialogStep = 'form' | 'install'
+
+const dialogVisible = shallowRef(false)
+const step = shallowRef<DialogStep>('form')
 const editing = shallowRef<ServerInfo | null>(null)
 const saving = shallowRef(false)
 const formRef = useTemplateRef<FormExposed>('formRef')
+const installInfo = shallowRef<ServerInfo | null>(null)
+const onlineInfo = shallowRef<ServerInfo | null>(null)
 const form = reactive({
   name: '',
   host: '',
@@ -140,23 +145,37 @@ const form = reactive({
 
 const isLocalEdit = computed(() => editing.value?.local === true)
 const detectedIPv6s = computed(() => editing.value?.detectedIpv6s ?? [])
+const dialogTitle = computed(() => {
+  if (step.value === 'install') return '节点接入命令'
+  if (isLocalEdit.value) return '本机节点入口'
+  return editing.value ? '编辑服务器' : '新建服务器'
+})
+const confirmText = computed(() => (isLocalEdit.value || editing.value ? '保存' : '创建并获取接入命令'))
 
 function openCreate(): void {
   editing.value = null
+  step.value = 'form'
+  installInfo.value = null
+  onlineInfo.value = null
+  stopWatchingInstall()
   Object.assign(form, { name: '', host: '', agentPort: 2096, ipv6: '' })
-  formVisible.value = true
+  dialogVisible.value = true
   void nextTick(() => formRef.value?.clearValidate())
 }
 
 function openEdit(row: ServerInfo): void {
   editing.value = row
+  step.value = 'form'
+  installInfo.value = null
+  onlineInfo.value = null
+  stopWatchingInstall()
   Object.assign(form, {
     name: row.name,
     host: row.host,
     agentPort: row.agentPort || 2096,
     ipv6: row.ipv6,
   })
-  formVisible.value = true
+  dialogVisible.value = true
   void nextTick(() => formRef.value?.clearValidate())
 }
 
@@ -167,6 +186,7 @@ async function handleSave(): Promise<void> {
     if (isLocalEdit.value) {
       await updateServer(0, { host: form.host.trim(), ipv6: form.ipv6.trim() })
       message.success('本机节点入口已保存，订阅将使用新地址')
+      dialogVisible.value = false
     } else if (editing.value) {
       await updateServer(editing.value.id, {
         name: form.name.trim(),
@@ -175,6 +195,7 @@ async function handleSave(): Promise<void> {
         ipv6: form.ipv6.trim(),
       })
       message.success('服务器已保存，主控正在向节点推送配置')
+      dialogVisible.value = false
     } else {
       const created = await createServer({
         name: form.name.trim(),
@@ -182,10 +203,9 @@ async function handleSave(): Promise<void> {
         agentPort: form.agentPort,
         ipv6: form.ipv6.trim(),
       })
-      message.success('服务器已创建，请按接入命令安装节点')
+      message.success('服务器已创建，复制接入命令到节点执行')
       showInstall(created)
     }
-    formVisible.value = false
     await refresh()
   } catch {
     // 错误已由请求封装统一提示
@@ -194,15 +214,51 @@ async function handleSave(): Promise<void> {
   }
 }
 
-// ---------- 接入命令 / 重置密钥 ----------
-
-const installVisible = shallowRef(false)
-const installInfo = shallowRef<ServerInfo | null>(null)
-
 function showInstall(info: ServerInfo): void {
   installInfo.value = info
-  installVisible.value = true
+  onlineInfo.value = null
+  step.value = 'install'
+  dialogVisible.value = true
+  startWatchingInstall(info.id)
 }
+
+// 接入命令打开期间轮询该节点，上线后展示版本/内核信息，避免用户反复退出重进页面
+let watchTimer: ReturnType<typeof setInterval> | undefined
+
+function stopWatchingInstall(): void {
+  if (!watchTimer) return
+  clearInterval(watchTimer)
+  watchTimer = undefined
+}
+
+function startWatchingInstall(id: number): void {
+  stopWatchingInstall()
+  onlineInfo.value = servers.value.find((server) => server.id === id && server.online) ?? null
+  const tick = async () => {
+    try {
+      const list = await listServers()
+      servers.value = list
+      const found = list.find((server) => server.id === id)
+      if (found?.online) {
+        onlineInfo.value = found
+        stopWatchingInstall()
+      }
+    } catch {
+      // 静默：下轮重试
+    }
+  }
+  void tick()
+  watchTimer = setInterval(tick, 3000)
+}
+
+watch(dialogVisible, (visible) => {
+  if (visible) return
+  stopWatchingInstall()
+  onlineInfo.value = null
+  void refresh()
+})
+
+onBeforeUnmount(stopWatchingInstall)
 
 async function openInstall(row: ServerInfo): Promise<void> {
   actingId.value = row.id
@@ -384,86 +440,99 @@ onMounted(() => {
     </u-table>
   </ListSurface>
 
-  <!-- 新建 / 编辑 -->
-  <u-dialog
-    v-model="formVisible"
-    :title="isLocalEdit ? '本机节点入口' : editing ? '编辑服务器' : '新建服务器'"
-    :style="dialogStyle(620)"
-  >
-    <u-form ref="formRef" :model="form" :cols="1" label-width="96px">
-      <template v-if="!isLocalEdit">
+  <!-- 新建 / 编辑 / 接入命令：创建后在同一弹框切到接入命令，避免保存后再弹一个框 -->
+  <u-dialog v-model="dialogVisible" :title="dialogTitle" :style="dialogStyle(step === 'install' ? 760 : 620)">
+    <template v-if="step === 'form'">
+      <u-form ref="formRef" :model="form" :cols="1" label-width="96px">
+        <template v-if="!isLocalEdit">
+          <u-input
+            label="名称"
+            field="name"
+            placeholder="如：香港-1"
+            :rules="{ required: '请输入名称' }"
+            tips="仅用于面板展示，改名不会影响已有入站与订阅"
+          />
+          <u-input
+            label="节点地址"
+            field="host"
+            placeholder="节点域名或公网 IP"
+            :rules="{ required: '请输入节点地址' }"
+            tips="客户端连接与主控连接 agent 共用。填域名或 IP，不要带协议头、路径或端口；经 CDN 访问面板时请填节点直连地址"
+          />
+          <u-number-input
+            label="Agent 端口"
+            field="agentPort"
+            :min="1"
+            :max="65535"
+            tips="节点 agent 的 HTTPS 端口，默认 2096；请只在防火墙中对该端口放行主控 IP"
+          />
+        </template>
         <u-input
-          label="名称"
-          field="name"
-          placeholder="如：香港-1"
-          :rules="{ required: '请输入名称' }"
-          tips="仅用于面板展示，改名不会影响已有入站与订阅"
-        />
-        <u-input
-          label="节点地址"
+          v-if="isLocalEdit"
+          label="节点直连地址"
           field="host"
-          placeholder="节点域名或公网 IP"
-          :rules="{ required: '请输入节点地址' }"
-          tips="客户端连接与主控连接 agent 共用。填域名或 IP，不要带协议头、路径或端口；经 CDN 访问面板时请填节点直连地址"
+          placeholder="留空则跟随订阅请求 Host"
+          tips="本机入站订阅里使用的地址。面板套 CDN 时填未开橙云的直连域名或源站 IP；留空沿用请求 Host"
         />
-        <u-number-input
-          label="Agent 端口"
-          field="agentPort"
-          :min="1"
-          :max="65535"
-          tips="节点 agent 的 HTTPS 端口，默认 2096；请只在防火墙中对该端口放行主控 IP"
+        <u-input
+          label="IPv6 入口"
+          field="ipv6"
+          placeholder="留空关闭"
+          tips="可选的纯 IPv6 地址或纯 AAAA 域名；只为监听 :: 的双栈入站生成 -ipv6 节点"
         />
-      </template>
-      <u-input
-        v-if="isLocalEdit"
-        label="节点直连地址"
-        field="host"
-        placeholder="留空则跟随订阅请求 Host"
-        tips="本机入站订阅里使用的地址。面板套 CDN 时填未开橙云的直连域名或源站 IP；留空沿用请求 Host"
-      />
-      <u-input
-        label="IPv6 入口"
-        field="ipv6"
-        placeholder="留空关闭"
-        tips="可选的纯 IPv6 地址或纯 AAAA 域名；只为监听 :: 的双栈入站生成 -ipv6 节点"
-      />
-      <p v-if="isLocalEdit && detectedIPv6s.length" class="ipv6-hint">
-        本机公网 IPv6：
-        <u-button
-          v-for="addr in detectedIPv6s"
-          :key="addr"
-          text
-          type="primary"
-          size="small"
-          @click="form.ipv6 = addr"
-        >
-          {{ addr }}
-        </u-button>
-      </p>
-      <p class="form-hint">
-        {{ isLocalEdit
-          ? '只影响订阅导出的节点地址，不重建内核。'
-          : '保存后主控会立即向该节点推送完整配置；节点离线时配置会记为待应用，恢复连接后自动补推。' }}
-      </p>
-    </u-form>
-    <template #footer="{ close }">
-      <DialogFooter :loading="saving" @cancel="close" @confirm="handleSave" />
+        <p v-if="isLocalEdit && detectedIPv6s.length" class="ipv6-hint">
+          本机公网 IPv6：
+          <u-button
+            v-for="addr in detectedIPv6s"
+            :key="addr"
+            text
+            type="primary"
+            size="small"
+            @click="form.ipv6 = addr"
+          >
+            {{ addr }}
+          </u-button>
+        </p>
+        <p class="form-hint">
+          {{ isLocalEdit
+            ? '只影响订阅导出的节点地址，不重建内核。'
+            : '保存后主控会立即向该节点推送完整配置；节点离线时配置会记为待应用，恢复连接后自动补推。' }}
+        </p>
+      </u-form>
     </template>
-  </u-dialog>
 
-  <!-- 接入命令 -->
-  <u-dialog v-model="installVisible" title="节点接入命令" :style="dialogStyle(760)">
-    <p class="install-note">
-      在节点服务器上以 root 执行以下命令。agent 只监听 HTTPS，请务必在防火墙 / 云安全组中只对主控服务器 IP 放行
-      {{ installInfo?.agentPort || 2096 }} 端口。
-    </p>
-    <u-textarea :model-value="installInfo?.installCommand ?? ''" readonly :rows="4" />
-    <p class="install-warn">
-      接入命令包含密钥，请勿公开分享；重置密钥后旧节点会立即失联，需要重新执行新命令。
-    </p>
-    <template #footer>
-      <u-button @click="installVisible = false">关闭</u-button>
-      <u-button type="primary" @click="handleCopyInstall">复制命令</u-button>
+    <template v-else>
+      <div class="install-status">
+        <template v-if="onlineInfo">
+          <u-tag type="success">节点已接入</u-tag>
+          <span>
+            {{ onlineInfo.host }}:{{ onlineInfo.agentPort }} · 版本 {{ onlineInfo.version || '—' }} ·
+            {{ onlineInfo.kernelStatus.running ? '内核运行中' : '内核已停止' }}
+          </span>
+        </template>
+        <template v-else>
+          <u-tag type="info">等待节点接入…</u-tag>
+          <span>节点执行命令后，这里会自动显示版本与内核状态，无需退出页面</span>
+        </template>
+      </div>
+      <p class="install-note">
+        在节点服务器上以 root 执行以下命令。agent 只监听 HTTPS，请务必在防火墙 / 云安全组中只对主控服务器 IP 放行
+        {{ installInfo?.agentPort || 2096 }} 端口。
+      </p>
+      <u-textarea :model-value="installInfo?.installCommand ?? ''" readonly :rows="4" />
+      <p class="install-warn">
+        接入命令包含密钥，请勿公开分享；重置密钥后旧节点会立即失联，需要重新执行新命令。
+      </p>
+    </template>
+
+    <template #footer="{ close }">
+      <template v-if="step === 'form'">
+        <DialogFooter :loading="saving" :confirm-text="confirmText" @cancel="close" @confirm="handleSave" />
+      </template>
+      <template v-else>
+        <u-button @click="close">关闭</u-button>
+        <u-button type="primary" @click="handleCopyInstall">复制命令</u-button>
+      </template>
     </template>
   </u-dialog>
 
@@ -523,6 +592,19 @@ onMounted(() => {
   margin: 0 0 8px;
   font-size: var(--u-font-size-main-small);
   color: var(--u-text-color-second);
+}
+
+.install-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--u-radius-small);
+  background: var(--u-bg-color-middle);
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
 }
 
 .form-hint,

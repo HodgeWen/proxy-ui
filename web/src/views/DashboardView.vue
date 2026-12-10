@@ -21,24 +21,28 @@ import {
   browserTZOffset,
   fetchInboundHealth,
   fetchRealtimeStats,
+  fetchServerTraffic,
   fetchTrafficSeries,
   fetchUserTraffic,
 } from '../api/stats'
 import type {
   InboundHealthResp,
   RealtimeStats,
+  ServerTrafficResp,
+  ServerTrafficRow,
   TrafficSeriesPoint,
   TrafficSeriesResp,
   UserTrafficRow,
 } from '../api/stats'
+import { useAppNavigate } from '../app-navigation'
 import ChartCanvas from '../components/ChartCanvas.vue'
-import KernelLogDialog from '../components/KernelLogDialog.vue'
 import type { ChartConfiguration, ChartDataset, TooltipItem } from '../utils/chart'
 import { useChartPalette, withAlpha } from '../utils/chart-theme'
 import type { ChartPalette } from '../utils/chart-theme'
 import { formatBytes, formatUptime } from '../utils/format'
 
 const palette = useChartPalette()
+const appNavigate = useAppNavigate()
 const tipStyle = { maxWidth: '340px', lineHeight: '1.6' }
 const inboundHealthTip =
   '握手失败、认证失败、异常断开与公网端口扫描都会被计入错误，用于反映入站连接健康度。'
@@ -52,10 +56,9 @@ const localServer = computed(() => servers.value.find((s) => s.local) ?? null)
 const status = computed<ServerKernelStatus | null>(() => localServer.value?.kernelStatus ?? null)
 const pendingServers = computed(() => servers.value.filter((s) => s.pending))
 const onlineCount = computed(() => servers.value.filter((s) => s.online).length)
+const offlineCount = computed(() => servers.value.filter((s) => !s.online).length)
 const statusFetchedAt = shallowRef(Date.now())
 const now = shallowRef(Date.now())
-const logVisible = shallowRef(false)
-const logServer = shallowRef<ServerInfo | null>(null)
 
 async function refreshStatus() {
   try {
@@ -64,17 +67,6 @@ async function refreshStatus() {
   } catch {
     // 静默：切回页面时重试
   }
-}
-
-/** 节点版本与主控版本不一致（本机行恒为一致） */
-function versionMismatch(server: ServerInfo): boolean {
-  const master = localServer.value?.version
-  return !server.local && !!server.version && !!master && server.version !== master
-}
-
-function openLogs(server: ServerInfo): void {
-  logServer.value = server
-  logVisible.value = true
 }
 
 /** 内核运行时长：取回时的秒数加上本地经过的时间；未运行时原样返回 */
@@ -358,6 +350,59 @@ const heatmapGradient = computed(() => {
   return `linear-gradient(90deg, ${withAlpha(p.up, 0.06)}, ${withAlpha(p.up, 0.9)})`
 })
 
+// ---------- 服务器流量排名 ----------
+
+type RankRange = 'today' | '7d' | '30d'
+const rankRange = shallowRef<RankRange>('today')
+const rankRangeItems = [
+  { label: '今天', value: 'today' },
+  { label: '近 7 天', value: '7d' },
+  { label: '近 30 天', value: '30d' },
+]
+const serverTraffic = shallowRef<ServerTrafficResp | null>(null)
+const serverTrafficLoading = shallowRef(true)
+/** 排名卡点击选中的服务器；用于过滤下方入站趋势 */
+const selectedServerId = shallowRef<number | null>(null)
+
+function rankWindow(range: RankRange): { from: number; to: number } {
+  const todayStart = startOfLocalDay()
+  const days = range === 'today' ? 1 : range === '7d' ? 7 : 30
+  return { from: todayStart - (days - 1) * 86400, to: todayStart + 86400 }
+}
+
+async function refreshServerTraffic() {
+  serverTrafficLoading.value = true
+  try {
+    serverTraffic.value = await fetchServerTraffic(rankWindow(rankRange.value))
+  } catch {
+    // 静默：下轮轮询重试
+  } finally {
+    serverTrafficLoading.value = false
+  }
+}
+
+const rankRows = computed(() => serverTraffic.value?.rows ?? [])
+const rankTotal = computed(() => rankRows.value.reduce((sum, row) => sum + row.total, 0))
+const rankMax = computed(() => Math.max(0, ...rankRows.value.map((row) => row.total)))
+const rankTop = computed(() => rankRows.value.find((row) => row.total > 0)?.name ?? '—')
+const selectedServer = computed(() => rankRows.value.find((row) => row.serverId === selectedServerId.value) ?? null)
+
+function rankBarWidth(row: ServerTrafficRow): string {
+  return rankMax.value > 0 ? `${(row.total / rankMax.value) * 100}%` : '0%'
+}
+
+function rankShare(row: ServerTrafficRow): string {
+  return rankTotal.value > 0 ? `${Math.round((row.total / rankTotal.value) * 100)}%` : '—'
+}
+
+function selectRankServer(row: ServerTrafficRow): void {
+  selectedServerId.value = selectedServerId.value === row.serverId ? null : row.serverId
+}
+
+function clearRankFilter(): void {
+  selectedServerId.value = null
+}
+
 // ---------- 入站流量趋势 ----------
 
 type InboundRange = '24h' | '7d'
@@ -389,19 +434,28 @@ async function refreshInbound() {
   }
 }
 
-const inboundKPI = computed(() => {
+/** 排名卡选中服务器后，入站趋势只保留该服务器的入站 */
+const filteredInboundSeries = computed(() => {
   const resp = inboundSeries.value
+  if (!resp || !selectedServer.value) return resp
+  const names = new Set(selectedServer.value.inbounds)
+  return { ...resp, series: resp.series.filter((series) => names.has(series.key)) }
+})
+
+const inboundKPI = computed(() => {
+  const resp = filteredInboundSeries.value
   if (!resp) return { total: 0, busiest: '—', count: 0 }
+  const total = resp.series.reduce((sum, series) => sum + series.up + series.down, 0)
   const ranked = [...resp.series].sort((a, b) => b.up + b.down - (a.up + a.down))
   const busiest = ranked.length && ranked[0].up + ranked[0].down > 0 ? ranked[0].key : '—'
-  return { total: resp.total.up + resp.total.down, busiest, count: resp.series.length }
+  return { total, busiest, count: resp.series.length }
 })
 
 type InboundChartDataset = ChartDataset<'bar'> & { up: number[]; down: number[] }
 
 const inboundChartConfig = computed<ChartConfiguration<'bar'>>(() => {
   const p = palette.value
-  const resp = inboundSeries.value
+  const resp = filteredInboundSeries.value
   const labels = (resp?.points ?? []).map((point) =>
     inboundRange.value === '24h' ? hourLabel(point.start) : dayHourLabel(point.start),
   )
@@ -578,6 +632,7 @@ onMounted(() => {
   void refreshRealtime()
   void refreshTraffic()
   void refreshTrafficCharts()
+  void refreshServerTraffic()
   void refreshInbound()
   void refreshInboundHealth()
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -587,12 +642,14 @@ onMounted(() => {
     setInterval(whenVisible(refreshRealtime), REALTIME_INTERVAL_MS),
     setInterval(whenVisible(refreshTraffic), 15000),
     setInterval(whenVisible(refreshTrafficCharts), 60000),
+    setInterval(whenVisible(refreshServerTraffic), 60000),
     setInterval(whenVisible(refreshInbound), 60000),
     setInterval(whenVisible(refreshInboundHealth), 60000),
   )
 })
 
 watch(inboundRange, () => void refreshInbound())
+watch(rankRange, () => void refreshServerTraffic())
 
 onBeforeUnmount(() => {
   timers.forEach(clearInterval)
@@ -662,46 +719,29 @@ function formatRate(n: number): string {
         </u-card-content>
       </u-card>
 
-      <u-card class="dash-card">
+      <u-card class="dash-card server-card" @click="appNavigate('/servers')">
         <u-card-header>
           <div class="card-header-row">
             <div class="card-title-group">
               <span>服务器状态</span>
-              <span class="title-note">{{ onlineCount }}/{{ servers.length }} 在线</span>
+              <span class="title-note">点击查看明细</span>
             </div>
           </div>
         </u-card-header>
         <u-card-content class="fill-content">
           <div v-if="!servers.length" class="kernel-error">正在加载服务器状态…</div>
-          <div class="server-list">
-            <div v-for="server in servers" :key="server.id" class="server-row">
-              <div class="server-row-head">
-                <strong class="kernel-name">{{ server.name }}</strong>
-                <u-tag :type="server.online ? 'success' : 'info'">
-                  {{ server.local ? '本机' : server.online ? '在线' : '离线' }}
-                </u-tag>
-                <u-tag v-if="server.pending" type="warning">待应用</u-tag>
-                <u-tag v-if="versionMismatch(server)" type="warning" title="节点版本与主控不一致">版本不一致</u-tag>
-              </div>
-              <div class="server-row-meta">
-                <span>
-                  <u-tag :type="server.kernelStatus.running ? 'success' : 'info'">
-                    {{ server.kernelStatus.running ? '内核运行中' : '内核已停止' }}
-                  </u-tag>
-                </span>
-                <span v-if="server.kernelStatus.running && server.kernelStatus.uptimeSeconds">
-                  {{ formatUptime(server.kernelStatus.uptimeSeconds) }}
-                </span>
-                <span>↑ {{ formatRate(server.rate.up) }} / ↓ {{ formatRate(server.rate.down) }}</span>
-                <u-button text type="primary" size="small" @click="openLogs(server)">日志</u-button>
-              </div>
-              <div
-                v-if="server.lastError || (!server.kernelStatus.running && server.kernelStatus.error)"
-                class="kernel-error"
-                :title="server.lastError || server.kernelStatus.error"
-              >
-                {{ server.lastError || server.kernelStatus.error }}
-              </div>
+          <div v-else class="server-total">
+            <strong>{{ onlineCount }}</strong>
+            <span>/ {{ servers.length }} 台在线</span>
+          </div>
+          <div class="server-flags">
+            <div>
+              <span>离线</span>
+              <strong :class="{ 'is-warn': offlineCount > 0 }">{{ offlineCount }}</strong>
+            </div>
+            <div>
+              <span>待应用</span>
+              <strong :class="{ 'is-warn': pendingServers.length > 0 }">{{ pendingServers.length }}</strong>
             </div>
           </div>
           <div class="sub-stats">
@@ -795,6 +835,53 @@ function formatRate(n: number): string {
       </u-card-content>
     </u-card>
 
+    <u-card class="dash-card">
+      <u-card-header>
+        <div class="card-header-row">
+          <div class="card-title-group">
+            <span>服务器流量排名</span>
+            <span class="title-note">按入站归属汇总，点击服务器可筛选下方入站趋势</span>
+          </div>
+          <u-segment v-model="rankRange" :items="rankRangeItems" />
+        </div>
+      </u-card-header>
+      <u-card-content>
+        <div class="kpi-strip kpi-strip--compact">
+          <div class="kpi-item">
+            <span>区间总流量</span>
+            <strong>{{ formatBytes(rankTotal) }}</strong>
+          </div>
+          <div class="kpi-item">
+            <span>在线服务器</span>
+            <strong>{{ onlineCount }}/{{ servers.length }}</strong>
+          </div>
+          <div class="kpi-item">
+            <span>流量最高</span>
+            <strong>{{ rankTop }}</strong>
+          </div>
+        </div>
+        <div v-loading="serverTrafficLoading && !serverTraffic" class="rank-list">
+          <button
+            v-for="row in rankRows"
+            :key="row.serverId"
+            type="button"
+            class="rank-row"
+            :class="{ 'is-active': row.serverId === selectedServerId }"
+            @click="selectRankServer(row)"
+          >
+            <span class="rank-name">
+              {{ row.name }}
+              <u-tag v-if="row.local" type="info">本机</u-tag>
+            </span>
+            <span class="rank-bar"><i :style="{ width: rankBarWidth(row) }" /></span>
+            <span class="rank-value">{{ formatBytes(row.total) }}</span>
+            <span class="rank-share">{{ rankShare(row) }}</span>
+          </button>
+          <div v-if="!rankRows.length" class="kernel-error">暂无流量数据</div>
+        </div>
+      </u-card-content>
+    </u-card>
+
     <div class="dashboard-grid charts-grid">
       <u-card class="dash-card">
         <u-card-header class="chart-header">
@@ -802,6 +889,9 @@ function formatRate(n: number): string {
             <div class="card-title-group">
               <span>入站流量趋势</span>
               <span class="title-note">按入站拆分，柱高为上下行合计</span>
+              <u-button v-if="selectedServer" text type="primary" size="small" @click="clearRankFilter">
+                仅看：{{ selectedServer.name }} ✕
+              </u-button>
             </div>
             <u-segment v-model="inboundRange" :items="inboundRangeItems" />
           </div>
@@ -861,11 +951,6 @@ function formatRate(n: number): string {
       </u-card>
     </div>
 
-    <KernelLogDialog
-      v-model:visible="logVisible"
-      :server-id="logServer?.id ?? 0"
-      :server-name="logServer?.name"
-    />
   </div>
 </template>
 
@@ -1071,44 +1156,52 @@ function formatRate(n: number): string {
   gap: 10px;
 }
 
-.server-list {
+.server-card {
+  cursor: pointer;
+}
+
+.server-total {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
   gap: 8px;
-  max-height: 172px;
-  overflow-y: auto;
 }
 
-.server-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--u-border-color);
+.server-total strong {
+  font-size: 30px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
-.server-row:last-child {
-  padding-bottom: 0;
-  border-bottom: none;
-}
-
-.server-row-head,
-.server-row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.server-row-meta {
+.server-total span {
   color: var(--u-text-color-second);
   font-size: var(--u-font-size-main-small);
 }
 
-.kernel-name {
+.server-flags {
+  display: flex;
+  gap: 24px;
+  margin-top: 14px;
+}
+
+.server-flags > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.server-flags span {
+  color: var(--u-text-color-second);
+  font-size: var(--u-font-size-main-small);
+}
+
+.server-flags strong {
   font-size: 16px;
-  font-weight: 650;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.server-flags strong.is-warn {
+  color: var(--u-color-warning);
 }
 
 .kernel-error {
@@ -1117,6 +1210,82 @@ function formatRate(n: number): string {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--u-color-warning);
+  font-size: var(--u-font-size-main-small);
+}
+
+/* ---------- 服务器流量排名 ---------- */
+
+.rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 72px;
+}
+
+.rank-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) 92px 52px;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--u-radius-small);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--u-transition-fast) var(--u-transition-ease-out),
+    border-color var(--u-transition-fast) var(--u-transition-ease-out);
+}
+
+.rank-row:hover {
+  background: var(--u-bg-color-middle);
+}
+
+.rank-row.is-active {
+  border-color: var(--u-color-primary);
+  background: var(--u-bg-color-middle);
+}
+
+.rank-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.rank-name .u-tag {
+  flex: none;
+}
+
+.rank-bar {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--u-bg-color-middle);
+}
+
+.rank-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--u-color-primary);
+  transition: width 380ms var(--u-transition-ease-out);
+}
+
+.rank-value,
+.rank-share {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rank-share {
+  color: var(--u-text-color-second);
   font-size: var(--u-font-size-main-small);
 }
 
@@ -1300,6 +1469,15 @@ function formatRate(n: number): string {
   .sparkline {
     flex: none;
   }
+
+  .rank-row {
+    grid-template-columns: minmax(0, 1fr) 76px 44px;
+    gap: 10px;
+  }
+
+  .rank-bar {
+    display: none;
+  }
 }
 
 /* 嵌入 AI 右侧面板时按容器宽度收窄：视口可能很宽，media query 不反映面板实际宽度 */
@@ -1337,6 +1515,15 @@ function formatRate(n: number): string {
 
   .sparkline {
     flex: none;
+  }
+
+  .rank-row {
+    grid-template-columns: minmax(0, 1fr) 76px 44px;
+    gap: 10px;
+  }
+
+  .rank-bar {
+    display: none;
   }
 }
 </style>

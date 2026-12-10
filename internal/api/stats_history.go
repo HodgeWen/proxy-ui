@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -309,5 +310,115 @@ func (a *API) inboundHealth(q seriesQuery) (inboundHealthResp, error) {
 		}
 		resp.Series = append(resp.Series, item)
 	}
+	return resp, nil
+}
+
+// serverTrafficRow 单台服务器在区间内的流量与当前入站名。
+type serverTrafficRow struct {
+	ServerID uint     `json:"serverId"` // 服务器 ID，0 = 本机
+	Name     string   `json:"name"`     // 服务器名称
+	Local    bool     `json:"local"`    // 是否本机
+	Up       int64    `json:"up"`       // 区间上行合计
+	Down     int64    `json:"down"`     // 区间下行合计
+	Total    int64    `json:"total"`    // 区间上下行合计
+	Inbounds []string `json:"inbounds"` // 该服务器下的入站名（用于趋势联动过滤）
+}
+
+// serverTrafficResp 服务器流量排名响应。
+type serverTrafficResp struct {
+	From  int64              `json:"from"`  // 区间起点
+	To    int64              `json:"to"`    // 区间终点（不含）
+	Total trafficSeriesPoint `json:"total"` // 全部服务器合计
+	Rows  []serverTrafficRow `json:"rows"`  // 按流量降序，含零流量服务器
+}
+
+// HandleStatsServerTraffic GET /api/stats/server-traffic 按服务器聚合区间流量排名。
+func (a *API) HandleStatsServerTraffic(c *gin.Context) {
+	from, to, err := parseRangeQuery(c)
+	if err != nil {
+		Fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	resp, err := a.serverTraffic(from, to)
+	if err != nil {
+		Fail(c, http.StatusInternalServerError, "查询服务器流量失败: "+err.Error())
+		return
+	}
+	OK(c, resp)
+}
+
+// parseRangeQuery 解析 from/to（Unix 秒）；缺省最近 24 小时。
+func parseRangeQuery(c *gin.Context) (int64, int64, error) {
+	to := time.Now().Unix()
+	from := to - int64(defaultSeriesRange.Seconds())
+	var err error
+	if raw := strings.TrimSpace(c.Query("from")); raw != "" {
+		if from, err = strconv.ParseInt(raw, 10, 64); err != nil {
+			return 0, 0, errors.New("from 必须是 Unix 秒")
+		}
+	}
+	if raw := strings.TrimSpace(c.Query("to")); raw != "" {
+		if to, err = strconv.ParseInt(raw, 10, 64); err != nil {
+			return 0, 0, errors.New("to 必须是 Unix 秒")
+		}
+	}
+	if from >= to {
+		return 0, 0, errors.New("from 必须早于 to")
+	}
+	return from, to, nil
+}
+
+// serverTraffic 汇总每台服务器的区间流量：入站分桶按入站归属映射到服务器。
+// 已删除入站的历史流量无法归属，直接忽略；本机与零流量服务器也会返回。
+func (a *API) serverTraffic(from, to int64) (serverTrafficResp, error) {
+	var buckets []db.TrafficBucket
+	if err := a.db.Where("scope = ? AND bucket_start >= ? AND bucket_start < ?", db.TrafficScopeInbound, from, to).
+		Find(&buckets).Error; err != nil {
+		return serverTrafficResp{}, err
+	}
+	var inbounds []db.Inbound
+	if err := a.db.Order("id").Find(&inbounds).Error; err != nil {
+		return serverTrafficResp{}, err
+	}
+	var servers []db.Server
+	if err := a.db.Order("id").Find(&servers).Error; err != nil {
+		return serverTrafficResp{}, err
+	}
+	rows := make([]serverTrafficRow, 0, len(servers)+1)
+	rows = append(rows, serverTrafficRow{ServerID: 0, Name: "本机", Local: true, Inbounds: []string{}})
+	for _, server := range servers {
+		rows = append(rows, serverTrafficRow{ServerID: server.ID, Name: server.Name, Inbounds: []string{}})
+	}
+	index := make(map[uint]int, len(rows))
+	for i := range rows {
+		index[rows[i].ServerID] = i
+	}
+	serverOfInbound := make(map[string]uint, len(inbounds))
+	for _, in := range inbounds {
+		serverOfInbound[in.Name] = in.ServerID
+		if i, ok := index[in.ServerID]; ok {
+			rows[i].Inbounds = append(rows[i].Inbounds, in.Name)
+		}
+	}
+	for _, bucket := range buckets {
+		serverID, known := serverOfInbound[bucket.SeriesKey]
+		if !known {
+			continue
+		}
+		i, ok := index[serverID]
+		if !ok {
+			continue
+		}
+		rows[i].Up += bucket.UploadBytes
+		rows[i].Down += bucket.DownloadBytes
+	}
+	var resp serverTrafficResp
+	for i := range rows {
+		rows[i].Total = rows[i].Up + rows[i].Down
+		resp.Total.Up += rows[i].Up
+		resp.Total.Down += rows[i].Down
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Total > rows[j].Total })
+	resp.From, resp.To, resp.Rows = from, to, rows
 	return resp, nil
 }

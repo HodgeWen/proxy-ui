@@ -172,6 +172,61 @@ func (a *API) HandleInboundCreate(c *gin.Context) {
 	a.applyThenOK(c, view)
 }
 
+// inboundPortCheckResp 远程入站端口预检结果。
+type inboundPortCheckResp struct {
+	Protocol  string `json:"protocol"`  // 协议
+	Port      int    `json:"port"`      // 监听端口
+	Checked   bool   `json:"checked"`   // 是否执行了 TCP 探测（UDP 专有协议无法探测）
+	Reachable bool   `json:"reachable"` // 端口是否可达
+	Message   string `json:"message"`   // 结果说明
+}
+
+// udpOnlyProtocols 纯 UDP 传输协议：无法用 TCP 探测端口连通性。
+var udpOnlyProtocols = map[string]bool{"hysteria2": true, "tuic": true}
+
+// HandleInboundCheckPort POST /api/inbounds/:id/check-port 从主控探测远程入站端口是否可达。
+// 本机入站无需预检；UDP 专有协议返回 checked=false，由前端提示手动确认防火墙。
+func (a *API) HandleInboundCheckPort(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var in db.Inbound
+	if err := a.db.First(&in, id).Error; err != nil {
+		Fail(c, http.StatusNotFound, "入站不存在")
+		return
+	}
+	resp := inboundPortCheckResp{Protocol: in.Protocol, Port: in.ListenPort}
+	if in.ServerID == 0 {
+		resp.Reachable = true
+		resp.Message = "本机入站无需预检"
+		OK(c, resp)
+		return
+	}
+	var server db.Server
+	if err := a.db.First(&server, in.ServerID).Error; err != nil {
+		Fail(c, http.StatusNotFound, "服务器不存在")
+		return
+	}
+	if udpOnlyProtocols[in.Protocol] {
+		resp.Message = "UDP 端口无法自动探测，请确认节点防火墙与云安全组已放行该端口"
+		OK(c, resp)
+		return
+	}
+	resp.Checked = true
+	addr := net.JoinHostPort(server.Host, strconv.Itoa(in.ListenPort))
+	conn, err := net.DialTimeout("tcp", addr, 4*time.Second)
+	if err != nil {
+		resp.Message = fmt.Sprintf("从主控连接 %s 失败，请检查节点防火墙与云安全组是否放行该端口", addr)
+		OK(c, resp)
+		return
+	}
+	_ = conn.Close()
+	resp.Reachable = true
+	resp.Message = "端口可达"
+	OK(c, resp)
+}
+
 // HandleInboundTemplate GET /api/inbounds/template/:protocol 按协议返回默认连接层配置模板
 // （VLESS 含预生成的 Reality 密钥材料、Shadowsocks 含随机 PSK）。新建弹框的默认值以此端点
 // 为单一来源，前端不再自带一份默认配置。

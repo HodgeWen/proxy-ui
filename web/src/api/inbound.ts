@@ -95,3 +95,18 @@ export function setInboundEnabled(id: number, enabled: boolean): Promise<Inbound
 export function deleteInbound(id: number): Promise<void> {
   return request<void>(`/api/inbounds/${id}`, { method: 'DELETE' })
 }
+
+/** 远程入站端口预检结果 */
+export interface InboundPortCheck {
+  protocol: string
+  port: number
+  /** 是否执行了 TCP 探测（UDP 专有协议无法探测） */
+  checked: boolean
+  reachable: boolean
+  message: string
+}
+
+/** 从主控探测远程入站端口是否可达；失败由调用方决定是否提示 */
+export function checkInboundPort(id: number): Promise<InboundPortCheck> {
+  return request<InboundPortCheck>(`/api/inbounds/${id}/check-port`, { method: 'POST', body: {}, silent: true })
+}

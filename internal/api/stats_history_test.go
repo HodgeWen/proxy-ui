@@ -64,6 +64,55 @@ func TestTrafficSeriesAggregatesWithTimezone(t *testing.T) {
 	}
 }
 
+// TestServerTrafficRanking 服务器流量按入站归属聚合：本机与远程分开统计、按总量降序，
+// 已删除入站（无归属）的历史流量被忽略。
+func TestServerTrafficRanking(t *testing.T) {
+	a := newInboundTestAPI(t)
+	server := db.Server{Name: "hk", Host: "43.154.3.205", AgentPort: 2096, Secret: "k"}
+	if err := a.db.Create(&server).Error; err != nil {
+		t.Fatal(err)
+	}
+	local, err := a.createInbound(inboundReq{Name: "local-in", Protocol: singbox.ProtoVLESS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := a.createInbound(inboundReq{Name: "remote-in", Protocol: singbox.ProtoVLESS, ServerID: &server.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC).Unix()
+	for _, row := range []db.TrafficBucket{
+		{Scope: db.TrafficScopeInbound, SeriesKey: local.Name, BucketStart: start, UploadBytes: 60, DownloadBytes: 40},
+		{Scope: db.TrafficScopeInbound, SeriesKey: remote.Name, BucketStart: start, UploadBytes: 20, DownloadBytes: 30},
+		{Scope: db.TrafficScopeInbound, SeriesKey: "deleted-in", BucketStart: start, UploadBytes: 999, DownloadBytes: 999},
+		// 非入站维度不参与服务器排名
+		{Scope: db.TrafficScopeTotal, SeriesKey: "", BucketStart: start, UploadBytes: 999, DownloadBytes: 999},
+	} {
+		if err := a.db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp, err := a.serverTraffic(start, start+3600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Rows) != 2 {
+		t.Fatalf("应返回本机与一台远程服务器, got %+v", resp.Rows)
+	}
+	if resp.Rows[0].ServerID != 0 || resp.Rows[0].Total != 100 || resp.Rows[0].Up != 60 {
+		t.Errorf("本机排名行不符: %+v", resp.Rows[0])
+	}
+	if resp.Rows[1].ServerID != server.ID || resp.Rows[1].Total != 50 || resp.Rows[1].Name != "hk" {
+		t.Errorf("远程排名行不符: %+v", resp.Rows[1])
+	}
+	if len(resp.Rows[1].Inbounds) != 1 || resp.Rows[1].Inbounds[0] != remote.Name {
+		t.Errorf("远程入站名列表不符: %+v", resp.Rows[1].Inbounds)
+	}
+	if resp.Total.Up != 80 || resp.Total.Down != 70 {
+		t.Errorf("总量应忽略已删除入站与非入站维度: %+v", resp.Total)
+	}
+}
+
 // TestInboundHealthSummary 入站健康度按小时聚合连接/错误，返回错误率与最近错误时间，
 // 当前所有入站都出现在汇总里（零错误也返回）。
 func TestInboundHealthSummary(t *testing.T) {

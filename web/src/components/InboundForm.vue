@@ -4,7 +4,7 @@
 <script setup lang="ts">
 import type { Certificate } from '../api/cert'
 import { listAllCerts } from '../api/cert'
-import { createInbound, fetchInboundTemplate, updateInbound } from '../api/inbound'
+import { checkInboundPort, createInbound, fetchInboundTemplate, updateInbound } from '../api/inbound'
 import type { Inbound, InboundPayload, ListenAddress } from '../api/inbound'
 import { listServers } from '../api/server'
 import type { ServerInfo } from '../api/server'
@@ -311,11 +311,27 @@ async function handleSave(): Promise<void> {
       listenPort: typeof listenPort === 'number' && listenPort ? listenPort : undefined,
       config,
     }
+    const isEdit = editing.value !== null
     const saved = editing.value ? await updateInbound(editing.value.id, payload) : await createInbound(payload)
     visible.value = false
     // 保存前后端口径一致的弱配置警示：保存时明确提示但不阻断
     if (saved.warnings?.length) message.warn(saved.warnings.join('；'))
     else message.success(editing.value ? '入站已更新' : `入站已创建，监听 ${saved.listenPort} 端口`)
+    // 远程入站保存后从主控探测端口：TCP 不通通常是节点防火墙/云安全组未放行，直接提示省去排障
+    if (saved.serverId) {
+      void checkInboundPort(saved.id)
+        .then((check) => {
+          if (check.checked) {
+            if (!check.reachable) message.warn(check.message)
+          } else if (!isEdit) {
+            // UDP 专有协议无法探测，新建时提示手动确认防火墙
+            message.info(check.message)
+          }
+        })
+        .catch(() => {
+          // 预检失败不打断保存流程
+        })
+    }
     emit('saved', saved)
   } catch {
     // 错误已由请求封装统一提示

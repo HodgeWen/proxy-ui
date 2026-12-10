@@ -91,6 +91,26 @@ export interface InboundHealthResp {
   series: InboundHealthSeries[]
 }
 
+/** 单台服务器在区间内的流量 */
+export interface ServerTrafficRow {
+  serverId: number
+  name: string
+  local: boolean
+  up: number
+  down: number
+  total: number
+  /** 该服务器下的入站名（用于入站趋势联动过滤） */
+  inbounds: string[]
+}
+
+/** 服务器流量排名响应 */
+export interface ServerTrafficResp {
+  from: number
+  to: number
+  total: TrafficSeriesPoint
+  rows: ServerTrafficRow[]
+}
+
 /** 分时查询参数 */
 export interface SeriesQuery {
   scope?: 'total' | 'inbound'
@@ -133,4 +153,10 @@ export function fetchTrafficSeries(query: SeriesQuery): Promise<TrafficSeriesRes
 /** 查询入站连接健康度（连接错误率，不是网络层丢包率） */
 export function fetchInboundHealth(query: SeriesQuery): Promise<InboundHealthResp> {
   return request<InboundHealthResp>(`/api/stats/inbound-health?${seriesParams(query)}`, { silent: true })
+}
+
+/** 查询服务器流量排名 */
+export function fetchServerTraffic(query: { from: number; to: number }): Promise<ServerTrafficResp> {
+  const params = new URLSearchParams({ from: String(query.from), to: String(query.to) })
+  return request<ServerTrafficResp>(`/api/stats/server-traffic?${params.toString()}`, { silent: true })
 }

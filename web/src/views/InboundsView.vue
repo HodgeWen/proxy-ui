@@ -53,8 +53,18 @@ let reqSeq = 0
 
 const serverFilterOptions = computed(() => [
   { label: '全部服务器', value: -1 },
-  ...servers.value.map((server) => ({ label: server.name, value: server.id })),
+  ...servers.value.map((server) => ({
+    label: `${server.name}${server.online ? '' : '（离线）'}`,
+    value: server.id,
+  })),
 ])
+
+const serverById = computed(() => new Map(servers.value.map((server) => [server.id, server])))
+
+/** 入站所属节点是否在线；本机恒在线 */
+function serverOnline(serverId: number): boolean {
+  return serverId === 0 || (serverById.value.get(serverId)?.online ?? false)
+}
 
 const inboundForm = useTemplateRef<InstanceType<typeof InboundForm>>('inboundForm')
 
@@ -173,8 +183,8 @@ onMounted(async () => {
         />
       </template>
       <template #column:server="{ rowData }">
-        <u-tag :type="rowData.serverId ? 'success' : 'info'">
-          {{ rowData.serverName || '本机' }}
+        <u-tag :type="rowData.serverId ? (serverOnline(rowData.serverId) ? 'success' : 'danger') : 'info'">
+          {{ rowData.serverName || '本机' }}{{ rowData.serverId && !serverOnline(rowData.serverId) ? ' · 离线' : '' }}
         </u-tag>
       </template>
       <template #column:protocol="{ rowData }">
