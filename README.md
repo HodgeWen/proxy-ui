@@ -28,9 +28,9 @@
 
 ![主题展示](docs/screenshots/themes-gallery.png)
 
-### AI 工作台
+### 代理管家
 
-![AI 工作台](docs/screenshots/ai-workspace.png)
+![代理管家](docs/screenshots/ai-workspace.png)
 
 ## 快速开始
 

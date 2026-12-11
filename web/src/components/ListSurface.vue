@@ -64,7 +64,7 @@ defineProps<{
   gap: 12px;
   min-height: 48px;
   padding: 6px 16px;
-  border-bottom: 1px solid rgba(var(--u-border-color-rgb), 0.5);
+  border-bottom: 1px solid var(--u-border-color);
 }
 
 .list-surface__meta {
@@ -96,7 +96,7 @@ defineProps<{
   align-items: center;
   justify-content: flex-end;
   padding: 10px 16px;
-  border-top: 1px solid rgba(var(--u-border-color-rgb), 0.5);
+  border-top: 1px solid var(--u-border-color);
 }
 
 /* 库的 v-loading 只给了宽高没有定位偏移，默认会排在表格下方；这里拉回表面内。
@@ -111,22 +111,16 @@ defineProps<{
 
 /* ---------- 表格即表面 ---------- */
 
-/* 去掉 UTable 自带外框、圆角与底色；内部仅保留极淡的横向分隔 */
+/* 去掉 UTable 自带外框、圆角与底色，其余边框与交互色沿用上游主题 token */
 .list-surface__body :deep(.u-table) {
-  --u-table-border-color: rgba(var(--u-border-color-rgb), 0.45);
-  --u-table-stripe-bg: transparent;
-  --u-table-header-bg: transparent;
-  --u-table-hover-bg: rgba(var(--u-color-primary-rgb), 0.055);
-  --u-table-fixed-hover-bg: color-mix(in srgb, var(--u-color-primary) 5.5%, var(--u-bg-color-top));
   border: 0;
   border-radius: 0;
   background-color: transparent;
 }
 
-/* 表头：小一号、去粗、极淡叠色，让内容行成为主角 */
+/* 表头：小一号、弱化字色，底色沿用上游默认 */
 .list-surface__body :deep(.u-table__head .u-table__cell) {
   padding: 10px 16px;
-  background-color: rgba(var(--u-text-color-title-rgb), 0.025);
   color: var(--u-text-color-second);
   font-size: var(--u-font-size-main-small);
   font-weight: 600;
@@ -149,33 +143,25 @@ defineProps<{
   background-color: transparent;
 }
 
-/* 行 hover：主色低透明度，13 套明暗主题都成立 */
-.list-surface__body :deep(.u-table__row:hover > .u-table__cell) {
-  background-color: var(--u-table-hover-bg);
-}
-
 /* 操作 / 按钮列通常较窄：收紧左右内距并禁止按钮换行（长动作由 UActionGroup 收进「更多」） */
 .list-surface__body :deep(.u-table__body .u-table__cell:has(.u-button)) {
   padding-inline: 8px;
   white-space: nowrap;
 }
 
-/* 固定列必须自带不透明表面色：否则横向滚动时下方单元格会直接透视。
-   叠色一律预混进 background-color，不用 background-image 叠层——库给单元格的过渡只作用于
-   background-color，走 background-image 会让固定列的高亮瞬间切换，与普通列的淡入不同步 */
-.list-surface__body :deep(.u-table__cell.is-fixed-left),
-.list-surface__body :deep(.u-table__cell.is-fixed-right) {
+/* 固定列自带表面底色，避免横向滚动时下方单元格透视 */
+.list-surface__body :deep(.u-table__body .u-table__cell.is-fixed-left),
+.list-surface__body :deep(.u-table__body .u-table__cell.is-fixed-right) {
   background-color: var(--u-bg-color-top);
 }
 
 .list-surface__body :deep(.u-table__head .u-table__cell.is-fixed-left),
 .list-surface__body :deep(.u-table__head .u-table__cell.is-fixed-right) {
   padding-inline: 8px;
-  background-color: color-mix(in srgb, var(--u-text-color-title) 2.5%, var(--u-bg-color-top));
 }
 
-.list-surface__body :deep(.u-table__row:hover > .u-table__cell.is-fixed-left),
-.list-surface__body :deep(.u-table__row:hover > .u-table__cell.is-fixed-right) {
-  background-color: var(--u-table-fixed-hover-bg);
+/* 行 hover：沿用上游悬停底色（放在固定列规则之后以同时覆盖固定列） */
+.list-surface__body :deep(.u-table__row:hover > .u-table__cell) {
+  background-color: var(--u-bg-color-hover);
 }
 </style>

@@ -726,7 +726,7 @@ onMounted(loadDNS)
   gap: 16px 24px;
   margin-top: 18px;
   padding-top: 18px;
-  border-top: 1px solid rgba(var(--u-border-color-rgb), 0.5);
+  border-top: 1px solid var(--u-border-color);
 }
 
 .base-item {
@@ -745,7 +745,7 @@ onMounted(loadDNS)
 .preset-section {
   margin-top: 18px;
   padding-top: 18px;
-  border-top: 1px solid rgba(var(--u-border-color-rgb), 0.5);
+  border-top: 1px solid var(--u-border-color);
 }
 
 .preset-head {
@@ -773,7 +773,7 @@ onMounted(loadDNS)
   align-items: flex-start;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid rgba(var(--u-border-color-rgb), 0.7);
+  border: 1px solid var(--u-border-color);
   border-radius: var(--u-radius-default);
   background: transparent;
   text-align: left;

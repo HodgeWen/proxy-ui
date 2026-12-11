@@ -1,6 +1,6 @@
-<!-- AI 原生模式全屏工作台：承载 UAiChat，transport 元数据与工具来自后端（api-key 只存服务端，
+<!-- 代理管家全屏视图：承载 UAiChat，transport 元数据与工具来自后端（api-key 只存服务端，
      对话经面板代理流式转发），供应商/模型与推理等级选择由组件原生选择器承担；
-     无可用供应商时给出回经典设置页的引导；模式切换由 AppLayout 控制，工作台只首次进入时挂载 -->
+     无可用供应商时给出回经典设置页的引导；模式切换由 AppLayout 控制，首次进入时挂载 -->
 <script setup lang="ts">
 import type { ChatTool, OpenAITransport } from '@veltra/ai'
 import { UButton, message, vLoading } from '@veltra/desktop'
@@ -29,8 +29,16 @@ const tools = shallowRef<ChatTool[]>([])
 /** 按需加载的对话组件本体（进入工作台时才拉取 @veltra/ai chunk） */
 const chatComponent = shallowRef<Component | null>(null)
 
+/** 空闲时在对话框上方轮播的快捷引导，点击即发送 */
+const welcomePrompts = [
+  '帮我体检当前全部配置，排查潜在隐患',
+  '查看当前入站、服务器状态与实时流量',
+  '帮我新建一个 VLESS Reality 入站并分配给订阅用户',
+  '查看并优化当前的路由分流规则和 DNS 预设',
+]
+
 const systemPrompt = [
-  '你是 proxy-ui（内置 sing-box 内核的代理面板）的 AI 助手，帮助用户查询、诊断与配置面板的全部功能。',
+  '你是 proxy-ui（内置 sing-box 内核的代理面板）的「代理管家」，帮助用户查询、诊断与配置面板的全部功能。',
   '可用面板工具覆盖：',
   '- 入站管理（含七大协议默认模板 get_inbound_template、监听端口、TLS/Reality/ECH、WS/HTTPUpgrade 与 Cloudflare CDN 中转覆盖）；',
   '- TLS 证书（一键自签、PEM 托管录入如 Cloudflare Origin CA、服务器路径引用与增删改查）；',
@@ -112,16 +120,13 @@ function retry(): void {
 </script>
 
 <template>
-  <section class="ai-workspace" aria-label="AI 工作台">
+  <section class="ai-workspace" aria-label="代理管家">
     <header class="ai-workspace-head">
       <div class="ai-workspace-heading">
         <span class="ai-workspace-mark" aria-hidden="true">
           <AiChat />
         </span>
-        <div class="ai-workspace-copy">
-          <h1 class="ai-workspace-title">AI 工作台</h1>
-          <p class="ai-workspace-subtitle">以对话查看与修改面板配置</p>
-        </div>
+        <h1 class="ai-workspace-title">代理管家</h1>
       </div>
     </header>
 
@@ -157,6 +162,8 @@ function retry(): void {
         :models="transport.models"
         v-model:model="model"
         :system-prompt="systemPrompt"
+        :welcome="welcomePrompts"
+        placeholder="以对话查看、诊断或修改面板配置，Enter 发送，Shift + Enter 换行"
         :max-tool-rounds="20"
         style="height: 100%"
       />
@@ -187,8 +194,8 @@ function retry(): void {
   flex-wrap: wrap;
   gap: 12px 24px;
   flex-shrink: 0;
-  padding: 12px clamp(18px, 3vw, 44px);
-  border-bottom: 1px solid rgba(var(--u-border-color-rgb), 0.5);
+  padding: 10px clamp(18px, 3vw, 44px);
+  border-bottom: 1px solid var(--u-border-color);
   background-color: rgba(var(--u-bg-color-top-rgb), 0.68);
   box-shadow: 0 18px 44px -36px rgba(var(--u-text-color-title-rgb), 0.55);
   -webkit-backdrop-filter: var(--u-bg-filter);
@@ -198,7 +205,7 @@ function retry(): void {
 .ai-workspace-heading {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -206,33 +213,26 @@ function retry(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   color: var(--u-color-primary);
   background: rgba(var(--u-color-primary-rgb), 0.1);
-  border-radius: 12px;
+  border-radius: 10px;
 }
 
 .ai-workspace-mark svg {
-  width: 19px;
-  height: 19px;
+  width: 17px;
+  height: 17px;
 }
 
 .ai-workspace-title {
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: var(--u-font-weight-title, 680);
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--u-text-color-title);
-}
-
-.ai-workspace-subtitle {
-  margin: 2px 0 0;
-  font-size: var(--u-font-size-assist-default);
-  line-height: 1.4;
-  color: var(--u-text-color-second);
 }
 
 .ai-workspace-body {

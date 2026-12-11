@@ -28,9 +28,9 @@
 
 ![Theme gallery](docs/screenshots/themes-gallery.png)
 
-### AI workspace
+### Proxy Butler
 
-![AI workspace](docs/screenshots/ai-workspace.png)
+![Proxy Butler](docs/screenshots/ai-workspace.png)
 
 ## Quick start
 

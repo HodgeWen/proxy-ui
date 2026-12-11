@@ -42,7 +42,7 @@ function readChartPalette(): ChartPalette {
   const warning = readColor(styles, '--u-color-warning', '--u-color-warning-rgb', '#d97706', '217, 119, 6')
   const danger = readColor(styles, '--u-color-danger', '--u-color-danger-rgb', '#dc2626', '220, 38, 38')
   const info = readColor(styles, '--u-color-info', '--u-color-info-rgb', '#0ea5e9', '14, 165, 233')
-  const borderRgb = readVar(styles, '--u-border-color-rgb', '120, 130, 150')
+  const border = readVar(styles, '--u-border-color', '#e4e4e7')
   const text = readVar(styles, '--u-text-color-main', '#334155')
   const second = readVar(styles, '--u-text-color-second', '#64748b')
   const title = readVar(styles, '--u-text-color-title', '#0f172a')
@@ -51,8 +51,8 @@ function readChartPalette(): ChartPalette {
     text,
     second,
     title,
-    grid: `rgba(${borderRgb}, 0.45)`,
-    border: `rgba(${borderRgb}, 0.7)`,
+    grid: border,
+    border,
     surface,
     tooltipBg: readVar(styles, '--u-bg-color-top', surface),
     tooltipText: text,

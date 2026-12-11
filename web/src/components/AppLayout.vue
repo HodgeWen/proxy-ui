@@ -145,7 +145,7 @@ function exitAiMode(): void {
   localStorage.setItem(AI_MODE_STORAGE_KEY, '0')
 }
 
-/** 右下角浮动按钮：经典布局 ⇄ AI 工作台双向切换 */
+/** 右下角浮动按钮：经典布局 ⇄ 代理管家双向切换 */
 function toggleAiMode(): void {
   if (aiMode.value) exitAiMode()
   else enterAiMode()
@@ -249,14 +249,14 @@ async function handleLogout(): Promise<void> {
       </button>
     </nav>
 
-    <!-- AI 独立浮动按钮：不占导航坞，经典布局与 AI 工作台之间双向切换；AI 模式下 Dock 隐藏，它仍然常显 -->
+    <!-- 代理管家独立浮动按钮：不占导航坞，经典布局与代理管家之间双向切换；进入代理管家时 Dock 隐藏，它仍然常显 -->
     <button
       class="app-ai-fab"
       :class="{ 'is-active': aiMode }"
       type="button"
       data-nav-variant="light"
-      :title="aiMode ? '切换经典模式' : 'AI 模式'"
-      :aria-label="aiMode ? '切换经典模式' : '进入 AI 工作台'"
+      :title="aiMode ? '切换经典模式' : '代理管家'"
+      :aria-label="aiMode ? '切换经典模式' : '进入代理管家'"
       :aria-pressed="aiMode"
       @click="toggleAiMode"
     >
@@ -360,29 +360,33 @@ async function handleLogout(): Promise<void> {
   --head-heading-gap-stuck: 10px;
   --head-index-size: 12px;
   --head-index-pad: 6px;
-  --app-head-filter: blur(calc(30px * var(--head-progress))) saturate(calc(1 + var(--head-progress)));
-  --app-head-surface: rgba(var(--u-bg-color-top-rgb), calc(0.68 * var(--head-progress)));
-  --app-head-overlay:
-    radial-gradient(85% 180% at 100% 0%, rgba(var(--u-color-primary-rgb), calc(0.1 * var(--head-progress))), transparent 58%),
-    linear-gradient(112deg, rgba(var(--u-color-primary-rgb), calc(0.08 * var(--head-progress))), transparent 50%);
-  --app-head-hairline: rgba(var(--u-border-color-rgb), calc(0.5 * var(--head-progress)));
-  --app-head-shadow:
-    inset 0 1px 0 rgba(var(--u-text-color-white-rgb), calc(0.24 * var(--head-progress))),
-    0 1px 0 rgba(var(--u-color-primary-rgb), calc(0.08 * var(--head-progress))),
-    0 20px 48px -34px rgba(var(--u-text-color-title-rgb), calc(0.55 * var(--head-progress)));
 
   position: sticky;
   top: 0;
   z-index: 20;
   padding: calc(var(--head-pad-top) + (var(--head-pad-stuck) - var(--head-pad-top)) * var(--head-progress)) 0
     calc(var(--head-pad-bottom) + (var(--head-pad-stuck) - var(--head-pad-bottom)) * var(--head-progress));
-  background-color: var(--app-head-surface);
-  background-image: var(--app-head-overlay);
+  background-color: rgba(var(--u-bg-color-top-rgb), calc(0.68 * var(--head-progress)));
+  background-image:
+    radial-gradient(85% 180% at 100% 0%, rgba(var(--u-color-primary-rgb), calc(0.1 * var(--head-progress))), transparent 58%),
+    linear-gradient(112deg, rgba(var(--u-color-primary-rgb), calc(0.08 * var(--head-progress))), transparent 50%);
   background-repeat: no-repeat;
-  border-bottom: 1px solid var(--app-head-hairline);
-  box-shadow: var(--app-head-shadow);
-  -webkit-backdrop-filter: var(--app-head-filter);
-  backdrop-filter: var(--app-head-filter);
+  box-shadow:
+    inset 0 1px 0 rgba(var(--u-text-color-white-rgb), calc(0.24 * var(--head-progress))),
+    0 1px 0 rgba(var(--u-color-primary-rgb), calc(0.08 * var(--head-progress))),
+    0 20px 48px -34px rgba(var(--u-text-color-title-rgb), calc(0.55 * var(--head-progress)));
+  -webkit-backdrop-filter: blur(calc(30px * var(--head-progress))) saturate(calc(1 + var(--head-progress)));
+  backdrop-filter: blur(calc(30px * var(--head-progress))) saturate(calc(1 + var(--head-progress)));
+}
+
+.app-page-head::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background-color: var(--u-border-color);
+  opacity: var(--head-progress);
+  pointer-events: none;
 }
 
 /* 页头内容对齐层：与 .app-inner 共用 1560px 最大宽度和左右 clamp 内距 */
@@ -576,7 +580,7 @@ async function handleLogout(): Promise<void> {
   height: 16px;
 }
 
-/* ---------- AI 浮动按钮：独立于导航坞，经典布局 ⇄ AI 工作台 ---------- */
+/* ---------- AI 浮动按钮：独立于导航坞，经典布局 ⇄ 代理管家 ---------- */
 
 .app-ai-fab {
   position: fixed;

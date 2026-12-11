@@ -8,26 +8,26 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@cat-kit/core": "^1.2.1",
-    "@cat-kit/fe": "^1.2.1",
+    "@cat-kit/core": "^1.2.2",
+    "@cat-kit/fe": "^1.2.2",
     "@veltra/ai": "^2.8.4",
-    "@veltra/compositions": "^2.8.0",
-    "@veltra/desktop": "^2.8.0",
-    "@veltra/directives": "^2.8.0",
+    "@veltra/compositions": "^2.8.1",
+    "@veltra/desktop": "^2.8.1",
+    "@veltra/directives": "^2.8.1",
     "@veltra/icons": "^1.5.4",
-    "@veltra/styles": "^2.8.0",
-    "@veltra/utils": "^2.8.0",
+    "@veltra/styles": "^2.8.1",
+    "@veltra/utils": "^2.8.1",
     "chart.js": "^4.6.3",
     "etiket": "^1.1.0",
     "pinia": "^4.1.0",
     "vue": "^3.5.47",
-    "vue-router": "^5.6.1"
+    "vue-router": "^5.7.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.11",
-    "sass-embedded": "^1.108.2",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "sass-embedded": "^1.109.0",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vue-tsc": "^3.4.1"
   }
 }

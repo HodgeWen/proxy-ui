@@ -383,7 +383,7 @@ const titleId = useId()
   max-width: 440px;
   justify-self: end;
   padding: clamp(26px, 3.2vw, 36px);
-  border: 1px solid rgba(var(--u-border-color-rgb), 0.65);
+  border: 1px solid var(--u-border-color);
   border-radius: 22px;
   background-color: rgba(var(--u-bg-color-top-rgb), 0.72);
   background-image:
