@@ -7,13 +7,13 @@
       "dependencies": {
         "@cat-kit/core": "^1.2.1",
         "@cat-kit/fe": "^1.2.1",
-        "@veltra/ai": "^2.8.3",
-        "@veltra/compositions": "^2.7.2",
-        "@veltra/desktop": "^2.7.2",
-        "@veltra/directives": "^2.7.2",
-        "@veltra/icons": "^1.5.3",
-        "@veltra/styles": "^2.7.2",
-        "@veltra/utils": "^2.7.2",
+        "@veltra/ai": "^2.8.4",
+        "@veltra/compositions": "^2.8.0",
+        "@veltra/desktop": "^2.8.0",
+        "@veltra/directives": "^2.8.0",
+        "@veltra/icons": "^1.5.4",
+        "@veltra/styles": "^2.8.0",
+        "@veltra/utils": "^2.8.0",
         "chart.js": "^4.6.3",
         "etiket": "^1.1.0",
         "pinia": "^4.1.0",
@@ -182,19 +182,19 @@
 
     "@types/trusted-types": ["@types/trusted-types@2.0.7", "", {}, "sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw=="],
 
-    "@veltra/ai": ["@veltra/ai@2.8.3", "", { "dependencies": { "markstream-vue": "^2.0.33" }, "peerDependencies": { "@cat-kit/core": ">=1.2.1", "@veltra/compositions": "^2.0.0", "@veltra/desktop": "^2.0.0", "@veltra/icons": "^1.5.0", "@veltra/styles": "^2.0.0", "@veltra/utils": "^2.0.0", "vue": ">=3.5.44" } }, "sha512-qKvttpQxeZmtweVSUM6sYRNQZUV6kqVVJ2Fmp722Fc0idheD0vrdSuJ47b2fNEFnlp697NlbJrFtCSgAM/D/cQ=="],
+    "@veltra/ai": ["@veltra/ai@2.8.4", "", { "dependencies": { "markstream-vue": "^2.0.33" }, "peerDependencies": { "@cat-kit/core": ">=1.2.1", "@veltra/compositions": "^2.0.0", "@veltra/desktop": "^2.0.0", "@veltra/icons": "^1.5.0", "@veltra/styles": "^2.0.0", "@veltra/utils": "^2.0.0", "vue": ">=3.5.44" } }, "sha512-5ZXj88fbLRbUSkDw3mmh2dMFbSbIWSq9UG18U8SAAi17DbF04bRYyKUjQpLMZK8AOFCcPPquzlnSfkRegJhhSg=="],
 
-    "@veltra/compositions": ["@veltra/compositions@2.7.2", "", { "dependencies": { "@floating-ui/dom": "^1.8.0", "@formkit/drag-and-drop": "^0.9.0" }, "peerDependencies": { "@cat-kit/core": ">=1.2.1", "@cat-kit/fe": ">=1.2.1", "@veltra/utils": "^2.0.0", "vue": ">=3.5.44" } }, "sha512-EDIAacGrAQYUQDVyD5tz96UwS7BYo/cVJwbkQ38QCBjxaWj33Kv4ZHu8cGRWUF64J0ao3jXFU4lV0/H8EI7GNg=="],
+    "@veltra/compositions": ["@veltra/compositions@2.8.0", "", { "dependencies": { "@floating-ui/dom": "^1.8.0", "@formkit/drag-and-drop": "^0.9.0" }, "peerDependencies": { "@cat-kit/core": ">=1.2.1", "@cat-kit/fe": ">=1.2.1", "@veltra/utils": "^2.0.0", "vue": ">=3.5.44" } }, "sha512-0VXm8l70XB83xPRlKgVEXZzUrok6nu+g9ex6DiXXMAr4ltQLRWPytZj8V154jHHLuZnmhNOSE7gEwfCIasmPfQ=="],
 
-    "@veltra/desktop": ["@veltra/desktop@2.7.2", "", { "dependencies": { "@lexical/history": "^0.53.0", "@lexical/html": "^0.53.0", "@lexical/link": "^0.53.0", "@lexical/list": "^0.53.0", "@lexical/rich-text": "^0.53.0", "@lexical/selection": "^0.53.0", "@lexical/utils": "^0.53.0", "docx-preview": "^0.4.1", "lexical": "^0.53.0", "pdfjs-dist": "6.5.438" }, "peerDependencies": { "@cat-kit/core": ">=1.2.1", "@cat-kit/fe": ">=1.2.1", "@veltra/compositions": "^2.0.0", "@veltra/directives": "^2.0.0", "@veltra/icons": "^1.5.0", "@veltra/styles": "^2.0.0", "@veltra/utils": "^2.0.0", "infinitable": "^0.4.0", "vue": ">=3.5.44" }, "optionalPeers": ["infinitable"] }, "sha512-UUbbxWGykvFnRAEalMhOnj7xGYZgYMM3uglVse0DaQm3Yuh2nTQVXQbt/6R4tbwycqvnNXhGCvsY+WXaEKrjRQ=="],
+    "@veltra/desktop": ["@veltra/desktop@2.8.0", "", { "dependencies": { "@lexical/history": "^0.53.0", "@lexical/html": "^0.53.0", "@lexical/link": "^0.53.0", "@lexical/list": "^0.53.0", "@lexical/rich-text": "^0.53.0", "@lexical/selection": "^0.53.0", "@lexical/utils": "^0.53.0", "docx-preview": "^0.4.1", "lexical": "^0.53.0", "pdfjs-dist": "6.5.438" }, "peerDependencies": { "@cat-kit/core": ">=1.2.1", "@cat-kit/fe": ">=1.2.1", "@veltra/compositions": "^2.0.0", "@veltra/directives": "^2.0.0", "@veltra/icons": "^1.5.0", "@veltra/styles": "^2.0.0", "@veltra/utils": "^2.0.0", "infinitable": "^0.4.0", "vue": ">=3.5.44" }, "optionalPeers": ["infinitable"] }, "sha512-/lavfO7BfFjFgkBadLdHnWqHjgwBWqe7FFqVvlBBNfqZradW+rzmzVR2Kvbb1GWriZtLTyG0vWtROObxJNVodQ=="],
 
-    "@veltra/directives": ["@veltra/directives@2.7.2", "", { "peerDependencies": { "@veltra/styles": "^2.0.0", "@veltra/utils": "^2.0.0", "vue": ">=3.5.44" } }, "sha512-Bshke6JJlW3O1rZgtoC/Ztvn89BsNb2YYFcnBvgpBqrU6QfvDBgpYK4n1pj9zjlpGw0OZFh2zuDMODL6kNdKAg=="],
+    "@veltra/directives": ["@veltra/directives@2.8.0", "", { "peerDependencies": { "@veltra/styles": "^2.0.0", "@veltra/utils": "^2.0.0", "vue": ">=3.5.44" } }, "sha512-UTaT6atcyfGHXko39BOvCfu8wOJpuf+KzAOtMMW7elz4RYe4wSSSyHPRMCGTl6JJ9pWuXc9GnDxOZoHGs+jchg=="],
 
-    "@veltra/icons": ["@veltra/icons@1.5.3", "", { "peerDependencies": { "vue": ">=3.5.44" } }, "sha512-PTU6Q96lyGHnxoxlyBS74ebrAHstz5kHbPHBAsz1EPb+QYlG1O/nGNd2Ot/Ii2QpLT+brGnHRJNepZ/SRSgcNA=="],
+    "@veltra/icons": ["@veltra/icons@1.5.4", "", { "peerDependencies": { "vue": ">=3.5.44" } }, "sha512-HOesopuXNdDO0/WbJihEp3ZUIbvPybYsLAf5AfLQ3KQF0wVKenkuoDv5WL2cGHUD4/OH6u1RrYRdAnXfxiDKbg=="],
 
-    "@veltra/styles": ["@veltra/styles@2.7.2", "", { "peerDependencies": { "@cat-kit/core": ">=1.2.1", "@veltra/compositions": "^2.0.0", "@veltra/utils": "^2.0.0", "vue": ">=3.5.44" } }, "sha512-FCGmVJBt1bzfNnmu0vMmN5GdUyliwBGLB7PRHi8Kl9TsS1hpd/XMvOd0aBezLZ3RXVzvHSFqiT140kfEn17MKQ=="],
+    "@veltra/styles": ["@veltra/styles@2.8.0", "", { "peerDependencies": { "@cat-kit/core": ">=1.2.1", "@veltra/compositions": "^2.0.0", "@veltra/utils": "^2.0.0", "vue": ">=3.5.44" } }, "sha512-dA+0tMR7e3v+mAX9xFTpjeWplBewTfD8snkGbh5/QSdjZ2H6/XEDmiXgHAnpdWkiKfGbyekV2oEbTuqPixuJOA=="],
 
-    "@veltra/utils": ["@veltra/utils@2.7.2", "", { "peerDependencies": { "@cat-kit/core": ">=1.2.1", "vue": ">=3.5.44" } }, "sha512-h86sXex/UYJgccC8ukQ/clqDNYEcMwa/dRdGArm3URU+r8erUhmR2E1dnVrdyuUR/r38l8VzHW9ibshTM3aKTg=="],
+    "@veltra/utils": ["@veltra/utils@2.8.0", "", { "peerDependencies": { "@cat-kit/core": ">=1.2.1", "vue": ">=3.5.44" } }, "sha512-DMWydk6MwthAbthU4o8Vmdlw/DzoAEK+1IfWprAoLpo3GUpsgrbKR5PZP7hemzpYQVisuPMjKw8zy+AQPSLWjw=="],
 
     "@vitejs/plugin-vue": ["@vitejs/plugin-vue@6.0.11", "", { "dependencies": { "@rolldown/pluginutils": "^1.0.1" }, "peerDependencies": { "vite": "^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0", "vue": "^3.2.25 || ^3.6.0-rc.15" } }, "sha512-m48lskIUJGlB6qUiYhDMI8nd2ngeidz2U4nKTjqI13cFMu5rH8JeEILPkDtK9Fk/TjBA2pkj8AlbenqDaKu+ww=="],
 

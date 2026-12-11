@@ -231,8 +231,9 @@ const titleId = useId()
 .auth-shell__tagline {
   margin: 34px 0 0;
   color: var(--u-text-color-title);
+  font-family: var(--u-font-family-display, var(--u-font-family));
   font-size: clamp(30px, 3.4vw, 46px);
-  font-weight: 650;
+  font-weight: var(--u-font-weight-title, 650);
   letter-spacing: -0.035em;
   line-height: 1.16;
 }
@@ -417,7 +418,7 @@ const titleId = useId()
   margin: 0;
   color: var(--u-text-color-title);
   font-size: clamp(21px, 2vw, 24px);
-  font-weight: 650;
+  font-weight: var(--u-font-weight-title, 650);
   letter-spacing: -0.02em;
   line-height: 1.3;
 }

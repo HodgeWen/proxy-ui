@@ -1,4 +1,4 @@
-<!-- 主题气泡面板：触发按钮（导航坞里的主题按钮）就近向上弹出，12 套预设各画一张迷你界面缩略图，
+<!-- 主题气泡面板：触发按钮（导航坞里的主题按钮）就近向上弹出，13 套预设各画一张迷你界面缩略图，
      颜色取自该预设自己的令牌，点选即时热切换并持久化。面板不随点选关闭，方便连续比较；
      点外部、再点按钮或按 Esc 收起 -->
 <script setup lang="ts">
@@ -30,6 +30,8 @@ function tileVars(theme: UITheme): Record<string, string> {
     '--tile-title': raw['text-color'].title,
     '--tile-second': raw['text-color'].second,
     '--tile-radius': `${raw.radius.default}px`,
+    '--tile-border-width': `${raw.border.width}px`,
+    '--tile-outer-radius': `${raw.radius.default > 0 ? raw.radius.default + 4 : 0}px`,
   }
 }
 
@@ -143,8 +145,8 @@ function handleKeydown(event: KeyboardEvent): void {
   gap: 7px;
   padding: 9px;
   background-color: var(--tile-bg);
-  border: 1px solid var(--tile-border);
-  border-radius: calc(var(--tile-radius) + 4px);
+  border: var(--tile-border-width) solid var(--tile-border);
+  border-radius: var(--tile-outer-radius);
   transition:
     transform var(--u-transition-fast) var(--u-transition-ease-out),
     box-shadow var(--u-transition-fast) var(--u-transition-ease-out);
@@ -202,7 +204,7 @@ function handleKeydown(event: KeyboardEvent): void {
   gap: 4px;
   padding: 6px;
   background-color: var(--tile-surface);
-  border: 1px solid var(--tile-border);
+  border: var(--tile-border-width) solid var(--tile-border);
   border-radius: var(--tile-radius);
 }
 

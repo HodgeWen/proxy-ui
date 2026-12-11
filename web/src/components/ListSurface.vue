@@ -149,7 +149,7 @@ defineProps<{
   background-color: transparent;
 }
 
-/* 行 hover：主色低透明度，12 套明暗主题都成立 */
+/* 行 hover：主色低透明度，13 套明暗主题都成立 */
 .list-surface__body :deep(.u-table__row:hover > .u-table__cell) {
   background-color: var(--u-table-hover-bg);
 }

@@ -1,57 +1,60 @@
-// 主题基建：12 套预设自带明暗系列，选中即直接 loadTheme，切换动画由库的 View Transitions 涟漪提供。
+// 主题基建：13 套预设自带明暗系列，选中即直接 loadTheme，切换动画由库的 View Transitions 涟漪提供。
 // 只持久化「所选预设」一项；别处不要再调 loadTheme——同一轮里第二次 loadTheme 会开第二个
 // 过渡并捕捉到已切换的快照，涟漪就看不见了。
 import {
-  auroraTheme,
-  celadonTheme,
+  cinemaScopeTheme,
   currentTheme,
   darkTheme,
-  gildedTheme,
-  guochaoTheme,
-  irisTheme,
+  dopaminePopTheme,
+  editorialBroadsheetTheme,
+  frostedAcrylicTheme,
+  futureSciFiTheme,
+  inkWashTheme,
   lightTheme,
   loadTheme,
-  metalTheme,
-  midnightTheme,
-  neonTheme,
-  newspaperTheme,
-  wildTheme,
+  midnightVinylTheme,
+  milkySoftTheme,
+  noirAtelierTheme,
+  techToyTheme,
+  warmPaperTheme,
 } from '@veltra/styles/theme'
 import type { ThemeSeries, UITheme } from '@veltra/styles/theme'
 import { ref } from 'vue'
 
-/** 12 预设 id → 主题对象（id 即 @veltra/styles/theme 的导出名），浅色 6 套在前、深色 6 套在后 */
+/** 13 预设 id → 主题对象（id 即 @veltra/styles/theme 的导出名），浅色 7 套在前、深色 6 套在后 */
 const presets = {
   lightTheme,
-  irisTheme,
-  celadonTheme,
-  guochaoTheme,
-  wildTheme,
-  newspaperTheme,
+  warmPaperTheme,
+  milkySoftTheme,
+  dopaminePopTheme,
+  inkWashTheme,
+  frostedAcrylicTheme,
+  editorialBroadsheetTheme,
   darkTheme,
-  auroraTheme,
-  midnightTheme,
-  neonTheme,
-  gildedTheme,
-  metalTheme,
+  cinemaScopeTheme,
+  techToyTheme,
+  futureSciFiTheme,
+  midnightVinylTheme,
+  noirAtelierTheme,
 } as const satisfies Record<string, UITheme>
 
 export type PresetId = keyof typeof presets
 
 /** 预设 id → 展示名 */
 const presetLabels: Record<PresetId, string> = {
-  lightTheme: '经典浅色',
-  irisTheme: '鸢尾',
-  celadonTheme: '青瓷',
-  guochaoTheme: '国潮',
-  wildTheme: '旷野',
-  newspaperTheme: '报纸',
-  darkTheme: '经典暗色',
-  auroraTheme: '极光',
-  midnightTheme: '午夜',
-  neonTheme: '霓虹',
-  gildedTheme: '鎏金',
-  metalTheme: '金属',
+  lightTheme: '默认浅色',
+  warmPaperTheme: '午后暖纸',
+  milkySoftTheme: '柔雾奶油',
+  dopaminePopTheme: '热烈多巴胺',
+  inkWashTheme: '新中式水墨',
+  frostedAcrylicTheme: '磨砂亚克力',
+  editorialBroadsheetTheme: '大报社论',
+  darkTheme: '默认深色',
+  cinemaScopeTheme: '宽幕夜映',
+  techToyTheme: '潮流机玩',
+  futureSciFiTheme: '未来科幻',
+  midnightVinylTheme: '深夜爵士',
+  noirAtelierTheme: '暗室极简',
 }
 
 /** 预设选项：展示名、系列与主题实例（缩略预览按预设令牌取色） */

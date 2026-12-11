@@ -58,7 +58,7 @@ provide(EMBEDDED_PAGE_KEY, { actionsTarget: `#${actionsId}` })
 .embedded-page-title {
   margin: 0;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: var(--u-font-weight-title, 700);
   line-height: 1.2;
   letter-spacing: -0.02em;
   color: var(--u-text-color-title);

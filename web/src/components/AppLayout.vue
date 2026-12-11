@@ -349,7 +349,7 @@ async function handleLogout(): Promise<void> {
 .app-page-head {
   /* 顶栏专用毛玻璃：不复用内容区 --u-bg-filter，模糊更重、饱和度更高；
      外观由 --head-progress（0=展开，1=收起，由滚动位置连续计算）插值，
-     明暗主题都保留玻璃层次，随 12 套明暗主题自动适配 */
+     明暗主题都保留玻璃层次，随 13 套明暗主题自动适配 */
   --head-progress: 0;
   --head-pad-top: clamp(8px, 1vw, 12px);
   --head-pad-bottom: clamp(20px, 2.4vw, 28px);
@@ -431,7 +431,7 @@ async function handleLogout(): Promise<void> {
     var(--head-title-size-stuck) + (var(--head-title-size) - var(--head-title-size-stuck)) *
       (1 - var(--head-progress))
   );
-  font-weight: 720;
+  font-weight: var(--u-font-weight-title, 700);
   line-height: calc(1.08 + 0.12 * var(--head-progress));
   letter-spacing: calc(-0.035em + 0.025em * var(--head-progress));
   color: var(--u-text-color-title);
@@ -521,6 +521,7 @@ async function handleLogout(): Promise<void> {
 }
 
 .app-dock-label {
+  font-family: var(--u-font-family-label, var(--u-font-family));
   font-size: 10px;
   font-weight: 500;
   line-height: 1;

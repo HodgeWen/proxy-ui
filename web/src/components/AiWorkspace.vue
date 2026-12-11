@@ -222,7 +222,7 @@ function retry(): void {
 .ai-workspace-title {
   margin: 0;
   font-size: 17px;
-  font-weight: 680;
+  font-weight: var(--u-font-weight-title, 680);
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--u-text-color-title);
