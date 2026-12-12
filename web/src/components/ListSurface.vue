@@ -30,29 +30,30 @@ defineProps<{
 </template>
 
 <style scoped>
-/* 与仪表盘 UCard 同源的表面：玻璃底、大圆角、轻阴影，单层边界 */
+/* 与仪表盘 UCard 同源的表面：玻璃底、大圆角、轻阴影，单层边界。
+   玻璃 / 实色降级下的底色收进变量，固定列复用同一个值，避免两处各写一份色值 */
 .list-surface {
+  --list-surface-bg: var(--u-bg-surface-top);
+  --list-surface-filter: var(--u-bg-filter);
   border-radius: var(--u-radius-large);
   box-shadow: var(--u-shadow-sm);
   overflow: hidden;
-  background-color: var(--u-bg-surface-top);
-  -webkit-backdrop-filter: var(--u-bg-filter);
-  backdrop-filter: var(--u-bg-filter);
+  background-color: var(--list-surface-bg);
+  -webkit-backdrop-filter: var(--list-surface-filter);
+  backdrop-filter: var(--list-surface-filter);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .list-surface {
-    background-color: var(--u-bg-color-top);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+    --list-surface-bg: var(--u-bg-color-top);
+    --list-surface-filter: none;
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .list-surface {
-    background-color: var(--u-bg-color-top);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+    --list-surface-bg: var(--u-bg-color-top);
+    --list-surface-filter: none;
   }
 }
 
@@ -149,10 +150,13 @@ defineProps<{
   white-space: nowrap;
 }
 
-/* 固定列自带表面底色，避免横向滚动时下方单元格透视 */
+/* 固定列必须自带不透明底，否则横向滚动时下层单元格会直接透视。
+   表面是玻璃底：先垫页面底色，再盖一层与表面同色的玻璃色，叠加结果与普通列一致；
+   hover 时统一换成实色悬停底（见文末），不会残留这层叠色 */
 .list-surface__body :deep(.u-table__body .u-table__cell.is-fixed-left),
 .list-surface__body :deep(.u-table__body .u-table__cell.is-fixed-right) {
-  background-color: var(--u-bg-color-top);
+  background-color: var(--u-bg-color-bottom);
+  background-image: linear-gradient(var(--list-surface-bg), var(--list-surface-bg));
 }
 
 .list-surface__body :deep(.u-table__head .u-table__cell.is-fixed-left),
@@ -163,5 +167,11 @@ defineProps<{
 /* 行 hover：沿用上游悬停底色（放在固定列规则之后以同时覆盖固定列） */
 .list-surface__body :deep(.u-table__row:hover > .u-table__cell) {
   background-color: var(--u-bg-color-hover);
+}
+
+/* 固定列撤掉玻璃叠色，只留上面的实色悬停底，与普通列同色 */
+.list-surface__body :deep(.u-table__row:hover > .u-table__cell.is-fixed-left),
+.list-surface__body :deep(.u-table__row:hover > .u-table__cell.is-fixed-right) {
+  background-image: none;
 }
 </style>
