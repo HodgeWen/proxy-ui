@@ -88,11 +88,12 @@ type RuleSetSource struct {
 
 // RuleEntry 路由规则条目：匹配对象与方式已解析为内核字段，规则集引用携带下载源。
 type RuleEntry struct {
-	MatchType   string         // 匹配对象：domain / ip / rule_set
-	MatchMethod string         // 匹配方式（rule_set 为空）
-	Value       string         // 匹配值（多值英文逗号分隔；rule_set 为空）
-	RuleSet     *RuleSetSource // rule_set 类型的下载源（启用中的内容项）
-	Outbound    string         // 动作出站 tag：direct、block、策略组或自定义出站
+	MatchType       string         // 匹配对象：domain / ip / rule_set
+	MatchMethod     string         // 匹配方式（rule_set 为空）
+	Value           string         // 匹配值（多值英文逗号分隔；rule_set 为空）
+	RuleSet         *RuleSetSource // rule_set 类型的下载源（启用中的内容项）
+	Outbound        string         // 动作出站 tag：direct、block、策略组或自定义出站
+	FromPolicyGroup bool           // 服务端把客户端策略组映射为 direct，此类规则不参与直连 DNS 推导
 }
 
 // GroupEntry 策略组条目（映射为 selector/urltest 出站）。

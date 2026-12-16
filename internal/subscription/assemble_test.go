@@ -549,8 +549,8 @@ func TestRenderSingBoxRoute(t *testing.T) {
 			t.Errorf("远程 DoH %s 应设置 detour=proxy, got %v", tag, remoteDetours[tag])
 		}
 	}
-	if cfg.DNS["independent_cache"] != true {
-		t.Errorf("有 DNS 分流规则时应开启 independent_cache: %v", cfg.DNS)
+	if _, ok := cfg.DNS["independent_cache"]; ok {
+		t.Error("sing-box 1.14 已默认隔离缓存，不应下发弃用的 independent_cache")
 	}
 	dnsRules, _ := cfg.DNS["rules"].([]map[string]any)
 	if len(dnsRules) == 0 || dnsRules[0]["action"] != "reject" {
@@ -558,6 +558,98 @@ func TestRenderSingBoxRoute(t *testing.T) {
 	}
 	if cfg.Route.DefaultDomainResolver != "ali" {
 		t.Errorf("default_domain_resolver 应取直连明文 DNS ali, got %q", cfg.Route.DefaultDomainResolver)
+	}
+
+	// 纯 IP 规则集不可用于解析前的 DNS 匹配，仍应保留路由拦截。
+	adSrc.MihomoBehavior = "ipcidr"
+	withIPSet, err := RenderSingBox(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withIPSet.Route.Rules[3]["action"] != "reject" {
+		t.Error("IP 广告集应保留路由拦截")
+	}
+	for _, rule := range withIPSet.DNS["rules"].([]map[string]any) {
+		sets, _ := rule["rule_set"].([]string)
+		if slices.Contains(sets, singbox.AntiADTag) {
+			t.Errorf("IP 广告集不应写入 DNS 规则: %v", rule)
+		}
+	}
+}
+
+// TestRenderDNSRulePriority 手工指定的 DNS 优先于重叠的直连域名和国内规则集。
+func TestRenderDNSRulePriority(t *testing.T) {
+	specs := []NodeSpec{nodeSpec(t, "n1", singbox.ProtoVLESS, 20001)}
+	groups := []singbox.GroupEntry{{Name: "proxy", Mode: singbox.GroupModeAuto, Members: []string{"n1"}}}
+	cn := &singbox.RuleSetSource{
+		Tag: singbox.GeoCNTag, URL: "https://example.com/geosite-cn.srs",
+		MihomoURL: singbox.GeoCNMihomoURL, MihomoBehavior: "domain",
+	}
+	routes := []singbox.RuleEntry{
+		{MatchType: singbox.MatchDomain, MatchMethod: singbox.MethodSuffix, Value: "pinned.test,auto.test", Outbound: directTag},
+		{MatchType: singbox.MatchRuleSet, RuleSet: cn, Outbound: directTag},
+	}
+	tests := []struct{ name, server, addr string }{
+		{"手工指定腾讯", "dnspod-doh", "https://1.12.12.12/dns-query"},
+		{"手工指定海外代理解析", "google-doh", "https://8.8.8.8/dns-query#proxy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dns := singbox.DefaultDNSConfig()
+			dns.Rules = []singbox.DNSRule{{DomainSuffix: "pinned.test", Server: tt.server}}
+			d, err := Assemble("example.com", specs, groups, routes, "proxy", dns)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := RenderSingBox(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules, _ := cfg.DNS["rules"].([]map[string]any)
+			if len(rules) == 0 || rules[0]["action"] != "route" || rules[0]["server"] != tt.server {
+				t.Fatalf("sing-box 应先按手工规则路由到 %s，得到 %v", tt.server, rules)
+			}
+			var auto, geo, remote []string
+			for i, rule := range rules {
+				suffixes, _ := rule["domain_suffix"].([]string)
+				if slices.Contains(suffixes, "pinned.test") != (i == 0) {
+					t.Errorf("pinned.test 应只出现在第一条规则，第 %d 条为 %v", i+1, rule)
+				}
+				if rule["action"] != "evaluate" {
+					continue
+				}
+				tag := rule["server"].(string)
+				sets, _ := rule["rule_set"].([]string)
+				switch {
+				case slices.Contains(suffixes, "auto.test"):
+					auto = append(auto, tag)
+				case slices.Contains(sets, singbox.GeoCNTag):
+					geo = append(geo, tag)
+				default:
+					remote = append(remote, tag)
+				}
+			}
+			local := []string{"ali-doh", "dnspod-doh"}
+			if !slices.Equal(auto, local) || !slices.Equal(geo, local) || !slices.Equal(remote, []string{"cf-doh", "google-doh"}) {
+				t.Errorf("sing-box 双上游分流不符，直连域名 %v，国内规则集 %v，默认 %v", auto, geo, remote)
+			}
+
+			raw, err := RenderClash(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := parseClash(t, raw).DNS
+			if got := out.NameserverPol["+.pinned.test"]; !slices.Equal(got, []string{tt.addr}) {
+				t.Errorf("Mihomo 手工规则应只使用 %s，得到 %v", tt.addr, got)
+			}
+			cnNS := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
+			if !slices.Equal(out.NameserverPol["+.auto.test"], cnNS) || !slices.Equal(out.NameserverPol["rule-set:"+singbox.GeoCNTag], cnNS) {
+				t.Errorf("Mihomo 直连域名与国内规则集应保留双 DoH: %v", out.NameserverPol)
+			}
+			if len(out.Fallback) != 0 || !slices.Equal(out.Nameserver, cnNS) || !slices.Equal(out.DirectNS, cnNS) {
+				t.Errorf("Mihomo 默认与直连上游相同但存在特殊域名策略时，仍应隔离直连解析: %+v", out)
+			}
+		})
 	}
 }
 

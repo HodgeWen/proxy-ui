@@ -244,6 +244,9 @@ func TestDNSReadPreservesGroupDetourAndSaveValidation(t *testing.T) {
 	if kernelDNS.Servers[0].Detour != db.OutboundTypeDirect {
 		t.Errorf("buildDNS 应把服务端策略组 detour 改写为 direct, got %q", kernelDNS.Servers[0].Detour)
 	}
+	if kernelDNS.Servers[0].IsDirectEncrypted() {
+		t.Error("经策略组访问的海外 DoH 不应被选作国内直连解析器")
+	}
 
 	// 删除被 DNS detour 引用的策略组应返回 400 statusErr
 	if err := a.deleteGroup(g.ID); err == nil {

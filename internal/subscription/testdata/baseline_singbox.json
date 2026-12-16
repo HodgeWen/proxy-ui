@@ -5,14 +5,77 @@
   },
   "dns": {
     "final": "cf-doh",
-    "independent_cache": true,
     "rules": [
+      {
+        "action": "evaluate",
+        "domain_suffix": [
+          "cn"
+        ],
+        "server": "ali-doh",
+        "tag": "dns-0-ali-doh"
+      },
+      {
+        "action": "evaluate",
+        "domain_suffix": [
+          "cn"
+        ],
+        "server": "dnspod-doh",
+        "tag": "dns-0-dnspod-doh"
+      },
+      {
+        "action": "respond",
+        "match_response": "dns-0-ali-doh",
+        "race": true,
+        "response_rcode": "NOERROR"
+      },
+      {
+        "action": "respond",
+        "match_response": "dns-0-dnspod-doh",
+        "race": true,
+        "response_rcode": "NOERROR"
+      },
       {
         "action": "route",
         "domain_suffix": [
           "cn"
         ],
         "server": "ali-doh"
+      },
+      {
+        "action": "evaluate",
+        "domain_suffix": [
+          "qq.com",
+          "baidu.com",
+          "taobao.com",
+          "jd.com",
+          "bilibili.com"
+        ],
+        "server": "ali-doh",
+        "tag": "dns-5-ali-doh"
+      },
+      {
+        "action": "evaluate",
+        "domain_suffix": [
+          "qq.com",
+          "baidu.com",
+          "taobao.com",
+          "jd.com",
+          "bilibili.com"
+        ],
+        "server": "dnspod-doh",
+        "tag": "dns-5-dnspod-doh"
+      },
+      {
+        "action": "respond",
+        "match_response": "dns-5-ali-doh",
+        "race": true,
+        "response_rcode": "NOERROR"
+      },
+      {
+        "action": "respond",
+        "match_response": "dns-5-dnspod-doh",
+        "race": true,
+        "response_rcode": "NOERROR"
       },
       {
         "action": "route",
@@ -26,11 +89,61 @@
         "server": "ali-doh"
       },
       {
+        "action": "evaluate",
+        "rule_set": [
+          "geosite-cn"
+        ],
+        "server": "ali-doh",
+        "tag": "dns-10-ali-doh"
+      },
+      {
+        "action": "evaluate",
+        "rule_set": [
+          "geosite-cn"
+        ],
+        "server": "dnspod-doh",
+        "tag": "dns-10-dnspod-doh"
+      },
+      {
+        "action": "respond",
+        "match_response": "dns-10-ali-doh",
+        "race": true,
+        "response_rcode": "NOERROR"
+      },
+      {
+        "action": "respond",
+        "match_response": "dns-10-dnspod-doh",
+        "race": true,
+        "response_rcode": "NOERROR"
+      },
+      {
         "action": "route",
         "rule_set": [
           "geosite-cn"
         ],
         "server": "ali-doh"
+      },
+      {
+        "action": "evaluate",
+        "server": "cf-doh",
+        "tag": "dns-15-cf-doh"
+      },
+      {
+        "action": "evaluate",
+        "server": "google-doh",
+        "tag": "dns-15-google-doh"
+      },
+      {
+        "action": "respond",
+        "match_response": "dns-15-cf-doh",
+        "race": true,
+        "response_rcode": "NOERROR"
+      },
+      {
+        "action": "respond",
+        "match_response": "dns-15-google-doh",
+        "race": true,
+        "response_rcode": "NOERROR"
       }
     ],
     "servers": [

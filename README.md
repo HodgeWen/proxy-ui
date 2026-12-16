@@ -9,7 +9,7 @@
     <a href="https://github.com/HodgeWen/proxy-ui/releases"><img src="https://img.shields.io/github/v/release/HodgeWen/proxy-ui?label=release&color=38bdf8" alt="Release" /></a>
     <a href="https://github.com/HodgeWen/proxy-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HodgeWen/proxy-ui/ci.yml?branch=main&label=CI" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white" alt="Go 1.26+" />
-    <img src="https://img.shields.io/badge/sing--box-1.14.4-4ae3b5" alt="sing-box 1.14.4" />
+    <img src="https://img.shields.io/badge/sing--box-1.14.9-4ae3b5" alt="sing-box 1.14.9" />
     <img src="https://img.shields.io/badge/Vue-3-42b883?logo=vue.js&logoColor=white" alt="Vue 3" />
   </p>
 
@@ -124,6 +124,8 @@ sudo ./scripts/install.sh uninstall   # 卸载（默认保留数据目录）
 
 3. 用设置码创建唯一管理员。面板没有默认账号口令，设置码在创建成功后立即失效。
 
+导入或刷新 sing-box 订阅前，请先将客户端内核升级至 **1.14 或更高版本**，以支持预设的双上游并发 DNS 查询。Mihomo 用户可直接刷新订阅。Clash Verge Rev 2.6.0 同时启用 TUN 和 Fake-IP 时会将全局 IPv6 开关同步到 DNS，选择「仅 IPv4」后请检查实际生效的 `dns.ipv6`。
+
 ## 架构
 
 单二进制两种运行形态：主控同时承载本机内核、嵌入的 Vue SPA、REST API、订阅端点、统计落库与节点 Hub；`proxy-ui node` 只承载内置内核与 HTTPS agent。主控主动连接节点（HTTPS + Bearer），保存即推送、每 2 秒回收流量增量。
@@ -133,7 +135,7 @@ flowchart LR
     Browser["浏览器 / Vue 3 SPA"] -->|REST + SSE| API["Gin API / 鉴权"]
     API --> DB[("SQLite")]
     API --> AI["AI 代理 / 工具注册表"]
-    API --> Kernel["sing-box 1.14.4<br/>本机内核"]
+    API --> Kernel["sing-box 1.14.9<br/>本机内核"]
     API --> Hub["agent Hub"]
     Hub -->|"HTTPS 推送配置 / 回收增量"| Node["节点<br/>sing-box + agent"]
     API --> Sub["/sub/:token"]
@@ -147,7 +149,7 @@ flowchart LR
 | 层 | 选型 |
 | --- | --- |
 | 语言 / runtime | Go 1.26；TypeScript（Node 26 + bun） |
-| 内核 | `github.com/sagernet/sing-box v1.14.4`（库内嵌） |
+| 内核 | `github.com/sagernet/sing-box v1.14.9`（库内嵌） |
 | 框架 | Gin；Vue 3 + Vue Router + Pinia + `@veltra/desktop` + `@veltra/ai` |
 | 数据 | SQLite（glebarez/sqlite + GORM，纯 Go 无 CGO） |
 | 构建 | go modules；bun + Vite；前端 `dist` 经 `go:embed` 嵌入 |
@@ -177,4 +179,4 @@ make build   # 前端构建 + linux/amd64、darwin/arm64 交叉编译，产物�
 
 [MIT](LICENSE) © 2026 HodgeWen
 
-面板源码以 MIT 许可发布；内嵌的 sing-box 内核为 [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.4/LICENSE) 许可，包含它的发行二进制整体按 GPL-3.0 分发。
+面板源码以 MIT 许可发布；内嵌的 sing-box 内核为 [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.9/LICENSE) 许可，包含它的发行二进制整体按 GPL-3.0 分发。

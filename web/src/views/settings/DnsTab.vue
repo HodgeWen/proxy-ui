@@ -68,19 +68,19 @@ const STRATEGY_META: Record<string, { label: string; desc: string }> = {
   },
   prefer_ipv4: {
     label: 'prefer_ipv4（优先 IPv4）',
-    desc: '同时查询 A 与 AAAA，优先返回 IPv4，无 IPv4 时回落 IPv6；兼顾兼容与双栈，日常最稳妥。',
+    desc: 'sing-box 优先使用 IPv4，无 IPv4 时使用 IPv6。Mihomo 开启双栈。',
   },
   prefer_ipv6: {
     label: 'prefer_ipv6（优先 IPv6）',
-    desc: '同时查询 A 与 AAAA，优先返回 IPv6，无 IPv6 时回落 IPv4；适合双栈网络、缓解 IPv4 晚高峰拥堵。',
+    desc: 'sing-box 优先使用 IPv6，无 IPv6 时使用 IPv4。Mihomo 开启双栈。',
   },
   ipv4_only: {
     label: 'ipv4_only（仅 IPv4）',
-    desc: '只查 A 记录、禁用 IPv6 解析。适合裸 IPv6 连入服务器同时严格纯 IPv4 出站防风控。',
+    desc: '只解析 IPv4 地址。若 IPv6 节点使用域名，订阅会保留 IPv6 解析，确保客户端能连接节点。',
   },
   ipv6_only: {
     label: 'ipv6_only（仅 IPv6）',
-    desc: '只查 AAAA 记录；仅适用于纯 IPv6 环境，访问纯 IPv4 站点会解析失败。',
+    desc: 'sing-box 只解析 IPv6 地址，无法解析仅有 IPv4 地址的域名。Mihomo 仍开启双栈。',
   },
 }
 
@@ -94,13 +94,13 @@ const PROTOCOL_META: Record<string, { label: string; tagType: 'success' | 'warni
 }
 
 const dnsScopeTip =
-  'DNS 决定「域名解析成哪个 IP、由哪台服务器来解析」。这份配置同时写入服务端 sing-box 与下发给客户端的订阅，改一次两端生效。'
+  '保存后，服务端立即应用新配置。客户端需刷新订阅，使用 sing-box 的客户端请先将内核升级到 1.14 或更高版本。'
 const strategyTip =
-  '控制服务端 sing-box 与下发订阅的默认域名解析偏好。sing-box 按策略严格执行；Clash（mihomo）仅有 ipv6 开关，除 ipv4_only 且无域名型 IPv6 节点外均开启双栈。'
+  '解析策略决定查询域名时使用哪个版本的 IP 地址。Mihomo 只能开关 IPv6 解析，无法指定优先顺序。'
 const serverTip =
   '加密类型（DoH / DoT / DoH3）可防止运营商劫持和 DNS 污染；留空「经由出站」时，国内知名 DoH 会自动直连，海外 DoH 在客户端自动走代理组。'
 const ruleTip =
-  '规则自上而下匹配，未命中时走默认服务器。注意：路由规则里的自定义直连域名和 geosite-cn 已自动接入国内 DNS，无需在此重复维护大串常见国内域名。'
+  'sing-box 按列表顺序匹配规则。Mihomo 按域名匹配，重复的域名条件只保留第一条。'
 
 const strategyOptions = computed(() => [
   { label: STRATEGY_META[''].label, value: '' },
@@ -464,9 +464,17 @@ onMounted(loadDNS)
                 clearable
                 class="base-select"
               />
-              <p class="field-desc">未命中任何分流规则的域名查询交给它；留空时自动取下方第一台服务器。</p>
+              <p class="field-desc">sing-box 用它解析未命中规则的域名，留空时使用第一台服务器。预设可同时查询两台 DoH 服务器。</p>
             </div>
           </div>
+
+          <u-alert
+            v-if="dnsForm.strategy === 'ipv4_only'"
+            type="warning"
+            class="status-alert"
+            title="Clash Verge Rev 2.6.0 可能覆盖「仅 IPv4」"
+            description="同时启用 TUN 和 Fake-IP 时，客户端会将全局 IPv6 开关同步到 DNS，即使已关闭 DNS 覆写。刷新订阅后，请检查生效配置中的 dns.ipv6。"
+          />
 
           <div v-if="dnsPresets.length" class="preset-section">
             <div class="preset-head">
@@ -567,7 +575,7 @@ onMounted(loadDNS)
         </u-card-header>
         <u-card-content>
           <p class="rule-lead">
-            路由规则里的自定义直连域名与国内规则集（geosite-cn）在订阅中会自动接入国内 DNS，这里仅需补充少数特殊域名覆盖。
+            使用国内外分流预设时，服务端和客户端会自动用国内 DNS 解析直连域名和设为直连的 geosite-cn 域名。需要单独指定 DNS 的域名可在此添加。
           </p>
           <u-table :columns="ruleColumns" :data="ruleRows" row-key="index" :stripe="false">
             <template #empty>

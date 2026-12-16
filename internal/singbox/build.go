@@ -46,9 +46,6 @@ type OutboundEntry struct {
 func BuildConfig(inbounds []InboundEntry, outbounds []OutboundEntry, routing *Routing, dns *DNSConfig) (Config, error) {
 	cfg := MinConfig()
 	cfg.Outbounds = nil // 出站全部由条目聚合，无 direct 出站时末尾补兜底
-	var directResolver string
-	var needRouteResolve bool
-	cfg.DNS, directResolver, needRouteResolve = dns.serverJSON()
 	// 统计服务只统计真正生效的入站与用户（与配置一致，避免读到残留计数器）
 	var statsInbounds, statsUsers []string
 	for _, e := range inbounds {
@@ -87,6 +84,16 @@ func BuildConfig(inbounds []InboundEntry, outbounds []OutboundEntry, routing *Ro
 	if !hasDirect {
 		directOutbounds["direct"] = true
 	}
+	var directRules []RuleEntry
+	if routing != nil {
+		for _, rule := range routing.Rules {
+			if directOutbounds[rule.Outbound] && !rule.FromPolicyGroup {
+				directRules = append(directRules, rule)
+			}
+		}
+	}
+	serverDNS, directResolver, needRouteResolve := dns.serverJSON(directRules)
+	cfg.DNS = serverDNS
 	if routing != nil {
 		if err := applyRouting(&cfg, routing, directOutbounds, needRouteResolve); err != nil {
 			return Config{}, err

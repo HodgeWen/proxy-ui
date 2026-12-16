@@ -97,7 +97,7 @@ func TestBuildConfigNoRouteWithoutRules(t *testing.T) {
 	}
 }
 
-// mustBuildBox 离线调用 sing-box 1.14.4 box.New 做完整构建期校验（不启动、不监听端口、不下载远程规则集），
+// mustBuildBox 离线调用内置 sing-box 的 box.New 做完整构建期校验（不启动、不监听端口、不下载远程规则集），
 // 可覆盖 missing domain resolver、route.rules 合法性与 default_domain_resolver 引用校验。
 // 清空 Experimental（含 V2RayAPI）保证无 with_v2ray_api 标签的 `go test ./...` 也能跑通 DNS/路由/出站校验。
 func mustBuildBox(t *testing.T, cfg Config) {
@@ -262,7 +262,6 @@ func TestBuildConfigServerDNSDomainResolverAndDetour(t *testing.T) {
 		t.Errorf("第 4 条应保持上游代理规则且末尾无全局 resolve: %v", cfg.Route.Rules[4])
 	}
 
-	// 经真实 sing-box 1.14.4 box.New 校验通过
 	mustBuildBox(t, cfg)
 
 	// 反向验证：若去掉 google-doh 的 domain_resolver，box.New 确实会报 missing domain resolver

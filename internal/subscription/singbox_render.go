@@ -55,15 +55,16 @@ func RenderSingBox(d Data) (singbox.Config, error) {
 	}
 	route.Rules = append(route.Rules, map[string]any{"ip_is_private": true, "outbound": "direct"})
 	seen := map[string]bool{}
-	var dnsHints singboxDNSRouteHints
+	var directRules []singbox.RuleEntry
+	var blockAds bool
 	for _, r := range d.Rules {
 		rule, refSet, err := singbox.RoutingRuleJSON(r)
 		if err != nil {
 			return singbox.Config{}, err
 		}
 		route.Rules = append(route.Rules, rule)
-		if r.MatchType == singbox.MatchDomain && r.Outbound == directTag {
-			dnsHints.directDomainRules = append(dnsHints.directDomainRules, rule)
+		if r.Outbound == directTag {
+			directRules = append(directRules, r)
 		}
 		if refSet != nil {
 			if !seen[refSet.Tag] {
@@ -76,19 +77,16 @@ func RenderSingBox(d Data) (singbox.Config, error) {
 				}
 				route.RuleSet = append(route.RuleSet, *refSet)
 			}
-			switch refSet.Tag {
-			case singbox.AntiADTag:
-				if r.Outbound == singbox.OutboundBlock {
-					dnsHints.hasAntiADBlock = true
-				}
-			case singbox.GeoCNTag:
-				if r.Outbound == directTag && r.RuleSet.MihomoBehavior != "ipcidr" {
-					dnsHints.hasGeoSiteCNDirect = true
-				}
+			if refSet.Tag == singbox.AntiADTag && r.Outbound == singbox.OutboundBlock && r.RuleSet.MihomoBehavior != "ipcidr" {
+				blockAds = true
 			}
 		}
 	}
-	clientDNS, directResolver := singboxClientDNS(d.DNS, proxyGroup, clientOutboundTags(d), hasIPv6DomainNode, dnsHints)
+	clientDNS, directResolver := singboxClientDNS(d.DNS, proxyGroup, clientOutboundTags(d), hasIPv6DomainNode, directRules)
+	if clientDNS != nil && blockAds {
+		rules, _ := clientDNS["rules"].([]map[string]any)
+		clientDNS["rules"] = append([]map[string]any{{"action": "reject", "rule_set": []string{singbox.AntiADTag}}}, rules...)
+	}
 	cfg.DNS = clientDNS
 	if directResolver != "" {
 		route.DefaultDomainResolver = directResolver
@@ -97,13 +95,6 @@ func RenderSingBox(d Data) (singbox.Config, error) {
 		cfg.Route = route
 	}
 	return cfg, nil
-}
-
-// singboxDNSRouteHints 客户端路由规则集与自定义直连域名对 DNS 分流的影响。
-type singboxDNSRouteHints struct {
-	hasAntiADBlock     bool             // route.rule_set 含 anti-ad 且动作拦截
-	hasGeoSiteCNDirect bool             // route.rule_set 含 geosite-cn（域名集）且动作直连
-	directDomainRules  []map[string]any // 自定义直连域名路由规则，自动接入国内 DNS 解析避免重复维护
 }
 
 // clientOutboundTags 客户端配置里实际存在的出站 tag 集合（节点、策略组与 direct）。
@@ -121,10 +112,10 @@ func clientOutboundTags(d Data) map[string]bool {
 
 // singboxClientDNS 构造客户端专用 DNS 段，并返回应写入 route.default_domain_resolver 的直连解析器 tag：
 // 为未显式指定 detour 的远程加密 DNS 补齐代理出口，并确保解析节点/DoH 域名的默认解析器始终直连不死锁；
-// 在国内直连分流场景自动注入 anti-ad 拦截与 geosite-cn 直连 DNS 规则，避免国内 .com 域名绕海外 DoH；
+// 与服务端复用同一套直连域名与 geosite-cn 分流规则；
 // 存在域名型 IPv6 节点且原策略为 ipv4_only 时回落为 prefer_ipv4，保证 AAAA 可解析。
-func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]bool, forceIPv6 bool, hints singboxDNSRouteHints) (map[string]any, string) {
-	base := d.JSON()
+func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]bool, forceIPv6 bool, directRules []singbox.RuleEntry) (map[string]any, string) {
+	base := d.JSON(directRules)
 	if base == nil {
 		return nil, ""
 	}
@@ -133,17 +124,11 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 	}
 	directResolver, needSyntheticLocal := d.DirectResolver()
 	rawServers, _ := base["servers"].([]map[string]any)
-	domesticDoH := ""
 	for i, s := range d.Servers {
 		if i >= len(rawServers) {
 			break
 		}
 		entry := rawServers[i]
-		isRemote := s.Type == singbox.DNSTypeHTTPS || s.Type == singbox.DNSTypeH3 || s.Type == singbox.DNSTypeTLS
-		isDirectEnc := isDirectEncryptedDNS(s)
-		if isDirectEnc && domesticDoH == "" {
-			domesticDoH = s.Tag
-		}
 		// 显式 detour 若指向服务端专属出站（客户端没有这个 tag），下发后远程 DNS 无法工作、
 		// 甚至被客户端拒绝加载：有代理组时回落到代理组，无代理组时删除悬空 detour（直连）。
 		if s.Detour != "" && s.Detour != directTag && !clientTags[s.Detour] {
@@ -153,7 +138,7 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 				delete(entry, "detour")
 			}
 		}
-		if s.Detour == "" && proxyGroup != "" && isRemote && !isDirectEnc {
+		if s.Detour == "" && proxyGroup != "" && s.IsEncrypted() && !s.IsDirectEncrypted() {
 			entry["detour"] = proxyGroup
 		}
 		if s.Tag != directResolver && s.Type != singbox.DNSTypeLocal && s.Server != "" &&
@@ -165,69 +150,6 @@ func singboxClientDNS(d *singbox.DNSConfig, proxyGroup string, clientTags map[st
 		rawServers = append(rawServers, map[string]any{"type": singbox.DNSTypeLocal, "tag": directResolver})
 	}
 	base["servers"] = rawServers
-
-	effectiveFinal := d.Final
-	if effectiveFinal == "" && len(d.Servers) > 0 {
-		effectiveFinal = d.Servers[0].Tag
-	}
-	domesticTarget := domesticDoH
-	if domesticTarget == "" && !needSyntheticLocal {
-		domesticTarget = directResolver
-	}
-
-	rawRules, _ := base["rules"].([]map[string]any)
-	var finalRules []map[string]any
-	if hints.hasAntiADBlock {
-		finalRules = append(finalRules, map[string]any{
-			"action":   "reject",
-			"rule_set": []string{singbox.AntiADTag},
-		})
-	}
-	finalRules = append(finalRules, rawRules...)
-	if domesticTarget != "" && domesticTarget != effectiveFinal {
-		// 对用户手工已配置的 DNS 规则去重，避免同一域名条件重复输出
-		seenDirect := map[string]bool{}
-		for _, r := range rawRules {
-			for _, field := range []string{"domain", "domain_suffix", "domain_keyword", "domain_regex"} {
-				if vals, ok := r[field].([]string); ok {
-					for _, v := range vals {
-						seenDirect[field+"\x00"+v] = true
-					}
-				}
-			}
-		}
-		for _, r := range hints.directDomainRules {
-			dnsRule := map[string]any{"action": "route", "server": domesticTarget}
-			for _, field := range []string{"domain", "domain_suffix", "domain_keyword", "domain_regex"} {
-				if vals, ok := r[field].([]string); ok {
-					var uniq []string
-					for _, v := range vals {
-						if !seenDirect[field+"\x00"+v] {
-							seenDirect[field+"\x00"+v] = true
-							uniq = append(uniq, v)
-						}
-					}
-					if len(uniq) > 0 {
-						dnsRule[field] = uniq
-					}
-				}
-			}
-			if len(dnsRule) > 2 {
-				finalRules = append(finalRules, dnsRule)
-			}
-		}
-		if hints.hasGeoSiteCNDirect {
-			finalRules = append(finalRules, map[string]any{
-				"action":   "route",
-				"rule_set": []string{singbox.GeoCNTag},
-				"server":   domesticTarget,
-			})
-		}
-	}
-	if len(finalRules) > 0 {
-		base["rules"] = finalRules
-		base["independent_cache"] = true
-	}
 	return base, directResolver
 }
 

@@ -304,7 +304,7 @@ type clashDNS struct {
 	FakeIPFilter       []string             `yaml:"fake-ip-filter"`
 	DefaultNameser     []string             `yaml:"default-nameserver"`
 	ProxyServerNameser []string             `yaml:"proxy-server-nameserver"`
-	DirectNameser      []string             `yaml:"direct-nameserver"`
+	DirectNameser      []string             `yaml:"direct-nameserver,omitempty"`
 	Nameserver         []string             `yaml:"nameserver"`
 	Fallback           []string             `yaml:"fallback,omitempty"`
 	FallbackFilter     *clashFallbackFilter `yaml:"fallback-filter,omitempty"`
@@ -339,7 +339,7 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		out.IPv6Timeout = 100
 		out.FakeIPRange6 = "fc00::/18"
 	}
-	// 国内域名直连集与自定义直连域名加入 fake-ip-filter，直接返回真实 IP，跳过 Fake-IP 分配与二次解析
+	// 国内域名直连集与自定义直连域名返回真实 IP。直连拨号能否复用查询缓存取决于下方解析器选择。
 	if hints.hasGeoSiteCN {
 		out.FakeIPFilter = appendUnique(out.FakeIPFilter, "rule-set:"+singbox.GeoCNTag)
 	}
@@ -370,7 +370,7 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 				publicDirectPool = appendUnique(publicDirectPool, plain)
 			}
 			addDomestic(s, clashDNSServerAddr(s, proxyGroup, false, clientTags), true)
-		case isDirectEncryptedDNS(s):
+		case s.IsDirectEncrypted():
 			plain := clashDNSServer(s)
 			directPool = appendUnique(directPool, plain)
 			addr := clashDNSServerAddr(s, proxyGroup, false, clientTags)
@@ -380,8 +380,7 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 				publicDomesticEncNS = appendUnique(publicDomesticEncNS, addr)
 			}
 			addDomestic(s, addr, true)
-		case isEncryptedDNS(s.Type):
-			// isDirectEncryptedDNS 已在上方分支拦截；此处均为远程加密 DNS，统一纳入远程池
+		case s.IsEncrypted():
 			remoteNS = appendUnique(remoteNS, clashDNSServerAddr(s, proxyGroup, true, clientTags))
 		case s.Type == singbox.DNSTypeLocal:
 			// system 仅作无公网直连 DNS 时的回退，不混入公网并发列表
@@ -396,12 +395,11 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 	}
 	pickedDirect := pickPreferred(publicDirectEncPool, pickPreferred(publicDirectPool, directPool))
 	if len(pickedDirect) == 0 {
-		pickedDirect = pickedDefault
+		pickedDirect = pickPreferred(domesticNS, pickedDefault)
 	}
-	out.DefaultNameser = append([]string(nil), pickedDefault...)
-	// 代理服务器域名与直连出站域名同用直连 DNS，防止解析节点地址死锁与国内流量误用远程 DNS
-	out.ProxyServerNameser = append([]string(nil), pickedDirect...)
-	out.DirectNameser = append([]string(nil), pickedDirect...)
+	out.DefaultNameser = pickedDefault
+	// 节点域名始终独立解析，避免引导代理时依赖代理自身。
+	out.ProxyServerNameser = pickedDirect
 
 	preferredPublicDomestic := pickPreferred(publicDomesticEncNS, publicDomesticNS)
 	splitDomestic := pickPreferred(preferredPublicDomestic, domesticNS)
@@ -417,6 +415,9 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		if d.Final != "" {
 			if srv, ok := byTag[d.Final]; ok {
 				out.Nameserver = []string{clashDNSServerAddr(srv, proxyGroup, true, clientTags)}
+				if backup, ok := d.RemoteDoHBackup(); ok {
+					out.Nameserver = append(out.Nameserver, clashDNSServerAddr(backup, proxyGroup, true, clientTags))
+				}
 			}
 		}
 		if len(out.Nameserver) == 0 {
@@ -434,17 +435,13 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 			continue
 		}
 		// 指向远程加密 DNS（非直连国内加密 DNS）的规则同样需附带 #proxyGroup，避免在墙内直连 1.1.1.1/8.8.8.8 被阻断
-		serverAddr := clashDNSServerAddr(srv, proxyGroup, !isDirectEncryptedDNS(srv), clientTags)
+		serverAddr := clashDNSServerAddr(srv, proxyGroup, !srv.IsDirectEncrypted(), clientTags)
 		targets := []string{serverAddr}
-		// 国内分流模式下，指向公网国内直连 DNS 的规则统一走首选国内并发池（有直连 DoH 时不再混用明文 UDP）
-		if useSplitDNS && len(preferredPublicDomestic) > 0 && slices.Contains(publicDomesticNS, serverAddr) {
-			if slices.Contains(preferredPublicDomestic, serverAddr) {
-				for _, peer := range preferredPublicDomestic {
-					targets = appendUnique(targets, peer)
-				}
-			} else {
-				targets = append([]string(nil), preferredPublicDomestic...)
-			}
+		// 预设规则使用双 DoH。手工指定的加密 DNS 保持单独查询，公网明文规则仍优先使用加密池。
+		if backup, ok := d.DomesticDoHBackup(r); ok {
+			targets = append(targets, clashDNSServer(backup))
+		} else if useSplitDNS && !srv.IsEncrypted() && slices.Contains(publicDomesticNS, serverAddr) {
+			targets = preferredPublicDomestic
 		}
 		for _, domain := range clashDomainPatterns(r) {
 			if seenPolicy[domain] {
@@ -477,11 +474,13 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 			}
 		}
 	}
+	// mihomo 为 direct-nameserver 单建缓存。只有默认解析、所有策略与直连完全等价时才能省略它。
+	if len(out.Fallback) > 0 || !slices.Equal(out.Nameserver, pickedDirect) || slices.ContainsFunc(out.NameserverPol, func(policy yaml.MapItem) bool {
+		return !slices.Equal(policy.Value.([]string), pickedDirect)
+	}) {
+		out.DirectNameser = pickedDirect
+	}
 	return out
-}
-
-func isEncryptedDNS(t string) bool {
-	return t == singbox.DNSTypeHTTPS || t == singbox.DNSTypeH3 || t == singbox.DNSTypeTLS
 }
 
 func isDirectDetour(detour string) bool {
@@ -492,20 +491,6 @@ func isPlainIPDNS(s singbox.DNSServer) bool {
 	return (s.Type == singbox.DNSTypeUDP || s.Type == singbox.DNSTypeTCP) &&
 		isDirectDetour(s.Detour) &&
 		net.ParseIP(strings.Trim(s.Server, "[]")) != nil
-}
-
-// isKnownDomesticDNSHost 判断是否为知名国内公共 DNS 地址（即使 detour 留空也不应误走代理）。
-func isKnownDomesticDNSHost(server string) bool {
-	switch strings.ToLower(strings.Trim(strings.TrimSpace(server), "[]")) {
-	case "223.5.5.5", "223.6.6.6", "1.12.12.12", "120.53.53.53",
-		"dns.alidns.com", "doh.pub", "dot.pub":
-		return true
-	}
-	return false
-}
-
-func isDirectEncryptedDNS(s singbox.DNSServer) bool {
-	return isEncryptedDNS(s.Type) && (s.Detour == directTag || (s.Detour == "" && isKnownDomesticDNSHost(s.Server)))
 }
 
 func isPrivateDNSAddr(server string) bool {
@@ -553,7 +538,7 @@ func clashDNSServerAddr(s singbox.DNSServer, proxyGroup string, routeRemoteViaPr
 		}
 		return base
 	}
-	if routeRemoteViaProxy && proxyGroup != "" && !strings.ContainsAny(proxyGroup, "#&") && isEncryptedDNS(s.Type) && !isDirectEncryptedDNS(s) {
+	if routeRemoteViaProxy && proxyGroup != "" && !strings.ContainsAny(proxyGroup, "#&") && s.IsEncrypted() && !s.IsDirectEncrypted() {
 		return base + "#" + proxyGroup
 	}
 	return base

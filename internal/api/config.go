@@ -90,6 +90,7 @@ func (a *API) buildRouting() (*singbox.Routing, error) {
 		}
 		entry := singbox.RuleEntry{
 			MatchType: r.MatchType, MatchMethod: r.MatchMethod, Value: r.Value, Outbound: outbound,
+			FromPolicyGroup: groupTags[r.Outbound],
 		}
 		if r.MatchType == db.RuleMatchRuleSet {
 			src, ok := sources[r.RuleSetID]
@@ -153,6 +154,7 @@ func (a *API) buildDNS() (*singbox.DNSConfig, error) {
 	}
 	for i := range cfg.Servers {
 		if groupTags[cfg.Servers[i].Detour] {
+			cfg.Servers[i].FromPolicyGroup = true
 			cfg.Servers[i].Detour = db.OutboundTypeDirect
 		}
 	}

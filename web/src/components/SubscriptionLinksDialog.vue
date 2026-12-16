@@ -23,13 +23,13 @@ const formats = computed(() => {
       key: 'auto',
       label: '自动适配',
       link: subscriptionLink(raw),
-      tip: '用客户端扫描导入，格式按客户端 UA 自动适配；链接是面板同源子路径，换域名或反代后自动跟随。',
+      tip: '扫码导入时自动识别客户端。使用 sing-box 时，请先将内核升级到 1.14 或更高版本。',
     },
     {
       key: 'singbox',
       label: 'sing-box',
       link: subscriptionLink(raw, 'singbox'),
-      tip: '适合 sing-box 客户端（含基于 sing-box 内核的三方客户端）。',
+      tip: '导入或刷新订阅前，请确认客户端的 sing-box 内核为 1.14 或更高版本。旧版内核无法加载并发 DNS 规则。',
     },
     {
       key: 'clash',

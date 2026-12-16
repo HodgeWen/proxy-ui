@@ -33,5 +33,5 @@ else
     (cd bin && shasum -a 256 proxy-ui-linux-amd64 proxy-ui-darwin-arm64 > checksums.txt)
 fi
 
-echo "构建完成（版本 ${VERSION}，内核内置 sing-box 1.14.4）："
+echo "构建完成（版本 ${VERSION}，内核内置 sing-box 1.14.9）："
 ls -lh bin/proxy-ui-linux-amd64 bin/proxy-ui-darwin-arm64 bin/checksums.txt

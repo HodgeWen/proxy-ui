@@ -95,7 +95,7 @@ func TestDNSJSON(t *testing.T) {
 		},
 		Final: "cf-doh",
 	}
-	dns := cfg.JSON()
+	dns := cfg.JSON(nil)
 	if dns == nil {
 		t.Fatal("启用时 JSON 不应为 nil")
 	}
@@ -158,7 +158,7 @@ func TestDNSJSON(t *testing.T) {
 		{Enabled: false, Servers: cfg.Servers},
 		{Enabled: true},
 	} {
-		if got := tc.JSON(); got != nil {
+		if got := tc.JSON(nil); got != nil {
 			t.Errorf("未启用或无服务器时 JSON 应为 nil: %+v → %v", tc, got)
 		}
 	}
@@ -244,7 +244,7 @@ func TestDefaultDNSConfig(t *testing.T) {
 	if tag, synth := cfg.DirectResolver(); tag != "ali" || synth {
 		t.Errorf("默认 DNS 配置直连解析器 = (%q, %v), want (ali, false)", tag, synth)
 	}
-	if cfg.JSON() == nil {
+	if cfg.JSON(nil) == nil {
 		t.Error("默认 DNS 配置应能渲染 dns 段")
 	}
 	// 修改返回配置的切片元素不应污染全局预设
@@ -320,7 +320,7 @@ func TestDNSPresets(t *testing.T) {
 	}
 	v6Cfg := v6Preset.Config
 	v6Cfg.Enabled = true
-	if rendered := v6Cfg.JSON(); rendered == nil || rendered["strategy"] != StrategyPreferIPv6 {
+	if rendered := v6Cfg.JSON(nil); rendered == nil || rendered["strategy"] != StrategyPreferIPv6 {
 		t.Errorf("双栈 IPv6 优先预设 JSON 渲染不符: %v", rendered)
 	}
 	// 国内外分流与双栈 IPv6 优先预设须同时包含阿里与腾讯的纯 IP UDP 与国内 DoH

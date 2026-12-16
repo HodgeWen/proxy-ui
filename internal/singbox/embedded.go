@@ -6,4 +6,4 @@
 package singbox
 
 // EmbeddedVersion 内置内核版本（编译期常量；版本由 go.mod 里 sing-box 依赖固定）。
-const EmbeddedVersion = "1.14.4"
+const EmbeddedVersion = "1.14.9"

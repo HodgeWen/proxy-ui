@@ -44,12 +44,13 @@ var SupportedDNSStrategies = []string{StrategyPreferIPv4, StrategyPreferIPv6, St
 
 // DNSServer 单个 DNS 服务器定义。
 type DNSServer struct {
-	Tag        string `json:"tag"`                  // 服务器 tag（规则与 final 引用）
-	Type       string `json:"type"`                 // 类型：udp/tcp/tls/https/h3/local
-	Server     string `json:"server,omitempty"`     // 服务器地址（local 类型留空）
-	ServerPort int    `json:"serverPort,omitempty"` // 端口，空则按类型默认（53/853/443）
-	Path       string `json:"path,omitempty"`       // DoH 路径，默认 /dns-query
-	Detour     string `json:"detour,omitempty"`     // 经由此出站发起查询（如走代理防污染），空为直连
+	Tag             string `json:"tag"`                  // 服务器 tag（规则与 final 引用）
+	Type            string `json:"type"`                 // 类型：udp/tcp/tls/https/h3/local
+	Server          string `json:"server,omitempty"`     // 服务器地址（local 类型留空）
+	ServerPort      int    `json:"serverPort,omitempty"` // 端口，空则按类型默认（53/853/443）
+	Path            string `json:"path,omitempty"`       // DoH 路径，默认 /dns-query
+	Detour          string `json:"detour,omitempty"`     // 经由此出站发起查询（如走代理防污染），空为直连
+	FromPolicyGroup bool   `json:"-"`                    // 服务端将策略组映射为直连，不改变该上游的 DNS 分流用途
 }
 
 // DNSRule 按域名把查询分流到指定 DNS 服务器。
@@ -76,11 +77,36 @@ type DNSPreset struct {
 	Config      DNSConfig `json:"config"`      // 预设配置（Enabled 由调用方置位）
 }
 
+// 仅完整保留预设端点和出站的组合才参与并发。用户自定义的服务器和规则保持原有指向。
+var (
+	aliDoH        = DNSServer{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "223.5.5.5", ServerPort: 443, Path: "/dns-query", Detour: "direct"}
+	dnsPodDoH     = DNSServer{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "1.12.12.12", ServerPort: 443, Path: "/dns-query", Detour: "direct"}
+	cfDoH         = DNSServer{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"}
+	googleDoH     = DNSServer{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"}
+	domesticRules = []DNSRule{
+		{DomainSuffix: "cn", Server: aliDoH.Tag},
+		{DomainSuffix: "qq.com,baidu.com,taobao.com,jd.com,bilibili.com", Server: aliDoH.Tag},
+	}
+)
+
+func splitDNSConfig(strategy string) DNSConfig {
+	return DNSConfig{
+		Strategy: strategy,
+		Servers: []DNSServer{
+			{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
+			{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
+			aliDoH, dnsPodDoH, cfDoH, googleDoH,
+		},
+		Rules: slices.Clone(domesticRules),
+		Final: cfDoH.Tag,
+	}
+}
+
 // DNSPresets 内置 DNS 预设列表。
 var DNSPresets = []DNSPreset{
 	{
 		ID: DNSPresetDirect, Name: "本地 DNS（最简单）",
-		Description: "全部查询走系统本地 DNS，延迟最低；国内网络可能被运营商劫持污染",
+		Description: "由系统本地 DNS 解析，结果取决于当前网络和系统设置",
 		Config: DNSConfig{
 			Strategy: StrategyPreferIPv4,
 			Servers:  []DNSServer{{Tag: "local", Type: DNSTypeLocal}},
@@ -89,56 +115,57 @@ var DNSPresets = []DNSPreset{
 	},
 	{
 		ID: DNSPresetAntiPoll, Name: "国内外分流（推荐）",
-		Description: "国内域名走阿里/腾讯 DoH（并发 UDP 兜底）、其余走 Cloudflare/Google DoH，兼顾速度、容灾与防污染",
-		Config: DNSConfig{
-			Strategy: StrategyPreferIPv4,
-			Servers: []DNSServer{
-				{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
-				{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
-				{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "223.5.5.5", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
-				{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "1.12.12.12", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
-				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
-				{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
-			},
-			Rules: []DNSRule{
-				{DomainSuffix: "cn", Server: "ali-doh"},
-				{DomainSuffix: "qq.com,baidu.com,taobao.com,jd.com,bilibili.com", Server: "ali-doh"},
-			},
-			Final: "cf-doh",
-		},
+		Description: "国内直连域名并发查询阿里与腾讯 DoH，UDP 用于引导解析。海外域名按客户端分流策略解析",
+		Config:      splitDNSConfig(StrategyPreferIPv4),
 	},
 	{
 		ID: DNSPresetRemoteDoH, Name: "全部 DoH（隐私优先）",
-		Description: "全部查询走 Cloudflare/Google DoH，抗污染最好；首次解析延迟略高",
+		Description: "默认并发查询 Cloudflare 与 Google DoH，节点地址单独解析",
 		Config: DNSConfig{
 			Strategy: StrategyPreferIPv4,
-			Servers: []DNSServer{
-				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
-				{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
-			},
-			Final: "cf-doh",
+			Servers:  []DNSServer{cfDoH, googleDoH},
+			Final:    cfDoH.Tag,
 		},
 	},
 	{
 		ID: DNSPresetDualStackIPv6, Name: "双栈 IPv6 优先",
-		Description: "国内外分流且优先使用 IPv6 解析，适合具备双栈网络、缓解 IPv4 晚高峰拥堵的场景",
-		Config: DNSConfig{
-			Strategy: StrategyPreferIPv6,
-			Servers: []DNSServer{
-				{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
-				{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
-				{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "223.5.5.5", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
-				{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "1.12.12.12", ServerPort: 443, Path: "/dns-query", Detour: "direct"},
-				{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"},
-				{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"},
-			},
-			Rules: []DNSRule{
-				{DomainSuffix: "cn", Server: "ali-doh"},
-				{DomainSuffix: "qq.com,baidu.com,taobao.com,jd.com,bilibili.com", Server: "ali-doh"},
-			},
-			Final: "cf-doh",
-		},
+		Description: "沿用国内外分流，sing-box 优先使用 IPv6，Mihomo 开启双栈",
+		Config:      splitDNSConfig(StrategyPreferIPv6),
 	},
+}
+
+// IsEncrypted 判断服务器是否使用加密 DNS 协议。
+func (s DNSServer) IsEncrypted() bool {
+	return s.Type == DNSTypeHTTPS || s.Type == DNSTypeH3 || s.Type == DNSTypeTLS
+}
+
+// IsDirectEncrypted 识别显式直连或未指定出站的国内公共加密 DNS。
+func (s DNSServer) IsDirectEncrypted() bool {
+	if !s.IsEncrypted() || s.FromPolicyGroup {
+		return false
+	}
+	if s.Detour != "" {
+		return s.Detour == "direct"
+	}
+	switch strings.ToLower(strings.Trim(strings.TrimSpace(s.Server), "[]")) {
+	case "223.5.5.5", "223.6.6.6", "1.12.12.12", "120.53.53.53", "dns.alidns.com", "doh.pub", "dot.pub":
+		return true
+	}
+	return false
+}
+
+// DomesticDoHBackup 只为未改动的国内预设规则返回第二台并发查询的 DoH 服务器。
+func (d *DNSConfig) DomesticDoHBackup(rule DNSRule) (DNSServer, bool) {
+	return dnsPodDoH, slices.Contains(domesticRules, rule) && d.hasDomesticDoHPair()
+}
+
+func (d *DNSConfig) hasDomesticDoHPair() bool {
+	return slices.Contains(d.Servers, aliDoH) && slices.Contains(d.Servers, dnsPodDoH)
+}
+
+// RemoteDoHBackup 只为预设的默认海外 DoH 返回第二台并发查询的服务器。
+func (d *DNSConfig) RemoteDoHBackup() (DNSServer, bool) {
+	return googleDoH, d.Final == cfDoH.Tag && slices.Contains(d.Servers, cfDoH) && slices.Contains(d.Servers, googleDoH)
 }
 
 // DefaultDNSConfig 默认 DNS 配置（国内外分流预设，返回独立切片副本避免污染全局预设）。
@@ -265,8 +292,8 @@ func (d *DNSConfig) DirectResolver() (tag string, synthetic bool) {
 // sing-box 1.14 的远程 DNS transport 强制 DirectResolver，无 detour 的域名型 DNS 服务器必须显式
 // 补齐 domain_resolver，否则内核启动会报 missing domain resolver；带 detour 的域名型 DNS 则交由
 // detour 指向的上游代理远端解析。
-func (d *DNSConfig) serverJSON() (dns map[string]any, directTag string, needRouteResolve bool) {
-	base := d.JSON()
+func (d *DNSConfig) serverJSON(directRules []RuleEntry) (dns map[string]any, directTag string, needRouteResolve bool) {
+	base := d.JSON(directRules)
 	if base == nil {
 		return nil, "", false
 	}
@@ -304,8 +331,8 @@ func IsIPAddr(server string) bool {
 	return err == nil
 }
 
-// JSON 渲染为内核 dns 段（未启用返回 nil）。
-func (d *DNSConfig) JSON() map[string]any {
+// JSON 将手工分流和直连路由一起渲染为 sing-box 的 dns 段（未启用返回 nil）。
+func (d *DNSConfig) JSON(directRules []RuleEntry) map[string]any {
 	if d == nil || !d.Enabled || len(d.Servers) == 0 {
 		return nil
 	}
@@ -317,7 +344,7 @@ func (d *DNSConfig) JSON() map[string]any {
 	if d.Strategy != "" {
 		dns["strategy"] = d.Strategy
 	}
-	if rules := d.rulesJSON(); len(rules) > 0 {
+	if rules := d.rulesJSON(directRules); len(rules) > 0 {
 		dns["rules"] = rules
 	}
 	if d.Final != "" {
@@ -346,28 +373,6 @@ func (s DNSServer) json() map[string]any {
 		server["detour"] = s.Detour
 	}
 	return server
-}
-
-// rulesJSON 渲染 DNS 分流规则（route 动作指向服务器 tag）。
-func (d *DNSConfig) rulesJSON() []map[string]any {
-	rules := make([]map[string]any, 0, len(d.Rules))
-	for _, r := range d.Rules {
-		rule := map[string]any{"action": "route", "server": r.Server}
-		if items := SplitRuleValue(r.Domain); len(items) > 0 {
-			rule["domain"] = items
-		}
-		if items := SplitRuleValue(r.DomainSuffix); len(items) > 0 {
-			rule["domain_suffix"] = items
-		}
-		if items := SplitRuleValue(r.DomainKeyword); len(items) > 0 {
-			rule["domain_keyword"] = items
-		}
-		if len(rule) == 2 {
-			continue // 无任何匹配条件，跳过
-		}
-		rules = append(rules, rule)
-	}
-	return rules
 }
 
 // FieldError 带字段定位的配置错误（前端可精确提示到表单项）。

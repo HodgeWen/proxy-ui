@@ -9,7 +9,7 @@
     <a href="https://github.com/HodgeWen/proxy-ui/releases"><img src="https://img.shields.io/github/v/release/HodgeWen/proxy-ui?label=release&color=38bdf8" alt="Release" /></a>
     <a href="https://github.com/HodgeWen/proxy-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HodgeWen/proxy-ui/ci.yml?branch=main&label=CI" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white" alt="Go 1.26+" />
-    <img src="https://img.shields.io/badge/sing--box-1.14.4-4ae3b5" alt="sing-box 1.14.4" />
+    <img src="https://img.shields.io/badge/sing--box-1.14.9-4ae3b5" alt="sing-box 1.14.9" />
     <img src="https://img.shields.io/badge/Vue-3-42b883?logo=vue.js&logoColor=white" alt="Vue 3" />
   </p>
 
@@ -117,6 +117,8 @@ If the database version is lower than v2 (no automatic migration) or higher than
 
 3. Create the only admin account with that code. There are no default credentials; the code is invalidated as soon as setup succeeds.
 
+Before importing or refreshing a sing-box subscription, upgrade the client core to **1.14 or later** for parallel DNS queries. Mihomo users can refresh their subscriptions directly. With both TUN and Fake-IP enabled, Clash Verge Rev 2.6.0 copies the global IPv6 setting to DNS. Check the effective `dns.ipv6` value if you selected IPv4 only.
+
 ## Architecture
 
 One binary, two runtime forms: the master runs the local kernel, embedded Vue SPA, REST API, subscription endpoints, stats recorder and node Hub; `proxy-ui node` runs only the embedded kernel and an HTTPS agent. The master connects to nodes (HTTPS + Bearer), pushes on save and pulls traffic deltas every two seconds.
@@ -126,7 +128,7 @@ flowchart LR
     Browser["Browser / Vue 3 SPA"] -->|REST + SSE| API["Gin API / auth"]
     API --> DB[("SQLite")]
     API --> AI["AI proxy / tool registry"]
-    API --> Kernel["sing-box 1.14.4<br/>local kernel"]
+    API --> Kernel["sing-box 1.14.9<br/>local kernel"]
     API --> Hub["agent Hub"]
     Hub -->|"push config / pull stats"| Node["Node<br/>sing-box + agent"]
     API --> Sub["/sub/:token"]
@@ -140,7 +142,7 @@ flowchart LR
 | Layer | Choice |
 | --- | --- |
 | Language / runtime | Go 1.26; TypeScript (Node 26 + bun) |
-| Kernel | `github.com/sagernet/sing-box v1.14.4` (linked as a library) |
+| Kernel | `github.com/sagernet/sing-box v1.14.9` (linked as a library) |
 | Frameworks | Gin; Vue 3 + Vue Router + Pinia + `@veltra/desktop` + `@veltra/ai` |
 | Data | SQLite (glebarez/sqlite + GORM, pure Go, no CGO) |
 | Build | go modules; bun + Vite; frontend `dist` embedded via `go:embed` |
@@ -170,4 +172,4 @@ Without `with_v2ray_api`, per-user traffic accounting disappears and quota enfor
 
 [MIT](LICENSE) © 2026 HodgeWen
 
-The panel's own source code is released under MIT. The embedded sing-box kernel is licensed under [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.4/LICENSE), and the released binaries that include it are distributed under GPL-3.0 as a whole.
+The panel's own source code is released under MIT. The embedded sing-box kernel is licensed under [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.9/LICENSE), and the released binaries that include it are distributed under GPL-3.0 as a whole.

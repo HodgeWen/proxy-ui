@@ -1,6 +1,6 @@
 # 代码地图
 
-> 内核以库形式内嵌（`github.com/sagernet/sing-box v1.14.4`），构建需带 `with_v2ray_api` 等标签，详见 `.agents/docs/SPEC-core-embedded.md`。
+> 内核以库形式内嵌（`github.com/sagernet/sing-box v1.14.9`），构建需带 `with_v2ray_api` 等标签，详见 `.agents/docs/SPEC-core-embedded.md`。
 
 ## 树
 
@@ -90,5 +90,5 @@ graph TD
 - **配额执行**：本机与各节点 `Collector` 每秒经 v2ray 统计 gRPC 读 `user>>>` 与 `inbound>>>` 计数器，差分后分别进入本机 `Drain` / 节点批次；主控 `Recorder` 每 5 秒单事务批量累加进 `user_traffics` / `token_traffics`，同时 upsert 5 分钟 `traffic_buckets` 与 `inbound_event_buckets`（失败重试不丢数）→ flush 成功即对本轮有流量的 token 调 `api.ReconcileQuotaTokens` 即时核对，超限/到期/停用则置 `InboundUser.enabled=false`（30s `ReconcileQuota` 循环兜底）→ `buildKernelConfig(serverID)` 只输出该服务器的启用用户（无用户的入站跳过），推送到全部服务器，订阅端点返回 403
 - **分时与健康度**：`GET /api/stats/traffic-series` 按 `scope=total|inbound` 聚合 `traffic_buckets`，`GET /api/stats/inbound-health` 聚合 `inbound_event_buckets`；都是 5 分钟落库、30 天保留，前端按浏览器时区对齐小时/6 小时桶
 - **保存即热应用**：任一写 handler 落库成功后调 `api.applyKernelConfig`（`applyMu` 串行化）→ 本机 `buildKernelConfig(0)` 聚合入站+用户/出站/规则/DNS，各远程服务器并发 `buildKernelConfig(serverID)` → 本机 `core.CheckConfig` + `core.Apply`（配置未变跳过；失败由 Manager 回滚 `lastGood`），远程 `hub.Apply` 同步 PUT 配置（节点侧校验/应用/失败回滚）→ 任一服务器失败时 `applyThenOK` 仍写成功响应、msg 按「本机: …；服务器名: …」携带原因（前端 `request()` 对非 ok msg 弹警告；数据保留），本机失败置 `pendingChanges`、远程 pending 由 Hub 记录，仪表盘/服务器页常驻黄条直到应用成功。不存在「应用配置」接口与按钮
-- **DNS 双端生效**：设置页保存到 `SettingDNS` → `BuildConfig` 写入服务端 `dns` 段与 `route.default_domain_resolver`，并随订阅下发（mihomo 渲染等价 `dns:` 段）
+- **DNS 双端生效**：设置页保存到 `SettingDNS` → `BuildConfig` 与 `RenderSingBox` 共用 `DNSConfig.JSON` 生成并发查询和直连域名规则，分别设置 `route.default_domain_resolver`。`RenderClash` 根据分流策略决定能否省略 `direct-nameserver` 以复用缓存
 - **AI 工具调用**：前端 `@veltra/ai` 编排工具循环 → POST `/api/ai/tools/call` → api 按名回落业务模块 → 结果回灌模型；对话本体按供应商经 `/api/ai/providers/:id/chat` 代理上游 SSE（transport 元数据来自 `GET /api/ai/transport`）
