@@ -712,9 +712,9 @@ func TestClashDNSServerIPv6(t *testing.T) {
 		{"TLS IPv6 默认端口", singbox.DNSServer{Type: singbox.DNSTypeTLS, Server: "2606:4700:4700::1111"}, "tls://[2606:4700:4700::1111]:853"},
 		{"HTTPS IPv6 默认端口", singbox.DNSServer{Type: singbox.DNSTypeHTTPS, Server: "2606:4700:4700::1111"}, "https://[2606:4700:4700::1111]/dns-query"},
 		{"HTTPS IPv6 自定义端口", singbox.DNSServer{Type: singbox.DNSTypeHTTPS, Server: "2606:4700:4700::1111", ServerPort: 8443, Path: "/q"}, "https://[2606:4700:4700::1111]:8443/q"},
-		{"H3 IPv6 默认端口", singbox.DNSServer{Type: singbox.DNSTypeH3, Server: "2606:4700:4700::1111"}, "h3://[2606:4700:4700::1111]/dns-query"},
-		{"H3 IPv6 已带方括号", singbox.DNSServer{Type: singbox.DNSTypeH3, Server: "[::1]"}, "h3://[::1]/dns-query"},
-		{"H3 IPv6 自定义端口", singbox.DNSServer{Type: singbox.DNSTypeH3, Server: "2606:4700:4700::1111", ServerPort: 8443}, "h3://[2606:4700:4700::1111]:8443/dns-query"},
+		{"H3 IPv6 默认端口", singbox.DNSServer{Type: singbox.DNSTypeH3, Server: "2606:4700:4700::1111"}, "https://[2606:4700:4700::1111]/dns-query#h3=true"},
+		{"H3 IPv6 已带方括号", singbox.DNSServer{Type: singbox.DNSTypeH3, Server: "[::1]"}, "https://[::1]/dns-query#h3=true"},
+		{"H3 IPv6 自定义端口", singbox.DNSServer{Type: singbox.DNSTypeH3, Server: "2606:4700:4700::1111", ServerPort: 8443}, "https://[2606:4700:4700::1111]:8443/dns-query#h3=true"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -722,6 +722,15 @@ func TestClashDNSServerIPv6(t *testing.T) {
 				t.Errorf("clashDNSServer(%+v) = %q, want %q", tt.srv, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestClashDNSServerAddrH3Detour DoH3 走代理时，出站名与 h3=true 同在一个 # 片段内，用 & 连接。
+func TestClashDNSServerAddrH3Detour(t *testing.T) {
+	srv := singbox.DNSServer{Type: singbox.DNSTypeH3, Server: "1.1.1.1"}
+	got := clashDNSServerAddr(srv, "proxy", true, map[string]bool{"proxy": true})
+	if want := "https://1.1.1.1/dns-query#h3=true&proxy"; got != want {
+		t.Errorf("clashDNSServerAddr = %q, want %q", got, want)
 	}
 }
 
@@ -1103,12 +1112,12 @@ func TestRenderClashCNDirectSplitDNS(t *testing.T) {
 		wantDirectPool := []string{
 			"https://dns.alidns.com/dns-query",
 			"tls://dot.pub:853",
-			"h3://dns.alidns.com/dns-query",
+			"https://dns.alidns.com/dns-query#h3=true",
 		}
 		wantNameserver := []string{
 			"https://dns.alidns.com/dns-query",
 			"tls://dot.pub:853",
-			"h3://dns.alidns.com/dns-query",
+			"https://dns.alidns.com/dns-query#h3=true",
 		}
 		wantRemote := []string{"https://1.1.1.1/dns-query#proxy"}
 

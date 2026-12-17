@@ -534,17 +534,26 @@ func clashDNSServerAddr(s singbox.DNSServer, proxyGroup string, routeRemoteViaPr
 			detour = proxyGroup
 		}
 		if !strings.ContainsAny(detour, "#&") {
-			return base + "#" + detour
+			return withDNSDetour(base, detour)
 		}
 		return base
 	}
 	if routeRemoteViaProxy && proxyGroup != "" && !strings.ContainsAny(proxyGroup, "#&") && s.IsEncrypted() && !s.IsDirectEncrypted() {
-		return base + "#" + proxyGroup
+		return withDNSDetour(base, proxyGroup)
 	}
 	return base
 }
 
+// withDNSDetour 把出站名并入 DNS 地址的 # 片段；已有参数（如 h3=true）时用 & 连接。
+func withDNSDetour(base, detour string) string {
+	if strings.Contains(base, "#") {
+		return base + "&" + detour
+	}
+	return base + "#" + detour
+}
+
 // clashDNSServer 把单个 DNS 服务器映射为 mihomo 的服务器地址串。
+// mihomo / Concord 没有 h3:// 协议头，DoH3 写作 https://...#h3=true。
 func clashDNSServer(s singbox.DNSServer) string {
 	port := s.ServerPort
 	host := strings.Trim(s.Server, "[]")
@@ -571,14 +580,17 @@ func clashDNSServer(s singbox.DNSServer) string {
 		if path == "" {
 			path = "/dns-query"
 		}
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
 		if port == 0 || port == 443 {
-			addr := s.Server
+			addr = s.Server
 			if strings.Contains(s.Server, ":") {
 				addr = "[" + host + "]"
 			}
-			return fmt.Sprintf("%s://%s%s", s.Type, addr, path)
 		}
-		return fmt.Sprintf("%s://%s%s", s.Type, net.JoinHostPort(host, strconv.Itoa(port)), path)
+		if s.Type == singbox.DNSTypeH3 {
+			return "https://" + addr + path + "#h3=true"
+		}
+		return "https://" + addr + path
 	}
 	return s.Server
 }
