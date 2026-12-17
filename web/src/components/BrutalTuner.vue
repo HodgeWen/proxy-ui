@@ -68,14 +68,14 @@ onBeforeUnmount(reset)
 </script>
 
 <template>
-  <u-form-item label="Brutal 调优" span="full" class="brutal-item">
+  <u-form-item label="下行带宽测速" span="full" class="brutal-item">
     <div class="brutal-tuner">
       <div v-if="ignoreClientBandwidth" class="brutal-notice brutal-notice--blocked">
         请先关闭「忽略客户端带宽设置」，否则 Brutal 带宽不会生效。
       </div>
       <template v-else>
         <p class="brutal-hint">
-          请先在客户端选定待测节点，让 <code>speed.cloudflare.com</code> 走该节点。每次下载约 19 MB，推荐值根据浏览器当前线路估算。
+          通过当前浏览器下载 Cloudflare 测速文件（约 19 MB），估算上面「下行带宽上限」的推荐值。测速前请先在本地代理客户端连上当前节点，并确保 <code>speed.cloudflare.com</code> 走该节点代理，否则测的不是此节点的速度。
         </p>
         <template v-if="report">
           <div class="brutal-results">
@@ -122,7 +122,7 @@ onBeforeUnmount(reset)
             <span v-if="progress" role="status">{{ progress.phase }} {{ progress.percent }}%</span>
           </div>
         </template>
-        <p v-if="report && !adopted" class="brutal-footnote">采用只填写下行带宽。保存后会影响该入站的所有用户。</p>
+        <p v-if="report && !adopted" class="brutal-footnote">点击「采用推荐值」只会填入上面的下行带宽，保存后会对该入站的所有用户生效。</p>
       </template>
     </div>
   </u-form-item>
