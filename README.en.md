@@ -119,6 +119,12 @@ If the database version is lower than v2 (no automatic migration) or higher than
 
 Before importing or refreshing a sing-box subscription, upgrade the client core to **1.14 or later** for parallel DNS queries. Mihomo users can refresh their subscriptions directly. With both TUN and Fake-IP enabled, Clash Verge Rev 2.6.0 copies the global IPv6 setting to DNS. Check the effective `dns.ipv6` value if you selected IPv4 only.
 
+### Hysteria2 downlink bandwidth tuning
+
+Select the node in your client and make sure the browser reaches `speed.cloudflare.com` through it. Edit an existing Hysteria2 inbound, expand **Advanced**, turn off **Ignore client bandwidth settings**, and select **Start test**. Each test downloads up to about 19 MB. The panel estimates a Brutal download rate from browser throughput and latency both at idle and during the download. It cannot verify the exit node or switch between rates to test them individually.
+
+**Use recommendation** fills in only the download rate. Saving affects everyone on this inbound. Refresh the subscription on each client.
+
 ## Architecture
 
 One binary, two runtime forms: the master runs the local kernel, embedded Vue SPA, REST API, subscription endpoints, stats recorder and node Hub; `proxy-ui node` runs only the embedded kernel and an HTTPS agent. The master connects to nodes (HTTPS + Bearer), pushes on save and pulls traffic deltas every two seconds.

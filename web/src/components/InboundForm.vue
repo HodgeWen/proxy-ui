@@ -28,6 +28,7 @@ import type { Component, PropType } from 'vue'
 import { copy, o } from '@cat-kit/core'
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useTemplateRef } from 'vue'
 
+import BrutalTuner from './BrutalTuner.vue'
 import DialogFooter from './DialogFooter.vue'
 import FormGroupCard from './FormGroupCard.vue'
 import { useAppNavigate } from '../app-navigation'
@@ -109,7 +110,9 @@ const SchemaField = defineComponent({
 const visible = shallowRef(false)
 const def = shallowRef<ProtocolDef>(PROTOCOL_DEFS[0])
 const editing = shallowRef<Inbound | null>(null)
-const form = reactive<Record<string, unknown> & { name?: string; listenPort?: number; serverId?: number }>({})
+const form = reactive<
+  Record<string, unknown> & { name?: string; listenPort?: number; serverId?: number; downMbps?: number }
+>({})
 const formRef = useTemplateRef<FormExposed>('formRef')
 const certs = shallowRef<Certificate[]>([])
 const servers = shallowRef<ServerInfo[]>([])
@@ -145,6 +148,11 @@ const availableCerts = computed(() =>
   isRemote.value ? certs.value.filter((cert) => cert.mode !== 'path') : certs.value,
 )
 const advancedFields = computed(() => [...def.value.advanced, ...(def.value.tls ? TLS_ADVANCED : [])])
+/** 测速触顶判断用已保存的下行上限，不受表单未保存修改影响 */
+const savedDownMbps = computed(() => {
+  const cfg = editing.value?.config
+  return !cfg?.ignoreClientBandwidth && typeof cfg?.downMbps === 'number' ? cfg.downMbps : undefined
+})
 /** 协议要求必须启用 TLS 时不再渲染开关（始终开启），只保留其余 TLS 字段 */
 const tlsFields = computed(() =>
   def.value.tlsRequired ? TLS_FIELDS.filter((f) => f.field !== 'tls.enabled') : TLS_FIELDS,
@@ -430,8 +438,22 @@ defineExpose({ openCreate, openEdit })
         <SchemaField v-for="d in CDN_FIELDS" :key="d.field" :def="d" :model="form" :certs="availableCerts" />
       </FormGroupCard>
 
-      <FormGroupCard v-if="advancedFields.length" v-model:collapsed="advancedCollapsed" title="高级选项">
-        <SchemaField v-for="d in advancedFields" :key="d.field" :def="d" :model="form" :certs="availableCerts" />
+      <FormGroupCard
+        v-if="advancedFields.length"
+        v-model:collapsed="advancedCollapsed"
+        title="高级选项"
+        :class="{ 'hy2-advanced': def.protocol === 'hysteria2' }"
+      >
+        <template v-for="d in advancedFields" :key="d.field">
+          <SchemaField :def="d" :model="form" :certs="availableCerts" />
+          <BrutalTuner
+            v-if="visible && editing && def.protocol === 'hysteria2' && d.field === 'bbrProfile'"
+            :key="editing.id"
+            v-model:down-mbps="form.downMbps"
+            :ignore-client-bandwidth="!!form.ignoreClientBandwidth"
+            :current-down-mbps="savedDownMbps"
+          />
+        </template>
       </FormGroupCard>
 
       <div v-if="notes.length" class="form-notes">
@@ -455,6 +477,13 @@ defineExpose({ openCreate, openEdit })
 </template>
 
 <style scoped>
+@media (max-width: 640px) {
+  /* 双列栅格在手机上会把下行带宽的数值挤出输入框。 */
+  .hy2-advanced :deep(.u-grid) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
 .form-intro {
   margin-bottom: 14px;
   padding: 10px 12px;
