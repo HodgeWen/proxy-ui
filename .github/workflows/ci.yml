@@ -38,7 +38,7 @@ jobs:
           key: ${{ runner.os }}-bun-${{ hashFiles('web/bun.lock') }}
           restore-keys: ${{ runner.os }}-bun-
       - run: bun install --frozen-lockfile
-      - run: bun run build # 含 vue-tsc 类型检查
+      - run: bun run build # 含 TypeScript 7 类型检查
 
   backend:
     name: Go 测试

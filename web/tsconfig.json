@@ -16,5 +16,12 @@
     "useDefineForClassFields": true,
     "skipLibCheck": true
   },
+  "contentMappers": [
+    {
+      "package": "@vue/content-mapper",
+      "extensions": [".vue"],
+      "include": ["src/**/*"]
+    }
+  ],
   "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue", "vite.config.ts"]
 }

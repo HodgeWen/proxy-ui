@@ -9,7 +9,7 @@
     <a href="https://github.com/HodgeWen/proxy-ui/releases"><img src="https://img.shields.io/github/v/release/HodgeWen/proxy-ui?label=release&color=38bdf8" alt="Release" /></a>
     <a href="https://github.com/HodgeWen/proxy-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HodgeWen/proxy-ui/ci.yml?branch=main&label=CI" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white" alt="Go 1.26+" />
-    <img src="https://img.shields.io/badge/sing--box-1.14.9-4ae3b5" alt="sing-box 1.14.9" />
+    <img src="https://img.shields.io/badge/sing--box-1.14.10-4ae3b5" alt="sing-box 1.14.10" />
     <img src="https://img.shields.io/badge/Vue-3-42b883?logo=vue.js&logoColor=white" alt="Vue 3" />
   </p>
 
@@ -141,7 +141,7 @@ flowchart LR
     Browser["浏览器 / Vue 3 SPA"] -->|REST + SSE| API["Gin API / 鉴权"]
     API --> DB[("SQLite")]
     API --> AI["AI 代理 / 工具注册表"]
-    API --> Kernel["sing-box 1.14.9<br/>本机内核"]
+    API --> Kernel["sing-box 1.14.10<br/>本机内核"]
     API --> Hub["agent Hub"]
     Hub -->|"HTTPS 推送配置 / 回收增量"| Node["节点<br/>sing-box + agent"]
     API --> Sub["/sub/:token"]
@@ -155,10 +155,10 @@ flowchart LR
 | 层 | 选型 |
 | --- | --- |
 | 语言 / runtime | Go 1.26；TypeScript（Node 26 + bun） |
-| 内核 | `github.com/sagernet/sing-box v1.14.9`（库内嵌） |
+| 内核 | `github.com/sagernet/sing-box v1.14.10`（库内嵌） |
 | 框架 | Gin；Vue 3 + Vue Router + Pinia + `@veltra/desktop` + `@veltra/ai` |
 | 数据 | SQLite（glebarez/sqlite + GORM，纯 Go 无 CGO） |
-| 构建 | go modules；bun + Vite；前端 `dist` 经 `go:embed` 嵌入 |
+| 构建 | go modules；bun + Vite+；前端 `dist` 经 `go:embed` 嵌入 |
 | 部署 | 单二进制（主控 / `node` 子命令）+ GitHub Releases + 主控 / 节点自更新 |
 
 > **为什么内核必须内置**：官方 Release 二进制未编入 `with_v2ray_api`，拿不到按用户流量；Clash API 的连接元数据也没有用户字段。只有把内核作为库编进来并启用该标签，共享入站下的按用户配额才成立。
@@ -168,7 +168,7 @@ flowchart LR
 需要 Go 1.26+ 与 [bun](https://bun.sh)。
 
 ```bash
-make dev     # 同起前后端（Vite 热更新，访问 http://localhost:5173，开发数据在 .devdata/）
+make dev     # 同起前后端（Vite+ 热更新，访问 http://localhost:5173，开发数据在 .devdata/）
 make test    # 运行全部 Go 测试（已内置必需的内核构建标签）
 make build   # 前端构建 + linux/amd64、darwin/arm64 交叉编译，产物在 bin/
 ```
@@ -185,4 +185,4 @@ make build   # 前端构建 + linux/amd64、darwin/arm64 交叉编译，产物�
 
 [MIT](LICENSE) © 2026 HodgeWen
 
-面板源码以 MIT 许可发布；内嵌的 sing-box 内核为 [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.9/LICENSE) 许可，包含它的发行二进制整体按 GPL-3.0 分发。
+面板源码以 MIT 许可发布；内嵌的 sing-box 内核为 [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.10/LICENSE) 许可，包含它的发行二进制整体按 GPL-3.0 分发。

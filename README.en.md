@@ -9,7 +9,7 @@
     <a href="https://github.com/HodgeWen/proxy-ui/releases"><img src="https://img.shields.io/github/v/release/HodgeWen/proxy-ui?label=release&color=38bdf8" alt="Release" /></a>
     <a href="https://github.com/HodgeWen/proxy-ui/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HodgeWen/proxy-ui/ci.yml?branch=main&label=CI" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white" alt="Go 1.26+" />
-    <img src="https://img.shields.io/badge/sing--box-1.14.9-4ae3b5" alt="sing-box 1.14.9" />
+    <img src="https://img.shields.io/badge/sing--box-1.14.10-4ae3b5" alt="sing-box 1.14.10" />
     <img src="https://img.shields.io/badge/Vue-3-42b883?logo=vue.js&logoColor=white" alt="Vue 3" />
   </p>
 
@@ -134,7 +134,7 @@ flowchart LR
     Browser["Browser / Vue 3 SPA"] -->|REST + SSE| API["Gin API / auth"]
     API --> DB[("SQLite")]
     API --> AI["AI proxy / tool registry"]
-    API --> Kernel["sing-box 1.14.9<br/>local kernel"]
+    API --> Kernel["sing-box 1.14.10<br/>local kernel"]
     API --> Hub["agent Hub"]
     Hub -->|"push config / pull stats"| Node["Node<br/>sing-box + agent"]
     API --> Sub["/sub/:token"]
@@ -148,10 +148,10 @@ flowchart LR
 | Layer | Choice |
 | --- | --- |
 | Language / runtime | Go 1.26; TypeScript (Node 26 + bun) |
-| Kernel | `github.com/sagernet/sing-box v1.14.9` (linked as a library) |
+| Kernel | `github.com/sagernet/sing-box v1.14.10` (linked as a library) |
 | Frameworks | Gin; Vue 3 + Vue Router + Pinia + `@veltra/desktop` + `@veltra/ai` |
 | Data | SQLite (glebarez/sqlite + GORM, pure Go, no CGO) |
-| Build | go modules; bun + Vite; frontend `dist` embedded via `go:embed` |
+| Build | go modules; bun + Vite+; frontend `dist` embedded via `go:embed` |
 | Deployment | Single binary (master / `node` subcommand) + GitHub Releases + master / node self-update |
 
 > **Why the kernel must be embedded**: official sing-box release binaries are not built with `with_v2ray_api`, so per-user traffic is unavailable; Clash API connection metadata has no user field either. Only an embedded kernel with that tag makes per-user quotas work on shared inbound ports.
@@ -161,7 +161,7 @@ flowchart LR
 Go 1.26+ and [bun](https://bun.sh) are required.
 
 ```bash
-make dev     # run frontend + backend (Vite HMR on http://localhost:5173, dev data in .devdata/)
+make dev     # run frontend + backend (Vite+ HMR on http://localhost:5173, dev data in .devdata/)
 make test    # all Go tests (kernel build tags included)
 make build   # frontend build + linux/amd64 and darwin/arm64 cross-compile into bin/
 ```
@@ -178,4 +178,4 @@ Without `with_v2ray_api`, per-user traffic accounting disappears and quota enfor
 
 [MIT](LICENSE) © 2026 HodgeWen
 
-The panel's own source code is released under MIT. The embedded sing-box kernel is licensed under [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.9/LICENSE), and the released binaries that include it are distributed under GPL-3.0 as a whole.
+The panel's own source code is released under MIT. The embedded sing-box kernel is licensed under [GPL-3.0](https://github.com/SagerNet/sing-box/blob/v1.14.10/LICENSE), and the released binaries that include it are distributed under GPL-3.0 as a whole.

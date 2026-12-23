@@ -3,31 +3,31 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build && touch dist/.gitkeep",
-    "preview": "vite preview"
+    "dev": "vp dev",
+    "build": "tsc --runExternalCode --noEmit && vp build && touch dist/.gitkeep",
+    "preview": "vp preview"
   },
   "dependencies": {
-    "@cat-kit/core": "^1.2.2",
-    "@cat-kit/fe": "^1.2.2",
-    "@veltra/ai": "^2.8.4",
-    "@veltra/compositions": "^2.8.1",
-    "@veltra/desktop": "^2.8.1",
-    "@veltra/directives": "^2.8.1",
-    "@veltra/icons": "^1.5.4",
-    "@veltra/styles": "^2.8.1",
-    "@veltra/utils": "^2.8.1",
+    "@cat-kit/core": "^1.3.0",
+    "@cat-kit/fe": "^1.3.0",
+    "@veltra/ai": "^3.0.0",
+    "@veltra/compositions": "^2.9.0",
+    "@veltra/desktop": "^2.9.0",
+    "@veltra/directives": "^2.9.0",
+    "@veltra/icons": "^1.5.5",
+    "@veltra/styles": "^2.9.0",
+    "@veltra/utils": "^2.9.0",
     "chart.js": "^4.6.3",
     "etiket": "^1.1.0",
-    "pinia": "^4.1.0",
-    "vue": "^3.5.47",
-    "vue-router": "^5.7.0"
+    "pinia": "^4.1.1",
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.6"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.1.1",
-    "sass-embedded": "^1.109.0",
-    "typescript": "^6.0.3",
-    "vite": "^8.4.2",
-    "vue-tsc": "^3.4.1"
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/content-mapper": "^4.0.0-alpha.17",
+    "sass-embedded": "^2.3.0",
+    "typescript": "^7.1.2",
+    "vite-plus": "^1.11.1"
   }
 }

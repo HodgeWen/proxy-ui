@@ -27,7 +27,7 @@ dev-web: ## 只起前端 dev server（/api 代理到 DEV_ADDR）
 run: web-build ## 交付形态：构建前端后以单二进制运行（go:embed 产物）
 	go run -tags $(BUILD_TAGS) . --addr $(DEV_ADDR) --data $(DEV_DATA)
 
-web-build: ## 构建前端（含 vue-tsc 类型检查）
+web-build: ## 构建前端（含 TypeScript 7 类型检查）
 	cd web && bun run build
 
 build: ## 发布构建：前端 + linux/darwin 交叉编译（含内置内核）
