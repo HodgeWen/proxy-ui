@@ -6,6 +6,7 @@ import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { runSpeedTest } from '../brutal-speed'
 import type { SpeedTestProgress, SpeedTestReport } from '../brutal-speed'
+import { t } from '../i18n'
 
 const downMbps = defineModel<number | undefined>('downMbps')
 const props = defineProps<{
@@ -44,7 +45,7 @@ async function startTest(): Promise<void> {
     if (controller === current) report.value = result
   } catch (error) {
     if (controller !== current) return
-    errorText.value = error instanceof Error ? error.message : '测速失败，请重试'
+    errorText.value = error instanceof Error ? error.message : t('测速失败，请重试')
   } finally {
     if (controller === current) {
       controller = null
@@ -68,39 +69,41 @@ onBeforeUnmount(reset)
 </script>
 
 <template>
-  <u-form-item label="下行带宽测速" span="full" class="brutal-item">
+  <u-form-item :label="t('下行带宽测速')" span="full" class="brutal-item">
     <div class="brutal-tuner">
       <div v-if="ignoreClientBandwidth" class="brutal-notice brutal-notice--blocked">
-        请先关闭「忽略客户端带宽设置」，否则 Brutal 带宽不会生效。
+        {{ t('请先关闭「忽略客户端带宽设置」，否则 Brutal 带宽不会生效。') }}
       </div>
       <template v-else>
         <p class="brutal-hint">
-          通过当前浏览器下载 Cloudflare 测速文件（约 19 MB），估算上面「下行带宽上限」的推荐值。测速前请先在本地代理客户端连上当前节点，并确保 <code>speed.cloudflare.com</code> 走该节点代理，否则测的不是此节点的速度。
+          {{ t('通过当前浏览器下载 Cloudflare 测速文件（约 19 MB），估算上面「下行带宽上限」的推荐值。测速前请先在本地代理客户端连上当前节点，并确保') }}
+          <code>speed.cloudflare.com</code>
+          {{ t('走该节点代理，否则测的不是此节点的速度。') }}
         </p>
         <template v-if="report">
           <div class="brutal-results">
             <div class="brutal-metric">
-              <span>实测下行</span>
+              <span>{{ t('实测下行') }}</span>
               <strong>{{ report.downloadMbps.toFixed(1) }} Mbps</strong>
             </div>
             <div class="brutal-metric">
-              <span>空闲延迟</span>
+              <span>{{ t('空闲延迟') }}</span>
               <strong>{{ report.idleMs.toFixed(1) }} ms</strong>
             </div>
             <div class="brutal-metric">
-              <span>负载延迟</span>
+              <span>{{ t('负载延迟') }}</span>
               <strong>{{ report.loadedMs.toFixed(1) }} ms</strong>
             </div>
             <div class="brutal-metric brutal-metric--recommend">
-              <span>推荐下行</span>
+              <span>{{ t('推荐下行') }}</span>
               <strong>{{ report.recommendedMbps }} Mbps</strong>
             </div>
           </div>
           <p class="brutal-reason">{{ report.reason }}</p>
           <div class="brutal-controls">
-            <u-button type="primary" @click="adopt">采用推荐值</u-button>
-            <u-button @click="startTest">重新测速</u-button>
-            <span v-if="adopted" class="brutal-status--ok" role="status">已填入下行带宽，保存后请刷新客户端订阅。</span>
+            <u-button type="primary" @click="adopt">{{ t('采用推荐值') }}</u-button>
+            <u-button @click="startTest">{{ t('重新测速') }}</u-button>
+            <span v-if="adopted" class="brutal-status--ok" role="status">{{ t('已填入下行带宽，保存后请刷新客户端订阅。') }}</span>
           </div>
         </template>
         <template v-else>
@@ -117,12 +120,12 @@ onBeforeUnmount(reset)
           </div>
           <div v-if="errorText" role="alert" class="brutal-notice brutal-notice--error">{{ errorText }}</div>
           <div class="brutal-controls">
-            <u-button v-if="progress" @click="reset">取消测速</u-button>
-            <u-button v-else type="primary" @click="startTest">{{ errorText ? '重试' : '开始测速' }}</u-button>
+            <u-button v-if="progress" @click="reset">{{ t('取消测速') }}</u-button>
+            <u-button v-else type="primary" @click="startTest">{{ errorText ? t('重试') : t('开始测速') }}</u-button>
             <span v-if="progress" role="status">{{ progress.phase }} {{ progress.percent }}%</span>
           </div>
         </template>
-        <p v-if="report && !adopted" class="brutal-footnote">点击「采用推荐值」只会填入上面的下行带宽，保存后会对该入站的所有用户生效。</p>
+        <p v-if="report && !adopted" class="brutal-footnote">{{ t('点击「采用推荐值」只会填入上面的下行带宽，保存后会对该入站的所有用户生效。') }}</p>
       </template>
     </div>
   </u-form-item>

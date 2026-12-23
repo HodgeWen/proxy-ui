@@ -751,6 +751,7 @@ func (a *API) inboundUserViews() ([]inboundUserView, error) {
 func (a *API) registerInboundAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_inbounds",
+		Defer:       true,
 		Description: "列出面板全部入站（含所属服务器、协议、监听地址与端口、启用状态、连接层配置、用户数与弱配置警示）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -759,6 +760,7 @@ func (a *API) registerInboundAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "get_inbound_template",
+		Defer:       true,
 		Description: "按协议返回入站默认连接层配置模板（VLESS 含预生成 Reality 密钥对、Shadowsocks 含随机 PSK）及协议能力标记，新建或改协议前建议先获取",
 		Parameters: toolParams(map[string]any{
 			"protocol": toolProp("string", "入站协议", singbox.SupportedProtocols...),
@@ -788,6 +790,7 @@ func (a *API) registerInboundAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "list_inbound_users",
+		Defer:       true,
 		Description: "列出全部入站用户（订阅用户勾选入站生成的认证身份，含所属入站、用户名、启用/暂停状态）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -795,7 +798,8 @@ func (a *API) registerInboundAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "create_inbound",
+		Name:  "create_inbound",
+		Defer: true,
 		Description: "创建入站（真实监听）。入站只配连接层参数，用户凭据通过订阅用户勾选入站创建；" +
 			"listenPort 省略或 0 时自动分配随机空闲端口（Cloudflare CDN 回源常用 443/2053/2083/2087/2096/8443 等）；" +
 			"注意新入站在无启用用户时不会写入内核配置，需再创建或更新订阅用户勾选该入站；保存后内核立即按新配置重建",
@@ -826,7 +830,8 @@ func (a *API) registerInboundAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "update_inbound",
+		Name:  "update_inbound",
+		Defer: true,
 		Description: "按 ID 更新入站；仅更新给出的顶层字段。注意：config 若提供则为整块替换（不会局部合并），" +
 			"修改 config 前必须先调用 list_inbounds 读取原 config，保留 Reality 密钥对、obfsPassword、psk 等既有字段后再整体传入；变更 protocol 时必须提供完整 config",
 		Parameters: toolParams(map[string]any{
@@ -854,6 +859,7 @@ func (a *API) registerInboundAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_inbound",
+		Defer:        true,
 		Description:  "按 ID 删除入站（连同其下全部用户与累计流量）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "入站 ID")}, "id"),
 		NeedsConfirm: true,

@@ -1,4 +1,6 @@
 // Hysteria2 Brutal 下行带宽：浏览器端测速（固定 speed.cloudflare.com）与可解释推荐。
+import { t } from './i18n'
+
 export const SPEED_TEST_ENDPOINT = 'https://speed.cloudflare.com/__down'
 
 const WARMUP_BYTES = 64 * 1024
@@ -8,8 +10,6 @@ const ROUNDS = 3
 const MIN_PARTIAL_BYTES = 32 * 1024
 const DOWNLOAD_TIMEOUT = 7000
 const PROBE_TIMEOUT = 4000
-const RETRY_MESSAGE = '测速失败，请确认客户端已连接待测节点后重试'
-const SLOW_MESSAGE = '当前线路过慢，实测不足 1 Mbps，暂时无法给出可靠的 Brutal 推荐，请重试'
 
 export type SpeedTestFetch = (url: string, init: RequestInit) => Promise<Response>
 
@@ -46,7 +46,7 @@ export interface RecommendDownMbpsInput {
 /** 中位数（忽略非有限值），空样本抛错 */
 export function median(values: readonly number[]): number {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
-  if (!sorted.length) throw new Error('没有有效样本')
+  if (!sorted.length) throw new Error(t('没有有效样本'))
   const mid = Math.floor(sorted.length / 2)
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
 }
@@ -59,9 +59,11 @@ function clamp(value: number, min: number, max: number): number {
 export function recommendDownMbps(input: RecommendDownMbpsInput): { mbps: number; reason: string } {
   const { downloadMbps, idleMs, loadedMs, loadedJitterMs = 0, currentDownMbps = 0 } = input
   if (![downloadMbps, idleMs, loadedMs].every((v) => Number.isFinite(v) && v > 0)) {
-    throw new Error('测速结果无效，请重试')
+    throw new Error(t('测速结果无效，请重试'))
   }
-  if (downloadMbps < 1) throw new Error(SLOW_MESSAGE)
+  if (downloadMbps < 1) {
+    throw new Error(t('当前线路过慢，实测不足 1 Mbps，暂时无法给出可靠的 Brutal 推荐，请重试'))
+  }
   // 从 6% 起预留带宽。优先考虑下载引入的排队时间和波动，长距离线路的基础延迟权重较低。
   const deltaRatio = Math.max(0, loadedMs - idleMs) / Math.max(idleMs, 20)
   const margin = clamp(
@@ -75,12 +77,12 @@ export function recommendDownMbps(input: RecommendDownMbpsInput): { mbps: number
   const mbps = clamp(Math.round(downloadMbps * (1 - margin)), 1, Math.floor(downloadMbps))
   const current = Math.round(currentDownMbps)
   if (margin < 0.25 && downloadMbps >= current * 0.7 && downloadMbps <= current * 1.1 && mbps < current) {
-    return { mbps: current, reason: '实测速度接近已保存的限速，建议保留现值，避免重复下调。' }
+    return { mbps: current, reason: t('实测速度接近已保存的限速，建议保留现值，避免重复下调。') }
   }
   const reserve = Math.round(margin * 100)
   const reason = margin >= 0.3
-    ? `下载时延迟升高或波动较大，建议预留约 ${reserve}% 的带宽。`
-    : `根据下载时的延迟变化和波动，建议预留约 ${reserve}% 的带宽。`
+    ? t('下载时延迟升高或波动较大，建议预留约 {reserve}% 的带宽。', { reserve })
+    : t('根据下载时的延迟变化和波动，建议预留约 {reserve}% 的带宽。', { reserve })
   return { mbps, reason }
 }
 
@@ -117,7 +119,7 @@ async function fetchSample(options: SampleOptions): Promise<Sample> {
     })
     if (response.redirected || response.status !== 200 || !response.body) {
       controller.abort()
-      throw new Error('测速响应无效')
+      throw new Error(t('测速响应无效'))
     }
     reader = response.body.getReader()
     let startedProbe = false
@@ -161,22 +163,22 @@ export async function runSpeedTest(options: SpeedTestOptions = {}): Promise<Spee
   const idleSamples: number[] = []
   signal.throwIfAborted()
   try {
-    onProgress?.({ phase: '预热连接', percent: 3 })
+    onProgress?.({ phase: t('预热连接'), percent: 3 })
     await fetchSample({ ...base, bytes: WARMUP_BYTES, timeoutMs: PROBE_TIMEOUT })
     for (let i = 0; i < 3; i++) {
       signal.throwIfAborted()
-      onProgress?.({ phase: `测量空闲延迟 ${i + 1}/3`, percent: 10 + i * 6 })
+      onProgress?.({ phase: t('测量空闲延迟 {current}/{total}', { current: i + 1, total: 3 }), percent: 10 + i * 6 })
       idleSamples.push((await fetchSample({ ...base, bytes: PROBE_BYTES, timeoutMs: PROBE_TIMEOUT })).durationMs)
     }
   } catch {
     signal.throwIfAborted()
-    throw new Error(RETRY_MESSAGE)
+    throw new Error(t('测速失败，请确认客户端已连接待测节点后重试'))
   }
 
   const pairs: { mbps: number; loadedMs: number }[] = []
   for (let round = 0; round < ROUNDS; round++) {
     signal.throwIfAborted()
-    onProgress?.({ phase: `下载测速 ${round + 1}/${ROUNDS}`, percent: 30 + round * 20 })
+    onProgress?.({ phase: t('下载测速 {current}/{total}', { current: round + 1, total: ROUNDS }), percent: 30 + round * 20 })
     // 首包之前还没有下载负载。探测和下载并行，每轮等两者都结束后才开始下一轮。
     let probe: Promise<Sample | null> | undefined
     const sample = await fetchSample({
@@ -194,7 +196,7 @@ export async function runSpeedTest(options: SpeedTestOptions = {}): Promise<Spee
       pairs.push({ mbps: (sample.bytes * 8) / sample.durationMs / 1000, loadedMs: loaded.durationMs })
     }
   }
-  if (pairs.length < 2) throw new Error(RETRY_MESSAGE)
+  if (pairs.length < 2) throw new Error(t('测速失败，请确认客户端已连接待测节点后重试'))
 
   const downloadMbps = median(pairs.map((pair) => pair.mbps))
   const loadedSamples = pairs.map((pair) => pair.loadedMs)

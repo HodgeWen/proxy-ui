@@ -30,10 +30,12 @@ import { useEnabledOverride } from '../composables/useEnabledOverride'
 import { confirmAction } from '../confirm-action'
 import { dialogStyle } from '../dialog-style'
 import { usePageActionsTarget } from '../embedded-page'
-import { PROTOCOL_DEFS, listenLabel, protocolDef } from '../inbound-schema'
+import { t } from '../i18n'
+import { getProtocolDefs, listenLabel, protocolDef } from '../inbound-schema'
 
-const recommended = PROTOCOL_DEFS.filter((p) => p.recommended)
-const classic = PROTOCOL_DEFS.filter((p) => !p.recommended)
+const protocolDefs = computed(() => getProtocolDefs())
+const recommended = computed(() => protocolDefs.value.filter((p) => p.recommended))
+const classic = computed(() => protocolDefs.value.filter((p) => !p.recommended))
 
 /** 嵌入 AI 右侧面板时把页级操作投进嵌入页头，经典模式仍投递 #page-actions */
 const pageActionsTarget = usePageActionsTarget()
@@ -52,9 +54,9 @@ const serverFilter = shallowRef(-1)
 let reqSeq = 0
 
 const serverFilterOptions = computed(() => [
-  { label: '全部服务器', value: -1 },
+  { label: t('全部服务器'), value: -1 },
   ...servers.value.map((server) => ({
-    label: `${server.name}${server.online ? '' : '（离线）'}`,
+    label: `${server.name}${server.online ? '' : t('（离线）')}`,
     value: server.id,
   })),
 ])
@@ -68,17 +70,19 @@ function serverOnline(serverId: number): boolean {
 
 const inboundForm = useTemplateRef<InstanceType<typeof InboundForm>>('inboundForm')
 
-const columns = defineTableColumns([
-  { key: 'name', name: '名称', minWidth: 160 },
-  { key: 'server', name: '服务器', width: 120 },
-  { key: 'protocol', name: '协议', width: 150 },
-  { key: 'listen', name: '监听', width: 170 },
-  { key: 'users', name: '用户数', width: 90, align: 'center' },
-  { key: 'warnings', name: '警示', width: 90, align: 'center' },
-  { key: 'enabled', name: '启用', width: 80, align: 'center' },
-  // 通用操作列固定在最右侧（两项操作单行内容约 130px + 单元格左右 padding 16px，再留少量余量）
-  { key: 'actions', name: '操作', width: 160, align: 'center', fixed: 'right' },
-])
+const columns = computed(() =>
+  defineTableColumns([
+    { key: 'name', name: t('名称'), minWidth: 160 },
+    { key: 'server', name: t('服务器'), width: 120 },
+    { key: 'protocol', name: t('协议'), width: 150 },
+    { key: 'listen', name: t('监听'), width: 170 },
+    { key: 'users', name: t('用户数'), width: 90, align: 'center' },
+    { key: 'warnings', name: t('警示'), width: 90, align: 'center' },
+    { key: 'enabled', name: t('启用'), width: 80, align: 'center' },
+    // 通用操作列固定在最右侧（两项操作单行内容约 130px + 单元格左右 padding 16px，再留少量余量）
+    { key: 'actions', name: t('操作'), width: 160, align: 'center', fixed: 'right' },
+  ]),
+)
 
 async function refresh(): Promise<void> {
   const seq = ++reqSeq
@@ -114,26 +118,32 @@ const { rowEnabled, togglingId, toggle: handleToggle } = useEnabledOverride(
     await setInboundEnabled(row.id, enabled)
     inbounds.value = inbounds.value.map((item) => (item.id === row.id ? { ...item, enabled } : item))
     enabledTotal.value = Math.max(0, enabledTotal.value + (enabled ? 1 : -1))
-    message.success(enabled ? '入站已启用并已生效' : '入站已停用，其下全部用户已随之下线')
+    message.success(enabled ? t('入站已启用并已生效') : t('入站已停用，其下全部用户已随之下线'))
   },
 )
 
 /** 危险操作：删除入站会连带删除其全部用户、流量记录与订阅绑定，二次确认 */
 async function handleDelete(row: Inbound): Promise<void> {
   const extra = row.userCount
-    ? `，其下 ${row.userCount} 个用户、累计流量记录以及这些用户在订阅里的绑定也会一起删除`
+    ? t('，其下 {count} 个用户、累计流量记录以及这些用户在订阅里的绑定也会一起删除', {
+        count: row.userCount,
+      })
     : ''
   const ok = await confirmAction(
-    '删除入站',
-    `确认删除「${row.name}」（${listenLabel(row.listen, row.listenPort)}）吗${extra}？删除后不可恢复。`,
+    t('删除入站'),
+    t('确认删除「{name}」（{listen}）吗{extra}？删除后不可恢复。', {
+      name: row.name,
+      listen: listenLabel(row.listen, row.listenPort),
+      extra,
+    }),
     true,
-    '删除',
+    t('删除'),
   )
   if (!ok) return
   deletingId.value = row.id
   try {
     await deleteInbound(row.id)
-    message.success('入站已删除')
+    message.success(t('入站已删除'))
     await refresh()
   } catch {
     // 错误已由请求封装统一提示
@@ -159,14 +169,14 @@ onMounted(async () => {
 
 <template>
   <Teleport defer :to="pageActionsTarget">
-    <u-button @click="appNavigate('/certs')">证书管理</u-button>
+    <u-button @click="appNavigate('/certs')">{{ t('证书管理') }}</u-button>
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-    <u-button v-if="total > 0" type="primary" @click="pickerVisible = true">新建入站</u-button>
+    <u-button v-if="total > 0" type="primary" @click="pickerVisible = true">{{ t('新建入站') }}</u-button>
   </Teleport>
 
   <ListSurface :loading="loading">
     <template #meta>
-      共 {{ total }} 个入站 · {{ enabledTotal }} 个已启用
+      {{ t('共 {total} 个入站 · {enabled} 个已启用', { total, enabled: enabledTotal }) }}
     </template>
     <template #actions>
       <u-select v-model="serverFilter" :options="serverFilterOptions" />
@@ -176,15 +186,15 @@ onMounted(async () => {
       <template #empty>
         <EmptyState
           v-if="!loading"
-          title="暂无入站"
-          description="先创建一个入站（协议 + 监听地址/端口 + TLS 等），再到「订阅用户」页勾选它，为使用者生成节点"
-          cta-text="新建入站"
+          :title="t('暂无入站')"
+          :description="t('先创建一个入站（协议 + 监听地址/端口 + TLS 等），再到「订阅用户」页勾选它，为使用者生成节点')"
+          :cta-text="t('新建入站')"
           @cta="pickerVisible = true"
         />
       </template>
       <template #column:server="{ rowData }">
         <u-tag :type="rowData.serverId ? (serverOnline(rowData.serverId) ? 'success' : 'danger') : 'info'">
-          {{ rowData.serverName || '本机' }}{{ rowData.serverId && !serverOnline(rowData.serverId) ? ' · 离线' : '' }}
+          {{ rowData.serverName || t('本机') }}{{ rowData.serverId && !serverOnline(rowData.serverId) ? t(' · 离线') : '' }}
         </u-tag>
       </template>
       <template #column:protocol="{ rowData }">
@@ -196,7 +206,7 @@ onMounted(async () => {
         <span class="mono">{{ listenLabel(rowData.listen, rowData.listenPort) }}</span>
       </template>
       <template #column:users="{ rowData }">
-        <span :class="{ 'cell-dim': !rowData.userCount }">{{ rowData.userCount }} 个</span>
+        <span :class="{ 'cell-dim': !rowData.userCount }">{{ t('{count} 个', { count: rowData.userCount }) }}</span>
       </template>
       <template #column:warnings="{ rowData }">
         <u-tag v-if="rowData.warnings?.length" type="warning" :title="rowData.warnings.join('\n')">
@@ -214,8 +224,8 @@ onMounted(async () => {
       </template>
       <template #column:actions="{ rowData }">
         <u-action-group :loading="deletingId === rowData.id">
-          <u-action @run="inboundForm?.openEdit(rowData as Inbound)">编辑</u-action>
-          <u-action type="danger" @run="handleDelete(rowData as Inbound)">删除</u-action>
+          <u-action @run="inboundForm?.openEdit(rowData as Inbound)">{{ t('编辑') }}</u-action>
+          <u-action type="danger" @run="handleDelete(rowData as Inbound)">{{ t('删除') }}</u-action>
         </u-action-group>
       </template>
     </u-table>
@@ -231,10 +241,10 @@ onMounted(async () => {
   </ListSurface>
 
   <!-- 新建入口：推荐组排前分组展示 -->
-  <u-dialog v-model="pickerVisible" title="新建入站" :style="dialogStyle(640)">
-    <p class="picker-tip">选择协议后填写监听地址、端口与连接层参数；端口留空会自动分配一个随机空闲端口。</p>
+  <u-dialog v-model="pickerVisible" :title="t('新建入站')" :style="dialogStyle(640)">
+    <p class="picker-tip">{{ t('选择协议后填写监听地址、端口与连接层参数；端口留空会自动分配一个随机空闲端口。') }}</p>
     <div class="proto-group">
-      <p class="proto-group-title">推荐</p>
+      <p class="proto-group-title">{{ t('推荐') }}</p>
       <div class="proto-grid">
         <button v-for="p in recommended" :key="p.protocol" class="proto-card" type="button" @click="startCreate(p.protocol)">
           <span class="proto-name">{{ p.name }}</span>
@@ -243,7 +253,7 @@ onMounted(async () => {
       </div>
     </div>
     <div class="proto-group">
-      <p class="proto-group-title">经典</p>
+      <p class="proto-group-title">{{ t('经典') }}</p>
       <div class="proto-grid">
         <button v-for="p in classic" :key="p.protocol" class="proto-card" type="button" @click="startCreate(p.protocol)">
           <span class="proto-name">{{ p.name }}</span>

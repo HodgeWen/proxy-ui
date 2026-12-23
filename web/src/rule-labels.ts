@@ -1,16 +1,18 @@
-/** 路由规则展示标签：规则列表的匹配条件与编辑弹窗的一句话预览共用的匹配方式中文短名 */
+/** 路由规则展示标签：规则列表的匹配条件与编辑弹窗的一句话预览共用的匹配方式短名 */
+import { t } from './i18n'
+
 export function matchMethodLabel(method: string): string {
   switch (method) {
     case 'exact':
-      return '精确'
+      return t('精确')
     case 'suffix':
-      return '后缀'
+      return t('后缀')
     case 'keyword':
-      return '关键字'
+      return t('关键字')
     case 'regex':
-      return '正则'
+      return t('正则')
     case 'cidr':
-      return '网段'
+      return t('网段')
     default:
       return method
   }

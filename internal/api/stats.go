@@ -144,6 +144,7 @@ func (a *API) trafficRows() ([]userTrafficRow, error) {
 func (a *API) registerStatsAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "get_kernel_status",
+		Defer:       true,
 		Description: "查询 sing-box 内核运行状态（内置内核、是否运行、版本、运行时长，以及 pendingChanges 是否有已保存配置未生效而内核跑在回滚配置上）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -152,6 +153,7 @@ func (a *API) registerStatsAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "get_kernel_logs",
+		Defer:       true,
 		Description: "查询内核最近日志",
 		Parameters: toolParams(map[string]any{
 			"limit": map[string]any{"type": "integer", "description": "返回的最近行数，缺省 100"},
@@ -171,6 +173,7 @@ func (a *API) registerStatsAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "get_realtime_stats",
+		Defer:       true,
 		Description: "查询实时流量速率：当前上行/下行速率（字节/秒）与采样时间",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -179,6 +182,7 @@ func (a *API) registerStatsAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "get_user_traffic",
+		Defer:       true,
 		Description: "查询按订阅用户聚合的持久化上下行累计流量（与订阅页 usedBytes 同口径，含零流量用户）；每行带当前节点明细与已移除节点的历史流量提示，面板重启不丢失",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {

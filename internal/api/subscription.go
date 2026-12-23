@@ -698,6 +698,7 @@ func detectPublicIPv6s() []string {
 func (a *API) registerTokenAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_subscription_tokens",
+		Defer:       true,
 		Description: "列出全部订阅用户（含匿名 token、名称、配额、已用流量、到期时间、停用状态与各自节点）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -705,7 +706,8 @@ func (a *API) registerTokenAITools() {
 		},
 	})
 	a.ai.Register(ai.Tool{
-		Name: "preview_subscription",
+		Name:  "preview_subscription",
+		Defer: true,
 		Description: "按订阅用户 ID 预览其订阅配置的真实渲染内容（与页面预览一致）；" +
 			"忽略停用、配额与到期状态，只要有启用中的节点就返回完整配置，无节点时报明确原因",
 		Parameters: toolParams(map[string]any{
@@ -739,7 +741,8 @@ func (a *API) registerTokenAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "create_subscription_token",
+		Name:  "create_subscription_token",
+		Defer: true,
 		Description: "创建订阅用户（客户端免登录拉取订阅链接）。nodeInbounds 给出要勾选的入站 ID，" +
 			"每个入站内会为该用户创建一个独立凭据的用户身份（共享入站端口），即该用户的一个节点",
 		Parameters: toolParams(map[string]any{
@@ -758,6 +761,7 @@ func (a *API) registerTokenAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "update_subscription_token",
+		Defer:       true,
 		Description: "更新订阅用户：名称、流量配额、到期时间、勾选的入站（会在入站内创建/移除该用户的身份）。保存后内核立即按新配置重建",
 		Parameters: toolParams(map[string]any{
 			"id":                toolProp("integer", "订阅用户 ID"),
@@ -781,6 +785,7 @@ func (a *API) registerTokenAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "set_subscription_token_revoked",
+		Defer:       true,
 		Description: "停用（revoked=true）或恢复启用（revoked=false）指定订阅用户；停用后该用户各入站节点从内核移除且订阅返回 404/失效，保存后立即热应用",
 		Parameters: toolParams(map[string]any{
 			"id":      toolProp("integer", "订阅用户 ID"),
@@ -799,6 +804,7 @@ func (a *API) registerTokenAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_subscription_token",
+		Defer:        true,
 		Description:  "按 ID 删除订阅用户（连同其全部节点与累计流量）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "订阅用户 ID")}, "id"),
 		NeedsConfirm: true,
@@ -815,6 +821,7 @@ func (a *API) registerTokenAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "reset_subscription_token",
+		Defer:        true,
 		Description:  "按 ID 重置订阅链接（换新随机值并恢复可用，旧链接立即失效）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "订阅用户 ID")}, "id"),
 		NeedsConfirm: true,
@@ -828,6 +835,7 @@ func (a *API) registerTokenAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "reset_user_traffic",
+		Defer:        true,
 		Description:  "按 ID 清零某订阅用户全部节点的累计流量（配额已用尽的用户会随之恢复）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "订阅用户 ID")}, "id"),
 		NeedsConfirm: true,

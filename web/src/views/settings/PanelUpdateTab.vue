@@ -7,6 +7,7 @@ import { computed, onActivated, shallowRef } from 'vue'
 import { fetchHealth } from '../../api/auth'
 import { fetchPanelVersions, updatePanel } from '../../api/panel'
 import type { ReleaseVersion } from '../../api/panel'
+import { t } from '../../i18n'
 
 /** 面板当前版本与可用版本 */
 const panelVersion = shallowRef('')
@@ -43,15 +44,15 @@ async function checkPanelUpdate() {
 async function handlePanelUpdate() {
   if (!latestPanel.value) return
   panelUpdating.value = true
-  panelPhase.value = '正在下载并替换面板二进制…'
+  panelPhase.value = t('正在下载并替换面板二进制…')
   try {
     const { version } = await updatePanel('')
-    panelPhase.value = `已更新到 ${version}，面板正在重启，等待服务恢复…`
+    panelPhase.value = t('已更新到 {version}，面板正在重启，等待服务恢复…', { version })
     if (await waitPanelOnline(version)) {
-      message.success(`面板已更新到 ${version}`)
+      message.success(t('面板已更新到 {version}', { version }))
       window.location.reload()
     } else {
-      message.warn('面板服务恢复超时，请稍后手动刷新查看')
+      message.warn(t('面板服务恢复超时，请稍后手动刷新查看'))
       panelPhase.value = ''
     }
   } catch {
@@ -82,33 +83,33 @@ onActivated(checkPanelUpdate)
 
 <template>
   <u-card class="settings-card">
-    <u-card-header>面板更新</u-card-header>
+    <u-card-header>{{ t('面板更新') }}</u-card-header>
     <u-card-content>
       <div class="info-meta">
-        <span>当前版本：<strong>{{ panelVersion || (panelChecking ? '检查中…' : '未知') }}</strong></span>
-        <span>最新稳定版：<strong>{{ latestPanel?.tag ?? (panelChecking ? '检查中…' : '未检查') }}</strong></span>
-        <u-tag v-if="panelState === 'latest'" type="success">已是最新版</u-tag>
+        <span>{{ t('当前版本：') }}<strong>{{ panelVersion || (panelChecking ? t('检查中…') : t('未知')) }}</strong></span>
+        <span>{{ t('最新稳定版：') }}<strong>{{ latestPanel?.tag ?? (panelChecking ? t('检查中…') : t('未检查')) }}</strong></span>
+        <u-tag v-if="panelState === 'latest'" type="success">{{ t('已是最新版') }}</u-tag>
       </div>
       <div class="ops-row">
-        <u-button :loading="panelChecking" @click="checkPanelUpdate">检查更新</u-button>
+        <u-button :loading="panelChecking" @click="checkPanelUpdate">{{ t('检查更新') }}</u-button>
         <u-button
           v-if="panelState === 'available'"
           type="primary"
           :loading="panelUpdating"
           @click="handlePanelUpdate"
         >
-          一键更新
+          {{ t('一键更新') }}
         </u-button>
         <u-button v-else-if="panelState === 'latest'" :loading="panelUpdating" @click="handlePanelUpdate">
-          重装最新版
+          {{ t('重装最新版') }}
         </u-button>
-        <u-button v-else disabled>一键更新</u-button>
+        <u-button v-else disabled>{{ t('一键更新') }}</u-button>
       </div>
       <p v-if="!panelChecking && panelState === 'unchecked'" class="hint">
-        尚未获取可用版本，「一键更新」待「检查更新」完成后可用。
+        {{ t('尚未获取可用版本，「一键更新」待「检查更新」完成后可用。') }}
       </p>
       <p v-if="panelPhase" class="hint">{{ panelPhase }}</p>
-      <p class="hint">更新会替换面板二进制并自动重启进程，数据与配置保留；内核随面板一同升级。</p>
+      <p class="hint">{{ t('更新会替换面板二进制并自动重启进程，数据与配置保留；内核随面板一同升级。') }}</p>
     </u-card-content>
   </u-card>
 </template>

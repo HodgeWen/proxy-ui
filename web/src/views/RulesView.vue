@@ -14,18 +14,20 @@ import { UTabs } from '@veltra/desktop'
 import type { TabItem } from '@veltra/desktop'
 import { computed, onMounted, shallowRef } from 'vue'
 
+import { t } from '../i18n'
+
 const { initialTab = 'routes' } = defineProps<{
   /** 嵌入 AI 面板时直达的页签 */
   initialTab?: 'routes' | 'sets' | 'groups' | 'final'
 }>()
 
-const activeTab = shallowRef(initialTab)
-const tabs: TabItem[] = [
-  { key: 'routes', name: '路由规则' },
-  { key: 'sets', name: '规则集' },
-  { key: 'groups', name: '策略组' },
-  { key: 'final', name: '兜底与默认' },
-]
+const activeTab = shallowRef<string>(initialTab)
+const tabs = computed<TabItem[]>(() => [
+  { key: 'routes', name: t('路由规则') },
+  { key: 'sets', name: t('规则集') },
+  { key: 'groups', name: t('策略组') },
+  { key: 'final', name: t('兜底与默认') },
+])
 
 const rules = shallowRef<RuleRecord[]>([])
 const ruleSets = shallowRef<RuleSet[]>([])
@@ -39,25 +41,25 @@ const finalOutbound = shallowRef<string | undefined>('')
 
 /** 出站 tag 选项：direct/拦截 + 启用中的自定义出站 + 启用中的策略组 */
 const outboundOptions = computed(() => [
-  { label: 'direct（直连）', value: 'direct' },
-  { label: 'block（拦截）', value: 'block' },
+  { label: t('direct（直连）'), value: 'direct' },
+  { label: t('block（拦截）'), value: 'block' },
   // direct 出站由固定选项承担，避免下拉里出现两个同名项
-  ...outboundTags.value.filter((t) => t !== 'direct').map((t) => ({ label: t, value: t })),
+  ...outboundTags.value.filter((tag) => tag !== 'direct').map((tag) => ({ label: tag, value: tag })),
   // 停用的策略组不进配置，不能作为出站供选择
   ...groups.value
     .filter((g) => g.enabled)
-    .map((g) => ({ label: `${g.name}（策略组）`, value: g.name })),
+    .map((g) => ({ label: `${g.name}${t('（策略组）')}`, value: g.name })),
 ])
 
 /** 策略组成员候选：只服务客户端订阅，可选入站节点、direct 与其它策略组 */
 const memberOptions = computed(() => [
-  { label: 'direct（直连）', value: 'direct' },
+  { label: t('direct（直连）'), value: 'direct' },
   ...inbounds.value
     .filter((i) => i.enabled)
-    .map((i) => ({ label: `${i.name}（入站节点）`, value: i.name })),
+    .map((i) => ({ label: `${i.name}${t('（入站节点）')}`, value: i.name })),
   ...groups.value
     .filter((g) => g.enabled)
-    .map((g) => ({ label: `${g.name}（策略组）`, value: g.name })),
+    .map((g) => ({ label: `${g.name}${t('（策略组）')}`, value: g.name })),
 ])
 
 /** 拉取页面全部数据；供挂载与各子卡片的 changed 事件复用 */

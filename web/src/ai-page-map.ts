@@ -2,6 +2,7 @@
 // 只有映射表内的读工具会在 AiWorkspace 中附加 renderTo: 'panel'；映射表外读工具与全部写工具只用调用卡片。
 import type { Component } from 'vue'
 
+import { t } from './i18n'
 import CertsView from './views/CertsView.vue'
 import DashboardView from './views/DashboardView.vue'
 import InboundsView from './views/InboundsView.vue'
@@ -26,7 +27,15 @@ const RULES_SUBTITLE = '决定什么流量走哪个出站：自上而下逐条�
 const SETTINGS_SUBTITLE = '账号、面板更新、AI 供应商、DNS（主题在底部导航的主题抽屉）'
 const DASHBOARD_SUBTITLE = '内核运行状态、实时速率与流量趋势'
 
-export const AI_PAGE_MAP: Partial<Record<string, AiPageTarget>> = {
+interface AiPageEntry {
+  component: Component
+  panelTitle: string
+  title: string
+  subtitle: string
+  props: Record<string, unknown>
+}
+
+const AI_PAGE_ENTRIES: Partial<Record<string, AiPageEntry>> = {
   list_inbounds: {
     component: InboundsView,
     panelTitle: '入站列表',
@@ -127,6 +136,14 @@ export const AI_PAGE_MAP: Partial<Record<string, AiPageTarget>> = {
   },
 }
 
+/** 按工具名取当前语言的映射目标 */
 export function aiPageTarget(toolName: string): AiPageTarget | undefined {
-  return AI_PAGE_MAP[toolName]
+  const entry = AI_PAGE_ENTRIES[toolName]
+  if (!entry) return undefined
+  return {
+    ...entry,
+    panelTitle: t(entry.panelTitle),
+    title: t(entry.title),
+    subtitle: t(entry.subtitle),
+  }
 }

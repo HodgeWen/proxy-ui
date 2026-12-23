@@ -39,13 +39,15 @@ import ChartCanvas from '../components/ChartCanvas.vue'
 import type { ChartConfiguration, ChartDataset, TooltipItem } from '../utils/chart'
 import { useChartPalette, withAlpha } from '../utils/chart-theme'
 import type { ChartPalette } from '../utils/chart-theme'
+import { t } from '../i18n'
 import { formatBytes, formatUptime } from '../utils/format'
 
 const palette = useChartPalette()
 const appNavigate = useAppNavigate()
 const tipStyle = { maxWidth: '340px', lineHeight: '1.6' }
-const inboundHealthTip =
-  '握手失败、认证失败、异常断开与公网端口扫描都会被计入错误，用于反映入站连接健康度。'
+const inboundHealthTip = computed(() =>
+  t('握手失败、认证失败、异常断开与公网端口扫描都会被计入错误，用于反映入站连接健康度。'),
+)
 
 // ---------- 服务器与内核状态（本机 + 各节点） ----------
 // 状态只在保存配置、配额核对或节点心跳变化时才变；每 5 秒取一次以反映在线状态，
@@ -103,7 +105,7 @@ const sparklineConfig = computed<ChartConfiguration<'line'>>(() => {
       labels: samples.map((_, index) => index),
       datasets: [
         {
-          label: '上行',
+          label: t('上行'),
           data: samples.map((sample) => sample.up),
           borderColor: p.up.solid,
           backgroundColor: withAlpha(p.up, 0.1),
@@ -114,7 +116,7 @@ const sparklineConfig = computed<ChartConfiguration<'line'>>(() => {
           pointHoverRadius: 0,
         },
         {
-          label: '下行',
+          label: t('下行'),
           data: samples.map((sample) => sample.down),
           borderColor: p.down.solid,
           backgroundColor: withAlpha(p.down, 0.08),
@@ -163,10 +165,10 @@ const userStats = computed(() => ({
 
 type TrafficMode = 'today' | 'heatmap'
 const trafficMode = shallowRef<TrafficMode>('today')
-const trafficModeItems = [
-  { label: '今天', value: 'today' },
-  { label: '时段热力', value: 'heatmap' },
-]
+const trafficModeItems = computed(() => [
+  { label: t('今天'), value: 'today' },
+  { label: t('时段热力'), value: 'heatmap' },
+])
 const todaySeries = shallowRef<TrafficSeriesResp | null>(null)
 const heatmapSeries = shallowRef<TrafficSeriesResp | null>(null)
 const trafficChartLoading = shallowRef(true)
@@ -239,7 +241,7 @@ const todayChartConfig = computed<ChartConfiguration<'bar'>>(() => {
       labels: points.map((point) => hourLabel(point.start)),
       datasets: [
         {
-          label: '上行',
+          label: t('上行'),
           data: points.map((point) => point.up),
           backgroundColor: withAlpha(p.up, 0.82),
           hoverBackgroundColor: p.up.solid,
@@ -248,7 +250,7 @@ const todayChartConfig = computed<ChartConfiguration<'bar'>>(() => {
           borderSkipped: false,
         },
         {
-          label: '下行',
+          label: t('下行'),
           data: points.map((point) => point.down),
           backgroundColor: withAlpha(p.down, 0.72),
           hoverBackgroundColor: p.down.solid,
@@ -258,7 +260,9 @@ const todayChartConfig = computed<ChartConfiguration<'bar'>>(() => {
         },
       ],
     },
-    options: barOptions(p, true, (ctx) => `${ctx.dataset.label ?? ''}：${formatBytes(Number(ctx.raw))}`),
+    options: barOptions(p, true, (ctx) =>
+      t('{label}：{value}', { label: ctx.dataset.label ?? '', value: formatBytes(Number(ctx.raw)) }),
+    ),
   }
 })
 
@@ -284,9 +288,10 @@ const heatmap = computed(() => {
   const dayMap = new Map<string, HeatmapDay>()
   for (let offset = 6; offset >= 0; offset--) {
     const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset)
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
     const day: HeatmapDay = {
       key: `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`,
-      label: `周${'日一二三四五六'[date.getDay()]}`,
+      label: t(weekdays[date.getDay()]),
       dateLabel: `${date.getMonth() + 1}/${date.getDate()}`,
       cells: Array.from({ length: 24 }, (_, hour) => ({ hour, up: 0, down: 0, value: 0, intensity: 0 })),
     }
@@ -342,7 +347,12 @@ function heatCellStyle(cell: HeatmapCell): Record<string, string> {
 }
 
 function heatCellTitle(day: HeatmapDay, cell: HeatmapCell): string {
-  return `${day.label} ${pad2(cell.hour)}:00–${pad2((cell.hour + 1) % 24)}:00 · ${formatBytes(cell.value)}`
+  return t('{day} {start}–{end} · {value}', {
+    day: day.label,
+    start: `${pad2(cell.hour)}:00`,
+    end: `${pad2((cell.hour + 1) % 24)}:00`,
+    value: formatBytes(cell.value),
+  })
 }
 
 const heatmapGradient = computed(() => {
@@ -354,11 +364,11 @@ const heatmapGradient = computed(() => {
 
 type RankRange = 'today' | '7d' | '30d'
 const rankRange = shallowRef<RankRange>('today')
-const rankRangeItems = [
-  { label: '今天', value: 'today' },
-  { label: '近 7 天', value: '7d' },
-  { label: '近 30 天', value: '30d' },
-]
+const rankRangeItems = computed(() => [
+  { label: t('今天'), value: 'today' },
+  { label: t('近 7 天'), value: '7d' },
+  { label: t('近 30 天'), value: '30d' },
+])
 const serverTraffic = shallowRef<ServerTrafficResp | null>(null)
 const serverTrafficLoading = shallowRef(true)
 /** 排名卡点击选中的服务器；用于过滤下方入站趋势 */
@@ -407,10 +417,10 @@ function clearRankFilter(): void {
 
 type InboundRange = '24h' | '7d'
 const inboundRange = shallowRef<InboundRange>('24h')
-const inboundRangeItems = [
-  { label: '24 小时', value: '24h' },
-  { label: '近 7 天', value: '7d' },
-]
+const inboundRangeItems = computed(() => [
+  { label: t('24 小时'), value: '24h' },
+  { label: t('近 7 天'), value: '7d' },
+])
 const inboundSeries = shallowRef<TrafficSeriesResp | null>(null)
 const inboundLoading = shallowRef(true)
 
@@ -478,7 +488,11 @@ const inboundChartConfig = computed<ChartConfiguration<'bar'>>(() => {
     data: { labels, datasets },
     options: barOptions(p, true, (ctx) => {
       const dataset = ctx.dataset as InboundChartDataset
-      return `${dataset.label}：上行 ${formatBytes(dataset.up[ctx.dataIndex] ?? 0)} · 下行 ${formatBytes(dataset.down[ctx.dataIndex] ?? 0)}`
+      return t('{label}：上行 {up} · 下行 {down}', {
+        label: dataset.label ?? '',
+        up: formatBytes(dataset.up[ctx.dataIndex] ?? 0),
+        down: formatBytes(dataset.down[ctx.dataIndex] ?? 0),
+      })
     }),
   }
 })
@@ -537,7 +551,7 @@ const inboundHealthChartConfig = computed<ChartConfiguration<'bar'>>(() => {
     options: barOptions(
       p,
       true,
-      (ctx) => `${ctx.dataset.label ?? ''}：${Number(ctx.raw)} 个错误`,
+      (ctx) => t('{label}：{count} 个错误', { label: ctx.dataset.label ?? '', count: Number(ctx.raw) }),
       (value) => String(value),
     ),
   }
@@ -667,26 +681,26 @@ function formatRate(n: number): string {
   <div class="dashboard">
     <!-- pending：任一服务器有已保存配置未生效时必须常驻提示（而非只在保存时弹一次） -->
     <u-alert v-if="pendingServers.length" type="warning" class="dash-alert">
-      有配置未生效：{{ pendingServers.map((s) => s.name).join('、') }} 尚未应用成功，修正后重新保存相关配置可重试。
+      {{ t('有配置未生效：{names} 尚未应用成功，修正后重新保存相关配置可重试。', { names: pendingServers.map((s) => s.name).join(t('、')) }) }}
     </u-alert>
 
     <div class="dashboard-grid top-grid">
       <u-card class="dash-card">
         <u-card-header>
           <div class="card-title-group">
-            <span>实时速率</span>
-            <span class="title-note">最近 60 秒采样</span>
+            <span>{{ t('实时速率') }}</span>
+            <span class="title-note">{{ t('最近 60 秒采样') }}</span>
           </div>
         </u-card-header>
         <u-card-content class="fill-content">
           <div class="rate-body">
             <div class="rate-head">
               <div class="rate-metric">
-                <span class="stat-label">上传速率</span>
+                <span class="stat-label">{{ t('上传速率') }}</span>
                 <span class="stat-value is-up">{{ realtime ? formatRate(realtime.up) : 'N/A' }}</span>
               </div>
               <div class="rate-metric">
-                <span class="stat-label">下载速率</span>
+                <span class="stat-label">{{ t('下载速率') }}</span>
                 <span class="stat-value is-down">{{ realtime ? formatRate(realtime.down) : 'N/A' }}</span>
               </div>
             </div>
@@ -696,23 +710,23 @@ function formatRate(n: number): string {
       </u-card>
 
       <u-card class="dash-card">
-        <u-card-header>用户统计</u-card-header>
+        <u-card-header>{{ t('用户统计') }}</u-card-header>
         <u-card-content class="fill-content">
           <div class="user-total">
             <strong>{{ userStats.total }}</strong>
-            <span>位订阅用户</span>
+            <span>{{ t('位订阅用户') }}</span>
           </div>
           <div class="sub-stats">
             <div>
-              <span>停用</span>
+              <span>{{ t('已停用') }}</span>
               <strong>{{ userStats.revoked }}</strong>
             </div>
             <div>
-              <span>到期</span>
+              <span>{{ t('到期') }}</span>
               <strong>{{ userStats.expired }}</strong>
             </div>
             <div>
-              <span>超额</span>
+              <span>{{ t('超额') }}</span>
               <strong>{{ userStats.overQuota }}</strong>
             </div>
           </div>
@@ -723,34 +737,34 @@ function formatRate(n: number): string {
         <u-card-header>
           <div class="card-header-row">
             <div class="card-title-group">
-              <span>服务器状态</span>
-              <span class="title-note">点击查看明细</span>
+              <span>{{ t('服务器状态') }}</span>
+              <span class="title-note">{{ t('点击查看明细') }}</span>
             </div>
           </div>
         </u-card-header>
         <u-card-content class="fill-content">
-          <div v-if="!servers.length" class="kernel-error">正在加载服务器状态…</div>
+          <div v-if="!servers.length" class="kernel-error">{{ t('正在加载服务器状态…') }}</div>
           <div v-else class="server-total">
             <strong>{{ onlineCount }}</strong>
-            <span>/ {{ servers.length }} 台在线</span>
+            <span>/ {{ servers.length }} {{ t('台在线') }}</span>
           </div>
           <div class="server-flags">
             <div>
-              <span>离线</span>
+              <span>{{ t('离线') }}</span>
               <strong :class="{ 'is-warn': offlineCount > 0 }">{{ offlineCount }}</strong>
             </div>
             <div>
-              <span>待应用</span>
+              <span>{{ t('待应用') }}</span>
               <strong :class="{ 'is-warn': pendingServers.length > 0 }">{{ pendingServers.length }}</strong>
             </div>
           </div>
           <div class="sub-stats">
             <div>
-              <span>本机内核</span>
+              <span>{{ t('本机内核') }}</span>
               <strong>{{ status?.version ? `v${status.version}` : '-' }}</strong>
             </div>
             <div>
-              <span>本机运行时长</span>
+              <span>{{ t('本机运行时长') }}</span>
               <strong>{{ formatUptime(uptimeSeconds) }}</strong>
             </div>
           </div>
@@ -762,8 +776,8 @@ function formatRate(n: number): string {
       <u-card-header>
         <div class="card-header-row">
           <div class="card-title-group">
-            <span>流量时段分布</span>
-            <span class="title-note">分时数据从本次升级后开始累计，无法回填历史</span>
+            <span>{{ t('流量时段分布') }}</span>
+            <span class="title-note">{{ t('分时数据从本次升级后开始累计，无法回填历史') }}</span>
           </div>
           <u-segment v-model="trafficMode" :items="trafficModeItems" />
         </div>
@@ -772,19 +786,19 @@ function formatRate(n: number): string {
         <div v-if="trafficMode === 'today'" v-loading="trafficChartLoading && !todaySeries" class="chart-block">
           <div class="kpi-strip">
             <div class="kpi-item">
-              <span>今日总流量</span>
+              <span>{{ t('今日总流量') }}</span>
               <strong>{{ formatBytes(todayKPI.total) }}</strong>
             </div>
             <div class="kpi-item">
-              <span>上行 / 下行</span>
+              <span>{{ t('上行 / 下行') }}</span>
               <strong>{{ formatBytes(todayKPI.up) }} / {{ formatBytes(todayKPI.down) }}</strong>
             </div>
             <div class="kpi-item">
-              <span>高峰时段</span>
+              <span>{{ t('高峰时段') }}</span>
               <strong>{{ todayPeakLabel() }}</strong>
             </div>
             <div class="kpi-item">
-              <span>高峰占比</span>
+              <span>{{ t('高峰占比') }}</span>
               <strong>{{ todayKPI.total > 0 ? `${(todayKPI.share * 100).toFixed(0)}%` : '—' }}</strong>
             </div>
           </div>
@@ -794,11 +808,11 @@ function formatRate(n: number): string {
         <div v-else class="chart-block">
           <div class="kpi-strip">
             <div class="kpi-item">
-              <span>近 7 天总流量</span>
+              <span>{{ t('近 7 天总流量') }}</span>
               <strong>{{ formatBytes(heatmap.total) }}</strong>
             </div>
             <div class="kpi-item">
-              <span>最忙时段</span>
+              <span>{{ t('最忙时段') }}</span>
               <strong>{{ heatmap.maxLabel }}</strong>
             </div>
           </div>
@@ -826,10 +840,10 @@ function formatRate(n: number): string {
             </div>
           </div>
           <div class="heatmap-legend">
-            <span>低</span>
+            <span>{{ t('低') }}</span>
             <i :style="{ background: heatmapGradient }" />
-            <span>高</span>
-            <span class="heatmap-legend-note">格子越亮表示该时段流量越大</span>
+            <span>{{ t('高') }}</span>
+            <span class="heatmap-legend-note">{{ t('格子越亮表示该时段流量越大') }}</span>
           </div>
         </div>
       </u-card-content>
@@ -839,8 +853,8 @@ function formatRate(n: number): string {
       <u-card-header>
         <div class="card-header-row">
           <div class="card-title-group">
-            <span>服务器流量排名</span>
-            <span class="title-note">按入站归属汇总，点击服务器可筛选下方入站趋势</span>
+            <span>{{ t('服务器流量排名') }}</span>
+            <span class="title-note">{{ t('按入站归属汇总，点击服务器可筛选下方入站趋势') }}</span>
           </div>
           <u-segment v-model="rankRange" :items="rankRangeItems" />
         </div>
@@ -848,15 +862,15 @@ function formatRate(n: number): string {
       <u-card-content>
         <div class="kpi-strip kpi-strip--compact">
           <div class="kpi-item">
-            <span>区间总流量</span>
+            <span>{{ t('区间总流量') }}</span>
             <strong>{{ formatBytes(rankTotal) }}</strong>
           </div>
           <div class="kpi-item">
-            <span>在线服务器</span>
+            <span>{{ t('在线服务器') }}</span>
             <strong>{{ onlineCount }}/{{ servers.length }}</strong>
           </div>
           <div class="kpi-item">
-            <span>流量最高</span>
+            <span>{{ t('流量最高') }}</span>
             <strong>{{ rankTop }}</strong>
           </div>
         </div>
@@ -871,13 +885,13 @@ function formatRate(n: number): string {
           >
             <span class="rank-name">
               {{ row.name }}
-              <u-tag v-if="row.local" type="info">本机</u-tag>
+              <u-tag v-if="row.local" type="info">{{ t('本机') }}</u-tag>
             </span>
             <span class="rank-bar"><i :style="{ width: rankBarWidth(row) }" /></span>
             <span class="rank-value">{{ formatBytes(row.total) }}</span>
             <span class="rank-share">{{ rankShare(row) }}</span>
           </button>
-          <div v-if="!rankRows.length" class="kernel-error">暂无流量数据</div>
+          <div v-if="!rankRows.length" class="kernel-error">{{ t('暂无流量数据') }}</div>
         </div>
       </u-card-content>
     </u-card>
@@ -887,10 +901,10 @@ function formatRate(n: number): string {
         <u-card-header class="chart-header">
           <div class="card-header-row">
             <div class="card-title-group">
-              <span>入站流量趋势</span>
-              <span class="title-note">按入站拆分，柱高为上下行合计</span>
+              <span>{{ t('入站流量趋势') }}</span>
+              <span class="title-note">{{ t('按入站拆分，柱高为上下行合计') }}</span>
               <u-button v-if="selectedServer" text type="primary" size="small" @click="clearRankFilter">
-                仅看：{{ selectedServer.name }} ✕
+                {{ t('仅看：{name} ✕', { name: selectedServer.name }) }}
               </u-button>
             </div>
             <u-segment v-model="inboundRange" :items="inboundRangeItems" />
@@ -899,15 +913,15 @@ function formatRate(n: number): string {
         <u-card-content class="fill-content">
           <div class="kpi-strip kpi-strip--compact">
             <div class="kpi-item">
-              <span>区间总量</span>
+              <span>{{ t('区间总量') }}</span>
               <strong>{{ formatBytes(inboundKPI.total) }}</strong>
             </div>
             <div class="kpi-item">
-              <span>最忙入站</span>
+              <span>{{ t('最忙入站') }}</span>
               <strong>{{ inboundKPI.busiest }}</strong>
             </div>
             <div class="kpi-item">
-              <span>入站数</span>
+              <span>{{ t('入站数') }}</span>
               <strong>{{ inboundKPI.count }}</strong>
             </div>
           </div>
@@ -921,26 +935,26 @@ function formatRate(n: number): string {
         <u-card-header class="chart-header">
           <div class="card-header-row">
             <div class="card-title-group">
-              <span>入站稳定性</span>
+              <span>{{ t('入站稳定性') }}</span>
               <u-tip :content="inboundHealthTip" direction="bottom" alignment="start" :style="tipStyle">
                 <u-icon :size="14" class="title-tip"><QuestionFilled /></u-icon>
               </u-tip>
-              <span class="title-note">近 24 小时连接错误统计</span>
+              <span class="title-note">{{ t('近 24 小时连接错误统计') }}</span>
             </div>
           </div>
         </u-card-header>
         <u-card-content class="fill-content">
           <div class="kpi-strip kpi-strip--compact">
             <div class="kpi-item">
-              <span>连接尝试</span>
+              <span>{{ t('连接尝试') }}</span>
               <strong>{{ inboundHealthKPI.connections }}</strong>
             </div>
             <div class="kpi-item">
-              <span>错误日志</span>
+              <span>{{ t('错误日志') }}</span>
               <strong>{{ inboundHealthKPI.errors }}</strong>
             </div>
             <div class="kpi-item">
-              <span>错误率</span>
+              <span>{{ t('错误率') }}</span>
               <strong>{{ inboundHealthKPI.connections > 0 ? `${inboundHealthKPI.errorRate.toFixed(2)}%` : '—' }}</strong>
             </div>
           </div>

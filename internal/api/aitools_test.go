@@ -333,6 +333,9 @@ func TestAIToolsRegistryCompleteness(t *testing.T) {
 		if info.NeedsConfirm != tc.needsConfirm {
 			t.Errorf("工具 %s NeedsConfirm = %v, want %v", tc.name, info.NeedsConfirm, tc.needsConfirm)
 		}
+		if !info.Defer {
+			t.Errorf("工具 %s 应为延迟加载（Defer=true）", tc.name)
+		}
 	}
 }
 

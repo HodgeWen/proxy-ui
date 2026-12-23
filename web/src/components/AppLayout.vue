@@ -9,6 +9,7 @@ import {
   Download,
   Filter,
   FontColor,
+  Internet,
   Logout,
   Monitor,
   Secured,
@@ -25,9 +26,11 @@ import { useRoute, useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
 
 import AiWorkspace from './AiWorkspace.vue'
+import LanguagePicker from './LanguagePicker.vue'
 import ThemePicker from './ThemePicker.vue'
 import { APP_NAVIGATE_KEY } from '../app-navigation'
 import { confirmAction } from '../confirm-action'
+import { t } from '../i18n'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
@@ -36,8 +39,8 @@ const auth = useAuthStore()
 
 // ---------- 页头标题与导航索引 ----------
 
-const pageTitle = computed(() => route.meta.title)
-const pageSubtitle = computed(() => route.meta.subtitle)
+const pageTitle = computed(() => (route.meta.title ? t(route.meta.title) : ''))
+const pageSubtitle = computed(() => (route.meta.subtitle ? t(route.meta.subtitle) : ''))
 
 interface DockItem {
   title: string
@@ -161,7 +164,12 @@ provide(APP_NAVIGATE_KEY, appNavigate)
 
 async function handleLogout(): Promise<void> {
   if (loggingOut.value) return
-  const ok = await confirmAction('退出登录', '退出后需要重新输入账号密码才能回到面板。', false, '退出')
+  const ok = await confirmAction(
+    t('退出登录'),
+    t('退出后需要重新输入账号密码才能回到面板。'),
+    false,
+    t('退出'),
+  )
   if (!ok) return
   loggingOut.value = true
   try {
@@ -215,33 +223,38 @@ async function handleLogout(): Promise<void> {
 
     <!-- 底部导航坞：唯一的全局导航入口；不显示品牌 logo、内核状态、账号名与版本号。
          导航坞固定用浅色变体：亮色主题浅底，暗色主题取比内容区亮一档的深色面板 -->
-    <nav v-if="!aiMode" class="app-dock" data-nav-variant="light" aria-label="主导航">
+    <nav v-if="!aiMode" class="app-dock" data-nav-variant="light" :aria-label="t('主导航')">
       <button
         v-for="item in menus"
         :key="item.path"
         class="app-dock-item"
         :class="{ 'is-active': isActivePath(item.path) }"
         type="button"
-        :title="item.title"
+        :title="t(item.title)"
         :aria-current="isActivePath(item.path) ? 'page' : undefined"
         @click="router.push(item.path)"
       >
         <component :is="item.icon" class="app-dock-item-icon" />
-        <span class="app-dock-label">{{ item.title }}</span>
+        <span class="app-dock-label">{{ t(item.title) }}</span>
       </button>
 
       <span class="app-dock-sep" aria-hidden="true" />
 
+      <LanguagePicker>
+        <button class="app-dock-tool" type="button" :title="t('语言')" :aria-label="t('切换语言')">
+          <Internet class="app-dock-tool-icon" />
+        </button>
+      </LanguagePicker>
       <ThemePicker>
-        <button class="app-dock-tool" type="button" title="主题" aria-label="切换主题">
+        <button class="app-dock-tool" type="button" :title="t('主题')" :aria-label="t('切换主题')">
           <FontColor class="app-dock-tool-icon" />
         </button>
       </ThemePicker>
       <button
         class="app-dock-tool app-dock-tool--danger"
         type="button"
-        title="退出登录"
-        aria-label="退出登录"
+        :title="t('退出登录')"
+        :aria-label="t('退出登录')"
         :disabled="loggingOut"
         @click="handleLogout"
       >
@@ -255,8 +268,8 @@ async function handleLogout(): Promise<void> {
       :class="{ 'is-active': aiMode }"
       type="button"
       data-nav-variant="light"
-      :title="aiMode ? '切换经典模式' : '代理管家'"
-      :aria-label="aiMode ? '切换经典模式' : '进入代理管家'"
+      :title="aiMode ? t('切换经典模式') : t('代理管家')"
+      :aria-label="aiMode ? t('切换经典模式') : t('进入代理管家')"
       :aria-pressed="aiMode"
       @click="toggleAiMode"
     >
@@ -474,6 +487,8 @@ async function handleLogout(): Promise<void> {
   gap: 2px;
   max-width: calc(100vw - 24px);
   padding: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
   transform: translateX(-50%);
   color: var(--u-nav-color);
   background-color: var(--u-nav-bg-surface);
@@ -497,6 +512,7 @@ async function handleLogout(): Promise<void> {
   justify-content: center;
   gap: 3px;
   min-width: 58px;
+  flex-shrink: 0;
   height: 52px;
   padding: 0 8px;
   border: none;
@@ -506,6 +522,10 @@ async function handleLogout(): Promise<void> {
   font: inherit;
   cursor: pointer;
   transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.app-dock::-webkit-scrollbar {
+  display: none;
 }
 
 .app-dock-item:hover {
@@ -702,10 +722,6 @@ async function handleLogout(): Promise<void> {
     border-radius: 16px;
     transform: none;
     scrollbar-width: none;
-  }
-
-  .app-dock::-webkit-scrollbar {
-    display: none;
   }
 
   .app-dock-item {

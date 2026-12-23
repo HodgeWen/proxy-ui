@@ -4,6 +4,7 @@
 import { useId } from 'vue'
 
 import BrandLogo from './BrandLogo.vue'
+import { t } from '../i18n'
 
 defineProps<{
   title: string
@@ -27,10 +28,10 @@ const titleId = useId()
       <section class="auth-shell__intro">
         <BrandLogo :size="44" />
         <p class="auth-shell__tagline">
-          让每一条连接，<br />
-          <span class="auth-shell__tagline-accent">走你画的路</span>
+          {{ t('让每一条连接，') }}<br />
+          <span class="auth-shell__tagline-accent">{{ t('走你画的路') }}</span>
         </p>
-        <p class="auth-shell__meta">自托管 · 单管理员 · 内置内核</p>
+        <p class="auth-shell__meta">{{ t('自托管 · 单管理员 · 内置内核') }}</p>
 
         <svg
           class="auth-shell__route"

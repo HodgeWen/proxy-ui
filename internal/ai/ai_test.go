@@ -456,7 +456,7 @@ func TestToolRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("序列化工具描述失败: %v", err)
 	}
-	if !strings.Contains(string(infoJSON), `"needsConfirm":false`) || strings.Contains(string(infoJSON), `"Exec"`) {
+	if !strings.Contains(string(infoJSON), `"needsConfirm":false`) || !strings.Contains(string(infoJSON), `"defer":false`) || strings.Contains(string(infoJSON), `"Exec"`) {
 		t.Fatalf("工具描述 JSON 标签不符: %s", infoJSON)
 	}
 }

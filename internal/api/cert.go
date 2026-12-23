@@ -633,7 +633,8 @@ func randFileName() string {
 // registerCertAITools 注册证书相关的查询与写操作 AI 工具（自签委托 createSelfSigned 共用方法）。
 func (a *API) registerCertAITools() {
 	a.ai.Register(ai.Tool{
-		Name: "list_certs",
+		Name:  "list_certs",
+		Defer: true,
 		Description: "列出面板全部 TLS 证书（含引用方式 managed/path、域名、到期时间与剩余天数、" +
 			"解析失败原因，以及各证书被哪些入站引用）",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
@@ -651,7 +652,8 @@ func (a *API) registerCertAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "create_self_signed_cert",
+		Name:  "create_self_signed_cert",
+		Defer: true,
 		Description: "一键生成自签 TLS 证书（域名作 CN 并入 SAN，面板存储 managed 口径），" +
 			"生成后可在入站 TLS 中按证书 ID 引用；保存后内核立即按新配置重建",
 		Parameters: toolParams(map[string]any{
@@ -670,7 +672,8 @@ func (a *API) registerCertAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "create_cert",
+		Name:  "create_cert",
+		Defer: true,
 		Description: "录入 TLS 证书（managed 粘贴 PEM 内容，适合 Cloudflare Origin CA 证书或外部签发证书，主控会把 PEM 内联下发给使用它的远程节点；path 引用主控本机路径，适合主控本机的 acme.sh/certbot 续期文件，远程入站请在入站 TLS 里直接填写节点本地路径）；" +
 			"保存后可在入站 TLS 按 certId 引用",
 		Parameters: toolParams(map[string]any{
@@ -691,6 +694,7 @@ func (a *API) registerCertAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "update_cert",
+		Defer:       true,
 		Description: "按 ID 更新 TLS 证书（替换 PEM 内容或更换路径，引用该证书的入站会随热应用生效）",
 		Parameters: toolParams(map[string]any{
 			"id":       toolProp("integer", "证书 ID"),
@@ -715,6 +719,7 @@ func (a *API) registerCertAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_cert",
+		Defer:        true,
 		Description:  "按 ID 删除 TLS 证书（若仍被入站 TLS 或 ECH 密钥引用将被拒绝，请先在对应入站解除引用）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "证书 ID")}, "id"),
 		NeedsConfirm: true,

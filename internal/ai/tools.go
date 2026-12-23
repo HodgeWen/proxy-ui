@@ -14,6 +14,7 @@ type Tool struct {
 	Description  string                                                       `json:"description"`  // 工具描述（发给模型）
 	Parameters   map[string]any                                               `json:"parameters"`   // 参数 JSON Schema（object）
 	NeedsConfirm bool                                                         `json:"needsConfirm"` // 前端执行前需用户确认
+	Defer        bool                                                         `json:"defer"`        // 延迟加载：不进请求顶层 tools，由 search_tools 检索后经 call_tool 调用
 	Exec         func(ctx context.Context, args json.RawMessage) (any, error) `json:"-"`            // 执行实现
 }
 

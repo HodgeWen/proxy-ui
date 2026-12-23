@@ -12,9 +12,10 @@ import {
   defineTableColumns,
   message,
 } from '@veltra/desktop'
-import { shallowRef } from 'vue'
+import { computed, shallowRef } from 'vue'
 
 import { useEnabledOverride } from '../composables/useEnabledOverride'
+import { t } from '../i18n'
 import { matchMethodLabel } from '../rule-labels'
 import EmptyState from './EmptyState.vue'
 import ListSurface from './ListSurface.vue'
@@ -36,21 +37,23 @@ const emit = defineEmits<{
 const moving = shallowRef(false)
 const deletingId = shallowRef(0)
 
-const columns = defineTableColumns([
-  { key: 'sort', name: '排序', width: 124, align: 'center' },
-  { key: 'match', name: '匹配条件', minWidth: 260 },
-  { key: 'outbound', name: '出站', width: 160 },
-  { key: 'enabled', name: '启用', width: 80, align: 'center' },
-  { key: 'actions', name: '操作', width: 140, align: 'center', fixed: 'right' },
-])
+const columns = computed(() =>
+  defineTableColumns([
+    { key: 'sort', name: t('排序'), width: 124, align: 'center' },
+    { key: 'match', name: t('匹配条件'), minWidth: 260 },
+    { key: 'outbound', name: t('出站'), width: 160 },
+    { key: 'enabled', name: t('启用'), width: 80, align: 'center' },
+    { key: 'actions', name: t('操作'), width: 140, align: 'center', fixed: 'right' },
+  ]),
+)
 
 /** 规则的一句话匹配条件：「域名后缀 · google.com」「规则集 · anti-ad」 */
 function matchText(rule: RuleRecord): string {
   if (rule.matchType === 'rule_set') {
-    return `规则集 · ${rule.ruleSetName || '已删除的规则集'}`
+    return t('规则集 · {name}', { name: rule.ruleSetName || t('已删除的规则集') })
   }
-  if (rule.matchType === 'ip') return `IP 网段 · ${rule.value}`
-  return `域名${matchMethodLabel(rule.matchMethod)} · ${rule.value}`
+  if (rule.matchType === 'ip') return t('IP 网段 · {value}', { value: rule.value })
+  return t('域名{method} · {value}', { method: matchMethodLabel(rule.matchMethod), value: rule.value })
 }
 
 function outboundLabel(outbound: string): string {
@@ -90,7 +93,7 @@ async function handleDelete(row: RuleRecord): Promise<void> {
   deletingId.value = row.id
   try {
     await deleteRule(row.id)
-    message.success('规则已删除')
+    message.success(t('规则已删除'))
     emit('changed')
   } catch {
     // 错误已由请求封装统一提示
@@ -117,10 +120,10 @@ function openEdit(row: RuleRecord): void {
 
 <template>
   <ListSurface :loading="loading">
-    <template #meta>共 {{ rules.length }} 条规则</template>
+    <template #meta>{{ t('共 {count} 条规则', { count: rules.length }) }}</template>
     <template #actions>
       <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-      <u-button v-if="rules.length" type="primary" @click="openCreate">新建规则</u-button>
+      <u-button v-if="rules.length" type="primary" @click="openCreate">{{ t('新建规则') }}</u-button>
     </template>
 
     <!-- 不用 text-ellipsis：它会给含按钮的操作列也挂悬浮提示；只在匹配条件单元格内自行截断 -->
@@ -128,21 +131,21 @@ function openEdit(row: RuleRecord): void {
       <template #empty>
         <EmptyState
           v-if="!loading"
-          title="暂无规则"
-          description="规则决定什么流量走哪个出站，也可在「兜底与默认」页签点击重置默认恢复内置分流规则"
-          cta-text="新建规则"
+          :title="t('暂无规则')"
+          :description="t('规则决定什么流量走哪个出站，也可在「兜底与默认」页签点击重置默认恢复内置分流规则')"
+          :cta-text="t('新建规则')"
           @cta="openCreate"
         />
       </template>
       <template #column:sort="{ row: { index } }">
-        <u-button text size="small" :disabled="moving || index === 0" @click="move(index, -1)">上移</u-button>
+        <u-button text size="small" :disabled="moving || index === 0" @click="move(index, -1)">{{ t('上移') }}</u-button>
         <u-button
           text
           size="small"
           :disabled="moving || index === rules.length - 1"
           @click="move(index, 1)"
         >
-          下移
+          {{ t('下移') }}
         </u-button>
       </template>
       <template #column:match="{ rowData }">
@@ -154,7 +157,7 @@ function openEdit(row: RuleRecord): void {
           >
             {{ matchText(rowData as RuleRecord) }}
           </span>
-          <u-tag v-if="rowData.builtin" type="info" size="small">内置</u-tag>
+          <u-tag v-if="rowData.builtin" type="info" size="small">{{ t('内置') }}</u-tag>
         </div>
       </template>
       <template #column:outbound="{ rowData }">
@@ -172,15 +175,15 @@ function openEdit(row: RuleRecord): void {
       <template #column:actions="{ rowData }">
         <!-- 删除用气泡确认，不在 run 里再叠 messageConfirm，保持一次确认；默认规则禁用删除 -->
         <u-action-group :max="2" :loading="deletingId === rowData.id">
-          <u-action @run="openEdit(rowData as RuleRecord)">编辑</u-action>
+          <u-action @run="openEdit(rowData as RuleRecord)">{{ t('编辑') }}</u-action>
           <u-action
             type="danger"
             :need-confirm="!rowData.builtin"
             :disabled="rowData.builtin"
-            :title="rowData.builtin ? '默认路由规则不可删除，可编辑或停用' : undefined"
+            :title="rowData.builtin ? t('默认路由规则不可删除，可编辑或停用') : undefined"
             @run="handleDelete(rowData as RuleRecord)"
           >
-            删除
+            {{ t('删除') }}
           </u-action>
         </u-action-group>
       </template>

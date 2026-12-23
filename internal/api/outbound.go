@@ -313,6 +313,7 @@ func outboundToView(ob db.Outbound) outboundView {
 func (a *API) registerOutboundAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_outbounds",
+		Defer:       true,
 		Description: "列出面板全部出站（direct 与自定义出站，含类型与配置）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -320,7 +321,8 @@ func (a *API) registerOutboundAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "create_outbound",
+		Name:  "create_outbound",
+		Defer: true,
 		Description: "创建出站（type 为 sing-box 出站类型，如 direct、socks、http、shadowsocks、vmess、trojan、vless、hysteria2、wireguard 等）；" +
 			"selector/urltest 类型保留给策略组不可在此创建；direct/block 为保留名称；config 为该类型出站的字段对象（如 server、server_port、密码等）",
 		Parameters: toolParams(map[string]any{
@@ -341,6 +343,7 @@ func (a *API) registerOutboundAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "update_outbound",
+		Defer:       true,
 		Description: "按 ID 更新出站；仅更新给出的字段（改名会自动级联更新规则、策略组成员、兜底出站与 DNS detour 引用；内置 direct 不可改名）",
 		Parameters: toolParams(map[string]any{
 			"id":      toolProp("integer", "出站 ID"),
@@ -363,6 +366,7 @@ func (a *API) registerOutboundAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_outbound",
+		Defer:        true,
 		Description:  "按 ID 删除出站",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "出站 ID")}, "id"),
 		NeedsConfirm: true,

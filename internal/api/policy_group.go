@@ -427,6 +427,7 @@ func groupToView(g db.PolicyGroup) groupView {
 func (a *API) registerGroupAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_policy_groups",
+		Defer:       true,
 		Description: "列出全部策略组（含模式 failover/fixed/auto 与成员列表：入站 / 策略组 / direct）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -434,7 +435,8 @@ func (a *API) registerGroupAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "create_policy_group",
+		Name:  "create_policy_group",
+		Defer: true,
 		Description: "创建策略组（只随订阅下发为客户端 selector/urltest 分组）；members 为成员 tag 按顺序生效。" +
 			"成员可选 direct、启用中的入站名（客户端节点）或其它策略组，自定义出站是服务端出口、不能作为成员；客户端严格按所选成员下发，不再自动补全全部节点。" +
 			"服务端内核不使用策略组成员，规则/兜底/DNS 指向组时按 direct 处理。" +
@@ -455,6 +457,7 @@ func (a *API) registerGroupAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "update_policy_group",
+		Defer:       true,
 		Description: "按 ID 更新策略组；仅更新给出的字段",
 		Parameters: toolParams(map[string]any{
 			"id":      toolProp("integer", "策略组 ID"),
@@ -477,6 +480,7 @@ func (a *API) registerGroupAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_policy_group",
+		Defer:        true,
 		Description:  "按 ID 删除策略组",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "策略组 ID")}, "id"),
 		NeedsConfirm: true,

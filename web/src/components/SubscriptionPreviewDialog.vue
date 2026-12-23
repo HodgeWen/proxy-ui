@@ -7,6 +7,7 @@ import { shallowRef, watch } from 'vue'
 import { previewSubscription } from '../api/subscription'
 import type { PreviewFormat, SubscriptionToken } from '../api/subscription'
 import { dialogStyle } from '../dialog-style'
+import { t } from '../i18n'
 import { copyText } from '../utils/clipboard'
 
 const visible = defineModel<boolean>('visible', { default: false })
@@ -60,21 +61,21 @@ watch(format, () => {
 <template>
   <u-dialog
     v-model="visible"
-    :title="`订阅配置预览 · ${token?.name || '未命名'}`"
+    :title="t('订阅配置预览 · {name}', { name: token?.name || t('未命名') })"
     :style="dialogStyle(1080, 94)"
   >
     <template #default="{ maximized }">
       <div class="preview" :style="{ height: maximized ? '100%' : 'calc(90vh - 150px)' }">
         <div class="toolbar">
           <u-segment v-model="format" :items="FORMAT_ITEMS" />
-          <u-button size="small" :disabled="!content" @click="copyText(content)">复制</u-button>
+          <u-button size="small" :disabled="!content" @click="copyText(content)">{{ t('复制') }}</u-button>
         </div>
-        <p class="note">预览忽略配额与到期状态，仅展示该用户当前可用节点的真实导出。</p>
+        <p class="note">{{ t('预览忽略配额与到期状态，仅展示该用户当前可用节点的真实导出。') }}</p>
         <u-alert
           v-if="error"
           class="error"
           type="warning"
-          title="无法生成预览"
+          :title="t('无法生成预览')"
           :description="error"
           show-icon
         />

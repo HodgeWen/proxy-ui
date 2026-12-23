@@ -6,6 +6,7 @@ import { reactive, shallowRef, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AuthShell from '../components/AuthShell.vue'
+import { t } from '../i18n'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
@@ -33,19 +34,19 @@ async function handleSubmit() {
 
 <template>
   <div @keyup.enter="handleSubmit">
-    <AuthShell title="登录控制台" description="输入管理员账号，继续管理你的代理网络。">
+    <AuthShell :title="t('登录控制台')" :description="t('输入管理员账号，继续管理你的代理网络。')">
       <u-form ref="formRef" :model="form" :cols="1" label-position="top" size="large">
         <u-input
-          label="用户名"
+          :label="t('用户名')"
           field="username"
-          placeholder="请输入用户名"
-          :rules="{ required: '请输入用户名' }"
+          :placeholder="t('请输入用户名')"
+          :rules="{ required: t('请输入用户名') }"
         />
         <u-password-input
-          label="密码"
+          :label="t('密码')"
           field="password"
-          placeholder="请输入密码"
-          :rules="{ required: '请输入密码' }"
+          :placeholder="t('请输入密码')"
+          :rules="{ required: t('请输入密码') }"
         />
       </u-form>
       <u-button
@@ -55,7 +56,7 @@ async function handleSubmit() {
         :loading="submitting"
         @click="handleSubmit"
       >
-        登录
+        {{ t('登录') }}
       </u-button>
     </AuthShell>
   </div>

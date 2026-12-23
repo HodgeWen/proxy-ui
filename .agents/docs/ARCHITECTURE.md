@@ -8,7 +8,7 @@
 
 核心域与流程：
 
-1. **内核内置且随面板自运行**：`github.com/sagernet/sing-box v1.14.9` 编进面板进程（不再下载外部二进制），带 `with_v2ray_api` 标签，因此可按**用户**统计流量。面板启动即拉起内核（无可用入站时以最小配置运行）；此后面板内**任何写操作保存即热应用**——聚合配置 → 校验 → 重建实例，失败自动回滚上一份可用配置并在该次保存处报错。「应用配置」「启动 / 停止 / 重启」概念与接口整体删除。详见 `.agents/docs/SPEC-core-embedded.md`
+1. **内核内置且随面板自运行**：`github.com/sagernet/sing-box v1.14.10` 编进面板进程（不再下载外部二进制），带 `with_v2ray_api` 标签，因此可按**用户**统计流量。面板启动即拉起内核（无可用入站时以最小配置运行）；此后面板内**任何写操作保存即热应用**——聚合配置 → 校验 → 重建实例，失败自动回滚上一份可用配置并在该次保存处报错。「应用配置」「启动 / 停止 / 重启」概念与接口整体删除。详见 `.agents/docs/SPEC-core-embedded.md`
 2. **入站与用户**：入站是真实监听（协议 + 监听地址 + 端口 + 连接层参数：TLS/Reality/ECH/混淆/masquerade/带宽/拥塞算法/多路复用/TCP Fast Open）；端口默认随机空闲端口（**不默认 443**）。字段与 sing-box `option` 包一一对应；单字段说明留在 `web/src/inbound-schema.ts`，默认值经 `GET /api/inbounds/template/:protocol` 取自后端单一来源。入站内可挂多个用户，各自凭据、**共享入站端口**
 3. **订阅用户**：每用户独立匿名 token、流量配额与到期；勾选某入站即在该入站内创建该人的身份。订阅链接走面板同源子路径 `/sub/:token`（按客户端访问地址自适应）+ 二维码，按客户端返回 sing-box 或 clash/mihomo 格式（含 DNS 段）；节点地址按入站所属服务器取：本机使用 `server_host`（空则回落请求 Host）与 `server_ipv6`，远程服务器使用其 `host` / `ipv6`；VLESS/Trojan/VMess 支持中转地址/端口覆盖与「经 Cloudflare CDN」开关（`cdn=true` 时主节点不跳过 TLS 证书校验，IPv6 附加节点与非 CDN 节点保持自签判断）。管理端可按订阅用户预览双格式真实导出（忽略配额与到期，与匿名端点共用同一组装与渲染）
 4. **配额执行**：达到配额或到期 → 该用户在各服务器各入站的身份被停用并从内核配置移除（配额核对循环发现状态变化时走同一条热应用路径，推送到全部服务器），订阅端点 403。配额按订阅用户**跨服务器统一累计**
@@ -25,7 +25,7 @@
 
 单二进制两种运行形态：主控进程同时承载本机内核、嵌入的 Vue SPA、REST API、订阅端点、统计落库与节点 Hub；`proxy-ui node` 只承载内置内核、统计采集与 HTTPS agent。主控通过 `/agent/v1/*` 主动连接节点，不要求节点反连。
 
-- **web（Vue3 SPA）**：`@veltra/desktop`（ultra-ui）组件 + `@veltra/ai`（AI 助手对话组件），构建产物经 `go:embed` 打进二进制
+- **web（Vue3 SPA）**：`@veltra/desktop`（ultra-ui）组件 + `@veltra/ai`（AI 助手对话组件），前端多语言（简体中文 / 英文 / 俄语 / 法语，界面语言可在导航坞或设置页切换并持久化），构建产物经 `go:embed` 打进二进制
 - **api（Gin）**：REST + JSON 统一响应；会话鉴权（动态 Secure Cookie、改密吊销全部会话），首次设置一次性设置码（启动日志下发）+ 登录/设置按 IP 失败限流；单管理员；服务器 CRUD、接入命令、按服务器生成/推送内核配置
 - **agent**：主控 Hub（服务器连接、2 秒心跳、流量增量回收、configHash 补推、日志/更新代理）与节点运行时（HTTPS agent、ack 批次、配置落盘、自更新重启）。密钥经 HKDF 派生 Ed25519 TLS 证书钉公钥 + Bearer 令牌
 - **subscription**：匿名 token 鉴权的 GET 订阅端点，按 User-Agent/查询参数输出 sing-box / clash(mihomo) 配置；节点地址按入站所属服务器取，本机与各节点分别派生 IPv6 附加节点；另供 api 以订阅用户 ID 做面板内预览（跳过停用/配额/到期校验，共用同一组装与渲染）
@@ -43,10 +43,10 @@
 | 层 | 选型 | 备注 |
 | --- | --- | --- |
 | 语言 / runtime | Go 1.26；TypeScript（Node 26 + bun） | 后端 Go，前端 TS |
-| 内核 | `github.com/sagernet/sing-box v1.14.9`（库内嵌） | 构建标签固定，见 Makefile |
+| 内核 | `github.com/sagernet/sing-box v1.14.10`（库内嵌） | 构建标签固定，见 Makefile |
 | 框架 | Gin；Vue3 + Vue Router + Pinia + `@veltra/desktop` + `@veltra/ai` | ultra-ui npm 包名为 `@veltra/*` |
 | 数据 | SQLite（glebarez/sqlite + GORM） | 纯 Go 无 CGO |
-| 构建 / 包管理 | go modules；bun + Vite | 前端 dist 经 go:embed 嵌入 |
+| 构建 / 包管理 | go modules；bun + Vite+（TypeScript 7.1 + @vue/content-mapper 类型检查） | 前端 dist 经 go:embed 嵌入 |
 | 测试 | go test（需带内核构建标签） | `make test` |
 | 部署 | 单二进制（主控 / `node` 子命令两种形态）+ GitHub Releases + 主控/节点自更新 | 交叉编译，禁 CGO |
 

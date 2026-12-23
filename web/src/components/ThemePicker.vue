@@ -6,17 +6,21 @@ import { UDropdown } from '@veltra/desktop'
 import type { DropdownExposed } from '@veltra/desktop'
 import { Check } from '@veltra/icons/normal'
 import type { UITheme } from '@veltra/styles/theme'
-import { useTemplateRef } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 
-import { presetOptions, setPreset, useTheme } from '../theme'
+import { t } from '../i18n'
+import { getPresetOptions, setPreset, useTheme } from '../theme'
 
 const dropdown = useTemplateRef<DropdownExposed>('dropdown')
 const { presetId } = useTheme()
 
-const groups = [
-  { key: 'light', title: '浅色', items: presetOptions.filter((item) => item.series === 'light') },
-  { key: 'dark', title: '深色', items: presetOptions.filter((item) => item.series === 'dark') },
-]
+const groups = computed(() => {
+  const options = getPresetOptions()
+  return [
+    { key: 'light', title: t('浅色'), items: options.filter((item) => item.series === 'light') },
+    { key: 'dark', title: t('深色'), items: options.filter((item) => item.series === 'dark') },
+  ]
+})
 
 /** 缩略图只注入自己的 --tile-* 变量：既不污染面板本身的主题，也不受当前主题影响 */
 function tileVars(theme: UITheme): Record<string, string> {

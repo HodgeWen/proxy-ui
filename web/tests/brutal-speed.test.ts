@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
+import { setLocale } from '../src/i18n'
 import { median, recommendDownMbps, runSpeedTest, SPEED_TEST_ENDPOINT } from '../src/brutal-speed'
 import type { SpeedTestFetch } from '../src/brutal-speed'
+
+// 这些单测校验中文源文案口径；显式固定语言，避免随运行环境浏览器语言漂移
+setLocale('zh-CN')
 
 const WARMUP_BYTES = 64 * 1024
 const PROBE_BYTES = 2 * 1024

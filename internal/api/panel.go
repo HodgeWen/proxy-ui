@@ -63,6 +63,7 @@ func (a *API) restartPanel() {
 func (a *API) registerPanelAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "get_panel_versions",
+		Defer:       true,
 		Description: "查询面板当前版本（含内置 sing-box 版本）及 GitHub Releases 可用版本列表",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(ctx context.Context, _ json.RawMessage) (any, error) {

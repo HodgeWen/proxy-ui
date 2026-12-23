@@ -24,6 +24,7 @@ import type { ServerInfo } from '../api/server'
 import { createSubscriptionToken, updateSubscriptionToken } from '../api/subscription'
 import type { SubscriptionPayload, SubscriptionToken } from '../api/subscription'
 import { dialogStyle } from '../dialog-style'
+import { t } from '../i18n'
 import { protocolDef } from '../inbound-schema'
 import DialogFooter from './DialogFooter.vue'
 
@@ -34,12 +35,12 @@ const emit = defineEmits<{ saved: [editing: boolean] }>()
 /** 配额单位；'none' 表示不限 */
 type QuotaUnit = 'none' | 'MB' | 'GB' | 'TB'
 
-const QUOTA_UNITS: { label: string; value: QuotaUnit }[] = [
-  { label: '不限', value: 'none' },
+const quotaUnits = computed<{ label: string; value: QuotaUnit }[]>(() => [
+  { label: t('不限'), value: 'none' },
   { label: 'MB', value: 'MB' },
   { label: 'GB', value: 'GB' },
   { label: 'TB', value: 'TB' },
-]
+])
 
 const UNIT_BYTES: Record<Exclude<QuotaUnit, 'none'>, number> = {
   MB: 1024 ** 2,
@@ -67,18 +68,26 @@ const form = reactive({
 /** 可勾选的入站：UMultiSelect 不支持逐项禁用，停用的入站不进选项；
      但该用户已勾选的（编辑回显）仍列出并标注「已停用」，否则管理员取消不掉这个节点 */
 const inboundOptions = computed(() => {
-  const serverName = new Map(servers.value.map((server) => [server.id, server.local ? '本机' : server.name]))
+  const serverName = new Map(
+    servers.value.map((server) => [server.id, server.local ? t('本机') : server.name]),
+  )
   return [...inbounds.value]
     .sort((a, b) => (a.serverId ?? 0) - (b.serverId ?? 0) || a.id - b.id)
-    .filter((t) => t.enabled || form.nodeInbounds.includes(t.id))
-    .map((t) => ({
-      label: `${serverName.get(t.serverId ?? 0) || t.serverName || '本机'} · ${t.name}（${protocolDef(t.protocol)?.name ?? t.protocol}，端口 ${t.listenPort}）${t.enabled ? '' : ' · 已停用'}`,
-      value: t.id,
+    .filter((inbound) => inbound.enabled || form.nodeInbounds.includes(inbound.id))
+    .map((inbound) => ({
+      label: t('{server} · {name}（{protocol}，端口 {port}）{disabled}', {
+        server: serverName.get(inbound.serverId ?? 0) || inbound.serverName || t('本机'),
+        name: inbound.name,
+        protocol: protocolDef(inbound.protocol)?.name ?? inbound.protocol,
+        port: inbound.listenPort,
+        disabled: inbound.enabled ? '' : t(' · 已停用'),
+      }),
+      value: inbound.id,
     }))
 })
 /** 未勾选且已停用的入站：不可勾选，列出来让管理员知道为什么没有它 */
 const stoppedInbounds = computed(() =>
-  inbounds.value.filter((t) => !t.enabled && !form.nodeInbounds.includes(t.id)),
+  inbounds.value.filter((inbound) => !inbound.enabled && !form.nodeInbounds.includes(inbound.id)),
 )
 const hasEnabledInbound = computed(() => inbounds.value.some((t) => t.enabled))
 
@@ -89,12 +98,12 @@ function handleQuotaUnitChange(unit: QuotaUnit): void {
 
 const quotaRules = {
   validator: (value: number | undefined) =>
-    form.quotaUnit !== 'none' && !value ? '请输入配额数值，或把单位切回「不限」' : '',
+    form.quotaUnit !== 'none' && !value ? t('请输入配额数值，或把单位切回「不限」') : '',
 }
 
 const expiryRules = {
   validator: (value: string | undefined) =>
-    form.permanent || value ? '' : '请选择到期日期，或切换为「永久有效」',
+    form.permanent || value ? '' : t('请选择到期日期，或切换为「永久有效」'),
 }
 
 /** 字节数拆回「数值 + 单位」，便于编辑回显 */
@@ -118,6 +127,15 @@ function splitDateTime(iso: string): { date: string; time: string } {
 function quotaBytes(): number {
   if (form.quotaUnit === 'none') return 0
   return Math.round((form.quotaValue ?? 0) * UNIT_BYTES[form.quotaUnit])
+}
+
+/** UDatePicker / UTimePicker 默认 dataType 为 string，事件类型仍为联合类型，这里收窄为字符串 */
+function setExpiryDate(value?: string | number | Date): void {
+  form.expiry.date = typeof value === 'string' ? value : undefined
+}
+
+function setExpiryTime(value?: string | number | Date): void {
+  form.expiry.time = typeof value === 'string' ? value : undefined
 }
 
 /** 到期时刻转 RFC3339；未选日期时为 null */
@@ -186,22 +204,22 @@ async function handleSave(): Promise<void> {
   <!-- 新建 / 编辑：名称、配额、到期、勾选的入站 -->
   <u-dialog
     v-model="visible"
-    :title="token ? '编辑订阅用户' : '新建订阅用户'"
+    :title="token ? t('编辑订阅用户') : t('新建订阅用户')"
     :style="dialogStyle(620)"
   >
     <u-form ref="formRef" :model="form" :cols="1" label-width="88px">
       <u-input
-        label="名称"
+        :label="t('名称')"
         field="name"
-        placeholder="如：我的手机"
-        tips="用于辨识设备或使用者；入站里的用户名由「名称-入站名」生成"
-        :rules="{ required: '请输入名称' }"
+        :placeholder="t('如：我的手机')"
+        :tips="t('用于辨识设备或使用者；入站里的用户名由「名称-入站名」生成')"
+        :rules="{ required: t('请输入名称') }"
       />
       <u-form-item
-        label="流量配额"
+        :label="t('流量配额')"
         field="quotaValue"
         :rules="quotaRules"
-        tips="上+下行累计用量达到配额后，该用户全部节点自动暂停；清零流量后恢复"
+        :tips="t('上+下行累计用量达到配额后，该用户全部节点自动暂停；清零流量后恢复')"
       >
         <!-- USelect / UDatePicker / UTimePicker 是多根组件，scoped class 落不到根元素上，
              控制宽度的 class 必须放在原生包裹 div 上，否则弹窗里会被下拉框挤变形 -->
@@ -212,49 +230,59 @@ async function handleSave(): Promise<void> {
               :min="0"
               :step="1"
               :disabled="form.quotaUnit === 'none'"
-              placeholder="不限"
+              :placeholder="t('不限')"
             />
           </div>
           <div class="field-unit">
-            <u-select v-model="form.quotaUnit" :options="QUOTA_UNITS" @update:model-value="handleQuotaUnitChange" />
+            <u-select v-model="form.quotaUnit" :options="quotaUnits" @update:model-value="handleQuotaUnitChange" />
           </div>
         </div>
       </u-form-item>
       <u-form-item
-        label="到期时间"
+        :label="t('到期时间')"
         field="expiry.date"
         :rules="expiryRules"
-        tips="到达该时刻后该用户全部节点自动暂停，续期改这里即可恢复；默认「永久有效」不限制"
+        :tips="t('到达该时刻后该用户全部节点自动暂停，续期改这里即可恢复；默认「永久有效」不限制')"
       >
         <div class="field-row">
-          <u-switch v-model="form.permanent" active-text="永久有效" />
+          <u-switch v-model="form.permanent" :active-text="t('永久有效')" />
           <template v-if="!form.permanent">
             <div class="field-grow">
-              <u-date-picker v-model="form.expiry.date" placeholder="到期日期" />
+              <u-date-picker
+                :model-value="form.expiry.date"
+                data-type="string"
+                :placeholder="t('到期日期')"
+                @update:model-value="setExpiryDate"
+              />
             </div>
             <div class="field-time">
-              <u-time-picker v-model="form.expiry.time" placeholder="时刻" />
+              <u-time-picker
+                :model-value="form.expiry.time"
+                data-type="string"
+                :placeholder="t('时刻')"
+                @update:model-value="setExpiryTime"
+              />
             </div>
           </template>
         </div>
       </u-form-item>
       <u-multi-select
-        label="勾选入站"
+        :label="t('勾选入站')"
         field="nodeInbounds"
         :options="inboundOptions"
-        :placeholder="inboundsLoading ? '正在加载入站列表…' : '选择该用户可用的入站'"
-        tips="勾选的每个入站都会为该用户生成一个节点（独立凭据、共用入站端口），订阅里只有这些节点；默认不勾，保存后可随时补勾"
+        :placeholder="inboundsLoading ? t('正在加载入站列表…') : t('选择该用户可用的入站')"
+        :tips="t('勾选的每个入站都会为该用户生成一个节点（独立凭据、共用入站端口），订阅里只有这些节点；默认不勾，保存后可随时补勾')"
         filterable
       />
       <p class="form-hint">
-        勾选或取消入站，会在对应入站里创建 / 删除该用户的身份，节点随之增减；保存即生效，内核自动按新配置重建，无需任何额外操作。
-        只改配额或到期时间同样保存即生效，只暂停 / 恢复节点，不影响链接与端口。
+        {{ t('勾选或取消入站，会在对应入站里创建 / 删除该用户的身份，节点随之增减；保存即生效，内核自动按新配置重建，无需任何额外操作。') }}
+        {{ t('只改配额或到期时间同样保存即生效，只暂停 / 恢复节点，不影响链接与端口。') }}
       </p>
       <p v-if="!inboundsLoading && !hasEnabledInbound" class="form-hint is-warning">
-        暂无启用的入站，请先到「入站」页创建并启用入站，再回来为该用户勾选节点。
+        {{ t('暂无启用的入站，请先到「入站」页创建并启用入站，再回来为该用户勾选节点。') }}
       </p>
       <p v-if="stoppedInbounds.length" class="form-hint">
-        已停用、不可勾选的入站：{{ stoppedInbounds.map((t) => t.name).join('、') }}
+        {{ t('已停用、不可勾选的入站：{names}', { names: stoppedInbounds.map((inbound) => inbound.name).join(t('、')) }) }}
       </p>
     </u-form>
 

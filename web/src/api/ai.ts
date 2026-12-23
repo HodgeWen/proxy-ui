@@ -86,6 +86,8 @@ export interface AiToolSchema {
   description: string
   parameters: Record<string, unknown>
   needsConfirm: boolean
+  /** 延迟加载：不进请求顶层 tools，由组件内置 search_tools 检索后经 call_tool 调用 */
+  defer: boolean
 }
 
 /** 查询供应商列表（含各自模型） */

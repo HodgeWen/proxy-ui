@@ -7,6 +7,7 @@ import { deleteAIModel, deleteAIProvider, fetchAIProviders, updateAIProvider } f
 import type { AiModel, AiProvider } from '../../api/ai'
 import { useEnabledOverride } from '../../composables/useEnabledOverride'
 import { confirmAction } from '../../confirm-action'
+import { t } from '../../i18n'
 import AiImportDialog from './AiImportDialog.vue'
 import AiModelDialog from './AiModelDialog.vue'
 import AiProviderDialog from './AiProviderDialog.vue'
@@ -22,7 +23,7 @@ async function loadAIProviders(silent = true): Promise<void> {
   try {
     aiProviders.value = await fetchAIProviders()
   } catch {
-    if (!silent) message.error('查询 AI 供应商失败')
+    if (!silent) message.error(t('查询 AI 供应商失败'))
   } finally {
     aiLoading.value = false
   }
@@ -45,16 +46,19 @@ const { rowEnabled, togglingId, toggle: toggleAIProvider } = useEnabledOverride(
 
 async function removeAIProvider(provider: AiProvider): Promise<void> {
   const ok = await confirmAction(
-    '删除 AI 供应商',
-    `将删除「${provider.name}」及其下 ${provider.models.length} 个模型，不可恢复。确认删除吗？`,
+    t('删除 AI 供应商'),
+    t('将删除「{name}」及其下 {count} 个模型，不可恢复。确认删除吗？', {
+      name: provider.name,
+      count: provider.models.length,
+    }),
     true,
-    '删除',
+    t('删除'),
   )
   if (!ok) return
   deletingProviderId.value = provider.id
   try {
     await deleteAIProvider(provider.id)
-    message.success('AI 供应商已删除')
+    message.success(t('AI 供应商已删除'))
     await loadAIProviders()
   } catch {
     // 错误已由请求封装统一提示
@@ -64,12 +68,17 @@ async function removeAIProvider(provider: AiProvider): Promise<void> {
 }
 
 async function removeAIModel(model: AiModel): Promise<void> {
-  const ok = await confirmAction('删除模型', `确认删除模型「${model.modelId}」吗？`, true, '删除')
+  const ok = await confirmAction(
+    t('删除模型'),
+    t('确认删除模型「{id}」吗？', { id: model.modelId }),
+    true,
+    t('删除'),
+  )
   if (!ok) return
   deletingModelId.value = model.id
   try {
     await deleteAIModel(model.id)
-    message.success('模型已删除')
+    message.success(t('模型已删除'))
     await loadAIProviders()
   } catch {
     // 错误已由请求封装统一提示
@@ -124,10 +133,14 @@ function openImport(provider: AiProvider): void {
 /** 模型行推理等级摘要：值（文案）列表 + 默认标记 */
 function levelSummary(model: AiModel): string {
   const levels = model.reasoningLevels.map((level) =>
-    level.label && level.label !== level.value ? `${level.value}（${level.label}）` : level.value,
+    level.label && level.label !== level.value
+      ? t('{value}（{label}）', { value: level.value, label: level.label })
+      : level.value,
   )
-  const text = levels.length ? levels.join('、') : '未配置'
-  return model.defaultReasoningLevel ? `${text}，默认 ${model.defaultReasoningLevel}` : text
+  const text = levels.length ? levels.join(t('、')) : t('未配置')
+  return model.defaultReasoningLevel
+    ? t('{text}，默认 {level}', { text, level: model.defaultReasoningLevel })
+    : text
 }
 
 /** 上下文窗口展示（如 128K / 1M tokens） */
@@ -149,21 +162,21 @@ onActivated(() => {
   <u-card class="settings-card">
     <u-card-header>
       <div class="card-header-row">
-        <span>AI 供应商（支持任意 OpenAI 兼容供应商）</span>
+        <span>{{ t('AI 供应商（支持任意 OpenAI 兼容供应商）') }}</span>
         <div class="ops-row">
-          <u-button size="small" :loading="aiLoading" @click="loadAIProviders(false)">重新加载</u-button>
-          <u-button size="small" type="primary" @click="openProviderCreate">新增供应商</u-button>
+          <u-button size="small" :loading="aiLoading" @click="loadAIProviders(false)">{{ t('重新加载') }}</u-button>
+          <u-button size="small" type="primary" @click="openProviderCreate">{{ t('新增供应商') }}</u-button>
         </div>
       </div>
     </u-card-header>
     <u-card-content>
       <div v-loading="aiLoading && !aiProviders.length" class="ai-list-wrap">
         <p class="section-desc">
-          新增供应商后从其 /models 导入或手工添加模型，每个模型可维护推理等级；Key 仅保存在服务端，
-          对话经面板代理转发，从底部导航坞的 AI 按钮进入工作台。
+          {{ t('新增供应商后从其 /models 导入或手工添加模型，每个模型可维护推理等级；Key 仅保存在服务端，') }}
+          {{ t('对话经面板代理转发，从底部导航坞的 AI 按钮进入工作台。') }}
         </p>
         <p v-if="!aiLoading && !aiProviders.length" class="section-desc">
-          还没有供应商，点右上角「新增供应商」开始配置。
+          {{ t('还没有供应商，点右上角「新增供应商」开始配置。') }}
         </p>
 
         <!-- 供应商区块：头部信息与操作 + 其下模型列表 -->
@@ -171,8 +184,8 @@ onActivated(() => {
           <header class="ai-provider-head">
             <div class="ai-provider-info">
               <span class="ai-provider-name">{{ provider.name }}</span>
-              <u-tag v-if="!provider.enabled" type="info" size="small">已停用</u-tag>
-              <u-tag v-else-if="!provider.hasKey" type="warning" size="small">缺 API Key</u-tag>
+              <u-tag v-if="!provider.enabled" type="info" size="small">{{ t('已停用') }}</u-tag>
+              <u-tag v-else-if="!provider.hasKey" type="warning" size="small">{{ t('缺 API Key') }}</u-tag>
               <span class="ai-provider-url">{{ provider.baseUrl }}</span>
             </div>
             <div class="ai-provider-ops">
@@ -181,7 +194,7 @@ onActivated(() => {
                 :disabled="togglingId === provider.id"
                 @update:model-value="(v: boolean) => toggleAIProvider(provider, v)"
               />
-              <u-button size="small" @click="openProviderEdit(provider)">编辑</u-button>
+              <u-button size="small" @click="openProviderEdit(provider)">{{ t('编辑') }}</u-button>
               <u-button
                 size="small"
                 type="danger"
@@ -189,15 +202,15 @@ onActivated(() => {
                 :loading="deletingProviderId === provider.id"
                 @click="removeAIProvider(provider)"
               >
-                删除
+                {{ t('删除') }}
               </u-button>
             </div>
           </header>
 
           <div class="ai-model-toolbar">
-            <span class="ai-model-count">模型 {{ provider.models.length }} 个</span>
-            <u-button size="small" @click="openModelCreate(provider.id)">手工添加模型</u-button>
-            <u-button size="small" @click="openImport(provider)">从 /models 导入</u-button>
+            <span class="ai-model-count">{{ t('模型 {count} 个', { count: provider.models.length }) }}</span>
+            <u-button size="small" @click="openModelCreate(provider.id)">{{ t('手工添加模型') }}</u-button>
+            <u-button size="small" @click="openImport(provider)">{{ t('从 /models 导入') }}</u-button>
           </div>
 
           <div v-for="model in provider.models" :key="model.id" class="ai-model-row">
@@ -207,16 +220,16 @@ onActivated(() => {
                 <span v-if="model.label && model.label !== model.modelId" class="ai-model-label">
                   {{ model.label }}
                 </span>
-                <u-tag v-if="!model.enabled" type="info" size="small">已停用</u-tag>
+                <u-tag v-if="!model.enabled" type="info" size="small">{{ t('已停用') }}</u-tag>
                 <span v-if="model.contextWindow" class="ai-model-meta">
                   {{ formatContextWindow(model.contextWindow) }}
                 </span>
               </div>
               <p v-if="model.description" class="ai-model-desc">{{ model.description }}</p>
-              <p class="ai-model-levels">推理等级：{{ levelSummary(model) }}</p>
+              <p class="ai-model-levels">{{ t('推理等级：{summary}', { summary: levelSummary(model) }) }}</p>
             </div>
             <div class="ai-model-actions">
-              <u-button text size="small" type="primary" @click="openModelEdit(provider.id, model)">编辑</u-button>
+              <u-button text size="small" type="primary" @click="openModelEdit(provider.id, model)">{{ t('编辑') }}</u-button>
               <u-button
                 text
                 size="small"
@@ -224,11 +237,11 @@ onActivated(() => {
                 :loading="deletingModelId === model.id"
                 @click="removeAIModel(model)"
               >
-                删除
+                {{ t('删除') }}
               </u-button>
             </div>
           </div>
-          <p v-if="!provider.models.length" class="hint">还没有模型：从 /models 导入或手工添加。</p>
+          <p v-if="!provider.models.length" class="hint">{{ t('还没有模型：从 /models 导入或手工添加。') }}</p>
         </section>
       </div>
     </u-card-content>

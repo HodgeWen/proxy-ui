@@ -90,6 +90,7 @@ func (a *API) saveDNSConfig(cfg singbox.DNSConfig) (singbox.DNSConfig, error) {
 func (a *API) registerDNSAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "get_dns_config",
+		Defer:       true,
 		Description: "查询面板 DNS 配置（与设置页一致：含当前 config、支持的服务器类型 types、解析策略 strategies 及内置预设 presets）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -104,7 +105,8 @@ func (a *API) registerDNSAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "set_dns_config",
+		Name:  "set_dns_config",
+		Defer: true,
 		Description: "保存面板 DNS 配置（双端生效：同时写入服务端 sing-box 与下发给客户端订阅；local 类型不填地址端口；" +
 			"可先调用 get_dns_config 查看内置预设 presets 后微调保存），保存后内核立即按新配置重建",
 		Parameters: toolParams(map[string]any{

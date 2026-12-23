@@ -3,18 +3,20 @@
  *  - confirmText：确认键文案，默认「确认」；动作明确的场景传「删除 / 应用」等动词 */
 import { messageConfirm } from '@veltra/desktop'
 
+import { t } from './i18n'
+
 export async function confirmAction(
   title: string,
   tip: string,
   danger = false,
-  confirmText = '确认',
+  confirmText = t('确认'),
 ): Promise<boolean> {
   const action = await messageConfirm({
     title,
     message: tip,
     confirmButtonText: confirmText,
     confirmButtonType: danger ? 'danger' : 'primary',
-    cancelButtonText: '取消',
+    cancelButtonText: t('取消'),
   }).onClosed
   return action === 'confirm'
 }

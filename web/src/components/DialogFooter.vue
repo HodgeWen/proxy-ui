@@ -2,11 +2,17 @@
 <script setup lang="ts">
 import { UButton } from '@veltra/desktop'
 
-withDefaults(defineProps<{ loading?: boolean; disabled?: boolean; confirmText?: string }>(), { confirmText: '保存' })
+import { t } from '../i18n'
+
+withDefaults(defineProps<{ loading?: boolean; disabled?: boolean; confirmText?: string }>(), {
+  confirmText: undefined,
+})
 defineEmits<{ cancel: []; confirm: [] }>()
 </script>
 
 <template>
-  <u-button text @click="$emit('cancel')">取消</u-button>
-  <u-button type="primary" :loading="loading" :disabled="disabled" @click="$emit('confirm')">{{ confirmText }}</u-button>
+  <u-button text @click="$emit('cancel')">{{ t('取消') }}</u-button>
+  <u-button type="primary" :loading="loading" :disabled="disabled" @click="$emit('confirm')">{{
+    confirmText ?? t('保存')
+  }}</u-button>
 </template>

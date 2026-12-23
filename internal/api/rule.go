@@ -453,6 +453,7 @@ func (a *API) validateRouteFinal(final string) error {
 func (a *API) registerRuleAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_rules",
+		Defer:       true,
 		Description: "列出全部全局路由规则（按生效顺序，含匹配对象 matchType、匹配方式 matchMethod、匹配值、引用的规则集与出站动作）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -460,7 +461,8 @@ func (a *API) registerRuleAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "create_rule",
+		Name:  "create_rule",
+		Defer: true,
 		Description: "创建全局路由规则（追加到规则末尾）。matchType 为匹配对象：domain 域名 / ip IP / rule_set 规则集；" +
 			"域名需给出 matchMethod（exact/suffix/keyword/regex）与 value；IP 固定 cidr + value；规则集只给 ruleSetId。" +
 			"注意：规则自上而下匹配，海外域名规则应排在 geoip-cn 之前（可用 reorder_rules 调整顺序）",
@@ -482,6 +484,7 @@ func (a *API) registerRuleAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "reorder_rules",
+		Defer:       true,
 		Description: "按给定规则 ID 列表重排全局路由规则生效顺序（建议先 list_rules 获取全量规则 ID；注意海外域名规则应排在 geoip-cn 之前避免触发多余本地 DNS 解析）",
 		Parameters: toolParams(map[string]any{
 			"ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "按期望生效顺序排列的规则 ID 列表"},
@@ -499,6 +502,7 @@ func (a *API) registerRuleAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "update_rule",
+		Defer:       true,
 		Description: "按 ID 更新规则；仅更新给出的字段",
 		Parameters: toolParams(map[string]any{
 			"id":          toolProp("integer", "规则 ID"),
@@ -523,6 +527,7 @@ func (a *API) registerRuleAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_rule",
+		Defer:        true,
 		Description:  "按 ID 删除规则（默认内置规则不可删除，可编辑或停用）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "规则 ID")}, "id"),
 		NeedsConfirm: true,
@@ -539,6 +544,7 @@ func (a *API) registerRuleAITools() {
 	})
 	a.ai.Register(ai.Tool{
 		Name:        "get_route_final",
+		Defer:       true,
 		Description: "查询兜底出站设置（未命中任何路由规则的流量走向；空表示内核默认取首个出站）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -547,6 +553,7 @@ func (a *API) registerRuleAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "set_route_final",
+		Defer:       true,
 		Description: "设置兜底出站（未命中任何路由规则的流量走向）；final 为出站 tag：direct、策略组或自定义出站（不能是 block，它不是出站），空串恢复内核默认",
 		Parameters: toolParams(map[string]any{
 			"final": toolProp("string", "出站 tag，空串表示内核默认（首个出站）"),

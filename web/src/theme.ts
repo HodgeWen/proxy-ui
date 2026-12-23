@@ -21,6 +21,8 @@ import {
 import type { ThemeSeries, UITheme } from '@veltra/styles/theme'
 import { ref } from 'vue'
 
+import { t } from './i18n'
+
 /** 13 预设 id → 主题对象（id 即 @veltra/styles/theme 的导出名），浅色 7 套在前、深色 6 套在后 */
 const presets = {
   lightTheme,
@@ -40,7 +42,7 @@ const presets = {
 
 export type PresetId = keyof typeof presets
 
-/** 预设 id → 展示名 */
+/** 预设 id → 展示名（中文源文案即翻译 key） */
 const presetLabels: Record<PresetId, string> = {
   lightTheme: '默认浅色',
   warmPaperTheme: '午后暖纸',
@@ -65,12 +67,15 @@ export interface PresetOption {
   themeObject: UITheme
 }
 
-export const presetOptions: PresetOption[] = (Object.keys(presets) as PresetId[]).map((id) => ({
-  id,
-  label: presetLabels[id],
-  series: presets[id].series,
-  themeObject: presets[id],
-}))
+/** 取当前语言的预设选项；调用方放在 computed 中即可随语言切换更新 */
+export function getPresetOptions(): PresetOption[] {
+  return (Object.keys(presets) as PresetId[]).map((id) => ({
+    id,
+    label: t(presetLabels[id]),
+    series: presets[id].series,
+    themeObject: presets[id],
+  }))
+}
 
 const STORAGE_KEY = 'proxy-ui-theme'
 

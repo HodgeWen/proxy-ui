@@ -1,6 +1,8 @@
 // 统一请求封装：后端 envelope 解包、401 统一跳登录、错误统一 toast。
 import { message } from '@veltra/desktop'
 
+import { t } from '../i18n'
+
 /** 后端统一响应结构 */
 export interface Envelope<T> {
   success: boolean
@@ -74,15 +76,15 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    if (!silent) message.error('网络错误，请检查面板服务是否可达')
-    throw new ApiError(0, '网络错误')
+    if (!silent) message.error(t('网络错误，请检查面板服务是否可达'))
+    throw new ApiError(0, t('网络错误'))
   }
 
   let envelope: Envelope<T>
   try {
     envelope = (await resp.json()) as Envelope<T>
   } catch {
-    if (!silent) message.error(`请求失败（HTTP ${resp.status}）`)
+    if (!silent) message.error(t('请求失败（HTTP {status}）', { status: resp.status }))
     throw new ApiError(resp.status, `HTTP ${resp.status}`)
   }
 

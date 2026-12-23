@@ -24,7 +24,7 @@ import {
   message,
 } from '@veltra/desktop'
 import type { FormExposed } from '@veltra/desktop'
-import { nextTick, onMounted, reactive, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 
 import EmptyState from '../components/EmptyState.vue'
 import DialogFooter from '../components/DialogFooter.vue'
@@ -33,6 +33,7 @@ import ListSurface from '../components/ListSurface.vue'
 import { confirmAction } from '../confirm-action'
 import { dialogStyle } from '../dialog-style'
 import { usePageActionsTarget } from '../embedded-page'
+import { t } from '../i18n'
 import { formatDateTime } from '../utils/format'
 
 const pageActionsTarget = usePageActionsTarget()
@@ -45,14 +46,16 @@ const pageSize = shallowRef(20)
 const total = shallowRef(0)
 let reqSeq = 0
 
-const columns = defineTableColumns([
-  { key: 'name', name: '名称', minWidth: 140 },
-  { key: 'mode', name: '来源', width: 104, align: 'center' },
-  { key: 'domains', name: '域名 / IP', minWidth: 200 },
-  { key: 'expiry', name: '到期时间', minWidth: 210 },
-  { key: 'status', name: '状态', width: 104, align: 'center' },
-  { key: 'actions', name: '操作', width: 130, align: 'center' },
-])
+const columns = computed(() =>
+  defineTableColumns([
+    { key: 'name', name: t('名称'), minWidth: 140 },
+    { key: 'mode', name: t('来源'), width: 104, align: 'center' },
+    { key: 'domains', name: t('域名 / IP'), minWidth: 200 },
+    { key: 'expiry', name: t('到期时间'), minWidth: 210 },
+    { key: 'status', name: t('状态'), width: 104, align: 'center' },
+    { key: 'actions', name: t('操作'), width: 130, align: 'center' },
+  ]),
+)
 
 async function refresh(): Promise<void> {
   const seq = ++reqSeq
@@ -75,10 +78,10 @@ async function refresh(): Promise<void> {
 
 /** 到期状态标签：解析失败 / 已过期 / 即将到期（14 天内）/ 有效 */
 function certStatus(row: Certificate): { label: string; type: 'danger' | 'warning' | 'success' } {
-  if (row.certError || !row.notAfter) return { label: '解析失败', type: 'danger' }
-  if (new Date(row.notAfter).getTime() < Date.now()) return { label: '已过期', type: 'danger' }
-  if ((row.daysLeft ?? 0) <= 14) return { label: '即将到期', type: 'warning' }
-  return { label: '有效', type: 'success' }
+  if (row.certError || !row.notAfter) return { label: t('解析失败'), type: 'danger' }
+  if (new Date(row.notAfter).getTime() < Date.now()) return { label: t('已过期'), type: 'danger' }
+  if ((row.daysLeft ?? 0) <= 14) return { label: t('即将到期'), type: 'warning' }
+  return { label: t('有效'), type: 'success' }
 }
 
 function isExpired(row: Certificate): boolean {
@@ -92,7 +95,9 @@ function expiryText(row: Certificate): string {
   const base = formatDateTime(row.notAfter)
   const days = row.daysLeft
   if (days === null) return base
-  return days >= 0 ? `${base}（剩 ${days} 天）` : `${base}（已过期 ${-days} 天）`
+  return days >= 0
+    ? t('{base}（剩 {days} 天）', { base, days })
+    : t('{base}（已过期 {days} 天）', { base, days: -days })
 }
 
 // ---------- 新增 / 编辑 ----------
@@ -106,7 +111,7 @@ function defaultCertForm() {
     source: 'self' as FormSource,
     domain: '',
     sans: [] as string[],
-    days: 3650,
+    days: 3650 as number | undefined,
     keyType: 'p256' as CertKeyType,
     certPem: '',
     keyPem: '',
@@ -121,17 +126,17 @@ const saving = shallowRef(false)
 const formRef = useTemplateRef<FormExposed>('formRef')
 const form = reactive(defaultCertForm())
 
-const sourceOptions = [
-  { label: '一键自签（推荐自用）', value: 'self' },
-  { label: '上传 / 粘贴 PEM', value: 'managed' },
-  { label: '引用主控本机路径', value: 'path' },
-]
+const sourceOptions = computed(() => [
+  { label: t('一键自签（推荐自用）'), value: 'self' },
+  { label: t('上传 / 粘贴 PEM'), value: 'managed' },
+  { label: t('引用主控本机路径'), value: 'path' },
+])
 
-const keyTypeOptions = [
-  { label: 'ECDSA P-256（推荐：体积小、握手快）', value: 'p256' },
-  { label: 'RSA 2048（兼容老客户端）', value: 'rsa2048' },
-  { label: 'Ed25519（最新，需 TLS 1.3）', value: 'ed25519' },
-]
+const keyTypeOptions = computed(() => [
+  { label: t('ECDSA P-256（推荐：体积小、握手快）'), value: 'p256' },
+  { label: t('RSA 2048（兼容老客户端）'), value: 'rsa2048' },
+  { label: t('Ed25519（最新，需 TLS 1.3）'), value: 'ed25519' },
+])
 
 function openCreate(): void {
   editing.value = null
@@ -168,10 +173,10 @@ async function handleSave(): Promise<void> {
         ...(form.name ? { name: form.name } : {}),
         domain: form.domain.trim(),
         sans: form.sans.map((s) => s.trim()).filter(Boolean),
-        days: form.days,
+        days: form.days ?? 3650,
         keyType: form.keyType,
       })
-      message.success('自签证书已生成，可在入站 TLS 中直接引用')
+      message.success(t('自签证书已生成，可在入站 TLS 中直接引用'))
     } else {
       const payload: CertPayload =
         form.source === 'managed'
@@ -187,7 +192,7 @@ async function handleSave(): Promise<void> {
             }
       if (editing.value) await updateCert(editing.value.id, payload)
       else await createCert(payload)
-      message.success(editing.value ? '证书已更新' : '证书已添加')
+      message.success(editing.value ? t('证书已更新') : t('证书已添加'))
     }
     formVisible.value = false
     await refresh()
@@ -200,16 +205,16 @@ async function handleSave(): Promise<void> {
 
 async function handleDelete(row: Certificate): Promise<void> {
   const ok = await confirmAction(
-    '删除证书',
-    `确认删除证书「${row.name}」吗？被入站 TLS 或 ECH 密钥引用时将无法删除。`,
+    t('删除证书'),
+    t('确认删除证书「{name}」吗？被入站 TLS 或 ECH 密钥引用时将无法删除。', { name: row.name }),
     true,
-    '删除',
+    t('删除'),
   )
   if (!ok) return
   deletingId.value = row.id
   try {
     await deleteCert(row.id)
-    message.success('证书已删除')
+    message.success(t('证书已删除'))
     await refresh()
   } catch {
     // 错误已由请求封装统一提示
@@ -225,29 +230,29 @@ onMounted(refresh)
 <template>
   <Teleport defer :to="pageActionsTarget">
     <!-- 列表为空时主入口由空状态 CTA 承担，保持每屏 primary ≤1 -->
-    <u-button v-if="total > 0" type="primary" @click="openCreate">新增证书</u-button>
+    <u-button v-if="total > 0" type="primary" @click="openCreate">{{ t('新增证书') }}</u-button>
   </Teleport>
 
   <ListSurface :loading="loading">
-    <template #meta>共 {{ total }} 张证书</template>
+    <template #meta>{{ t('共 {total} 张证书', { total }) }}</template>
 
     <u-table :columns="columns" :data="certs" row-key="id" :stripe="false">
       <template #empty>
         <EmptyState
           v-if="!loading"
-          title="暂无证书"
-          description="还没有证书。自用可一键生成自签证书（填域名与有效期即可），有正式证书可上传或引用主控本机路径；远程节点建议上传 PEM 由主控统一下发"
-          cta-text="新增证书"
+          :title="t('暂无证书')"
+          :description="t('还没有证书。自用可一键生成自签证书（填域名与有效期即可），有正式证书可上传或引用主控本机路径；远程节点建议上传 PEM 由主控统一下发')"
+          :cta-text="t('新增证书')"
           @cta="openCreate"
         />
       </template>
       <template #column:mode="{ rowData }">
         <u-tag :type="rowData.mode === 'managed' ? 'success' : 'info'">
-          {{ rowData.mode === 'managed' ? '面板存储' : '主控本机路径' }}
+          {{ rowData.mode === 'managed' ? t('面板存储') : t('主控本机路径') }}
         </u-tag>
       </template>
       <template #column:domains="{ rowData }">
-        <span v-if="rowData.domains?.length" class="cell-domains">{{ rowData.domains.join('、') }}</span>
+        <span v-if="rowData.domains?.length" class="cell-domains">{{ rowData.domains.join(t('、')) }}</span>
         <span v-else class="cell-dim">{{ rowData.certError ? '—' : rowData.certPath }}</span>
       </template>
       <template #column:expiry="{ rowData }">
@@ -260,8 +265,8 @@ onMounted(refresh)
       </template>
       <template #column:actions="{ rowData }">
         <u-action-group :loading="deletingId === rowData.id">
-          <u-action @run="openEdit(rowData as Certificate)">编辑</u-action>
-          <u-action type="danger" @run="handleDelete(rowData as Certificate)">删除</u-action>
+          <u-action @run="openEdit(rowData as Certificate)">{{ t('编辑') }}</u-action>
+          <u-action type="danger" @run="handleDelete(rowData as Certificate)">{{ t('删除') }}</u-action>
         </u-action-group>
       </template>
     </u-table>
@@ -276,114 +281,122 @@ onMounted(refresh)
     </template>
   </ListSurface>
 
-  <u-dialog v-model="formVisible" :title="editing ? `编辑证书 · ${editing.name}` : '新增证书'" :style="dialogStyle(1120)">
+  <u-dialog
+    v-model="formVisible"
+    :title="editing ? t('编辑证书 · {name}', { name: editing.name }) : t('新增证书')"
+    :style="dialogStyle(1120)"
+  >
     <!-- 内容超高时由 UDialog 自带滚动容器接管，header / footer 常驻 -->
     <u-form ref="formRef" :model="form" :cols="1" label-width="112px">
-      <FormGroupCard title="基本信息">
+      <FormGroupCard :title="t('基本信息')">
         <u-form-item
-          label="名称"
+          :label="t('名称')"
           field="name"
-          :rules="form.source === 'self' && !editing ? undefined : { required: '请输入名称' }"
-          :tips="form.source === 'self' && !editing ? '证书备注名，供入站 TLS 引用时识别；留空取主域名' : '证书备注名，供入站 TLS 引用时识别'"
+          :rules="form.source === 'self' && !editing ? undefined : { required: t('请输入名称') }"
+          :tips="
+            form.source === 'self' && !editing
+              ? t('证书备注名，供入站 TLS 引用时识别；留空取主域名')
+              : t('证书备注名，供入站 TLS 引用时识别')
+          "
         >
-          <u-input v-model="form.name" placeholder="证书备注名" />
+          <u-input v-model="form.name" :placeholder="t('证书备注名')" />
         </u-form-item>
         <u-form-item
           v-if="!editing"
-          label="来源"
+          :label="t('来源')"
           field="source"
-          tips="一键自签由面板生成并保管（适合自用）；上传/粘贴已有证书 PEM 交面板保管，远程节点会内联下发；主控本机路径只引用主控上的文件，不接管也不检查远程节点文件"
+          :tips="t('一键自签由面板生成并保管（适合自用）；上传/粘贴已有证书 PEM 交面板保管，远程节点会内联下发；主控本机路径只引用主控上的文件，不接管也不检查远程节点文件')"
         >
           <u-select v-model="form.source" :options="sourceOptions" />
         </u-form-item>
       </FormGroupCard>
 
       <!-- 一键自签（仅新增） -->
-      <FormGroupCard v-if="!editing && form.source === 'self'" title="自签参数">
+      <FormGroupCard v-if="!editing && form.source === 'self'" :title="t('自签参数')">
         <u-form-item
-          label="主域名"
+          :label="t('主域名')"
           field="domain"
-          :rules="{ required: '请输入主域名' }"
-          tips="作为证书 CN 与首个 SAN；客户端连接入站时使用的域名需与之一致"
+          :rules="{ required: t('请输入主域名') }"
+          :tips="t('作为证书 CN 与首个 SAN；客户端连接入站时使用的域名需与之一致')"
         >
-          <u-input v-model="form.domain" placeholder="如 example.com" />
+          <u-input v-model="form.domain" :placeholder="t('如 example.com')" />
         </u-form-item>
         <u-form-item
-          label="有效期"
+          :label="t('有效期')"
           field="days"
-          :rules="{ required: '请输入有效期天数' }"
-          tips="自签证书需要手动轮换，自用建议一次给足（默认 10 年）；1-36500 天"
+          :rules="{ required: t('请输入有效期天数') }"
+          :tips="t('自签证书需要手动轮换，自用建议一次给足（默认 10 年）；1-36500 天')"
         >
-          <u-number-input v-model="form.days" :min="1" :max="36500" placeholder="天数（默认 3650）" />
+          <u-number-input v-model="form.days" :min="1" :max="36500" :placeholder="t('天数（默认 3650）')" />
         </u-form-item>
         <u-form-item
-          label="附加 SAN"
+          :label="t('附加 SAN')"
           field="sans"
           span="full"
-          tips="额外覆盖的域名或 IP（如 www.example.com、10.0.0.8），可留空；输入后回车添加"
+          :tips="t('额外覆盖的域名或 IP（如 www.example.com、10.0.0.8），可留空；输入后回车添加')"
         >
-          <u-multi-select v-model="form.sans" filterable creatable clearable placeholder="输入域名或 IP 后回车" />
+          <u-multi-select v-model="form.sans" filterable creatable clearable :placeholder="t('输入域名或 IP 后回车')" />
         </u-form-item>
-        <u-form-item label="密钥类型" field="keyType" tips="默认 ECDSA P-256：体积小、握手快；老客户端兼容性有问题时换 RSA 2048">
+        <u-form-item :label="t('密钥类型')" field="keyType" :tips="t('默认 ECDSA P-256：体积小、握手快；老客户端兼容性有问题时换 RSA 2048')">
           <u-select v-model="form.keyType" :options="keyTypeOptions" />
         </u-form-item>
       </FormGroupCard>
 
       <!-- 上传/粘贴 PEM -->
-      <FormGroupCard v-if="form.source === 'managed'" title="证书内容">
+      <FormGroupCard v-if="form.source === 'managed'" :title="t('证书内容')">
         <u-form-item
-          label="证书 PEM"
+          :label="t('证书 PEM')"
           field="certPem"
           span="full"
-          :rules="editing ? undefined : { required: '请粘贴或上传证书 PEM' }"
-          tips="PEM 格式证书全文（-----BEGIN CERTIFICATE----- 开头）；编辑时留空表示仅改名"
+          :rules="editing ? undefined : { required: t('请粘贴或上传证书 PEM') }"
+          :tips="t('PEM 格式证书全文（-----BEGIN CERTIFICATE----- 开头）；编辑时留空表示仅改名')"
         >
           <u-textarea v-model="form.certPem" :rows="4" placeholder="-----BEGIN CERTIFICATE-----" />
           <u-file-picker class="pem-upload" accept=".pem,.crt,.cer,text/plain" @pick="pickPem('certPem', $event)">
-            <u-button>上传证书文件</u-button>
+            <u-button>{{ t('上传证书文件') }}</u-button>
           </u-file-picker>
         </u-form-item>
         <u-form-item
-          label="私钥 PEM"
+          :label="t('私钥 PEM')"
           field="keyPem"
           span="full"
-          :rules="editing ? undefined : { required: '请粘贴或上传私钥 PEM' }"
-          tips="PEM 格式私钥全文（-----BEGIN PRIVATE KEY----- 开头）；填写则需与证书成对替换"
+          :rules="editing ? undefined : { required: t('请粘贴或上传私钥 PEM') }"
+          :tips="t('PEM 格式私钥全文（-----BEGIN PRIVATE KEY----- 开头）；填写则需与证书成对替换')"
         >
           <u-textarea v-model="form.keyPem" :rows="4" placeholder="-----BEGIN PRIVATE KEY-----" />
           <u-file-picker class="pem-upload" accept=".pem,.key,text/plain" @pick="pickPem('keyPem', $event)">
-            <u-button>上传私钥文件</u-button>
+            <u-button>{{ t('上传私钥文件') }}</u-button>
           </u-file-picker>
         </u-form-item>
       </FormGroupCard>
 
       <!-- 引用主控本机路径 -->
-      <FormGroupCard v-if="form.source === 'path'" title="主控本机文件路径">
+      <FormGroupCard v-if="form.source === 'path'" :title="t('主控本机文件路径')">
         <u-form-item
-          label="证书路径"
+          :label="t('证书路径')"
           field="certPath"
           span="full"
-          :rules="editing ? undefined : { required: '请输入证书路径' }"
-          tips="主控服务器上证书文件的绝对路径，内核进程需有读取权限；远程节点入站不能选这里的路径，请在入站 TLS 中直接填写节点本地路径"
+          :rules="editing ? undefined : { required: t('请输入证书路径') }"
+          :tips="t('主控服务器上证书文件的绝对路径，内核进程需有读取权限；远程节点入站不能选这里的路径，请在入站 TLS 中直接填写节点本地路径')"
         >
-          <u-input v-model="form.certPath" placeholder="主控服务器上证书文件绝对路径" />
+          <u-input v-model="form.certPath" :placeholder="t('主控服务器上证书文件绝对路径')" />
         </u-form-item>
         <u-form-item
-          label="私钥路径"
+          :label="t('私钥路径')"
           field="keyPath"
           span="full"
-          :rules="editing ? undefined : { required: '请输入私钥路径' }"
-          tips="主控服务器上私钥文件的绝对路径，与证书路径配套使用"
+          :rules="editing ? undefined : { required: t('请输入私钥路径') }"
+          :tips="t('主控服务器上私钥文件的绝对路径，与证书路径配套使用')"
         >
-          <u-input v-model="form.keyPath" placeholder="主控服务器上私钥文件绝对路径" />
+          <u-input v-model="form.keyPath" :placeholder="t('主控服务器上私钥文件绝对路径')" />
         </u-form-item>
       </FormGroupCard>
     </u-form>
-    <p v-if="editing && form.source === 'managed'" class="pem-hint">留空 PEM 内容表示仅改名；填写则需成对替换。</p>
+    <p v-if="editing && form.source === 'managed'" class="pem-hint">{{ t('留空 PEM 内容表示仅改名；填写则需成对替换。') }}</p>
     <template #footer="{ close }">
       <DialogFooter
         :loading="saving"
-        :confirm-text="!editing && form.source === 'self' ? '生成' : '保存'"
+        :confirm-text="!editing && form.source === 'self' ? t('生成') : t('保存')"
         @cancel="close"
         @confirm="handleSave"
       />

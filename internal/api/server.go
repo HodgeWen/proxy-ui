@@ -485,7 +485,8 @@ func uintParam(c *gin.Context) (uint, bool) {
 // registerServerAITools 注册服务器查询与更新工具。
 func (a *API) registerServerAITools() {
 	a.ai.Register(ai.Tool{
-		Name: "list_servers",
+		Name:  "list_servers",
+		Defer: true,
 		Description: "列出全部服务器：第一行为本机（id=0，host 为本机节点直连地址，detectedIpv6s 为网卡探测到的公网 IPv6），" +
 			"其余为节点模式服务器（含在线状态、版本、内核状态、实时速率、待应用标记与最后错误）",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
@@ -494,7 +495,8 @@ func (a *API) registerServerAITools() {
 		},
 	})
 	a.ai.Register(ai.Tool{
-		Name: "update_server",
+		Name:  "update_server",
+		Defer: true,
 		Description: "更新服务器：id=0 为本机，只接受 host（节点直连地址）与 ipv6（附加 IPv6 入口），只影响订阅导出、不重建内核；" +
 			"远程服务器可改名称、地址、agent 端口与 IPv6，保存后立即向该节点推送配置。地址不能带协议头或端口",
 		Parameters: toolParams(map[string]any{

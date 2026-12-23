@@ -563,6 +563,7 @@ func (a *API) ruleSetSourceOf(setID uint) (*singbox.RuleSetSource, error) {
 func (a *API) registerRuleSetAITools() {
 	a.ai.Register(ai.Tool{
 		Name:        "list_rule_sets",
+		Defer:       true,
 		Description: "列出全部规则集（含 sing-box 与 mihomo 源地址内容项、启用项与是否被规则引用）",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 		Exec: func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -571,6 +572,7 @@ func (a *API) registerRuleSetAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "create_rule_set",
+		Defer:       true,
 		Description: "创建自定义规则集（不能与内置规则集同名；创建后需调用 create_rule_set_item 添加至少一条源地址内容项）",
 		Parameters: toolParams(map[string]any{
 			"name":        toolProp("string", "规则集 tag（字母/数字/下划线/点/短横线）"),
@@ -590,6 +592,7 @@ func (a *API) registerRuleSetAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "update_rule_set",
+		Defer:       true,
 		Description: "按 ID 更新规则集名称与说明（不可重命名为内置规则集名称；名称即内核规则集 tag，保存后立即热应用）",
 		Parameters: toolParams(map[string]any{
 			"id":          toolProp("integer", "规则集 ID"),
@@ -613,6 +616,7 @@ func (a *API) registerRuleSetAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_rule_set",
+		Defer:        true,
 		Description:  "按 ID 删除自定义规则集（内置规则集或仍被路由规则引用的规则集不可删除）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "规则集 ID")}, "id"),
 		NeedsConfirm: true,
@@ -629,6 +633,7 @@ func (a *API) registerRuleSetAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:        "create_rule_set_item",
+		Defer:       true,
 		Description: "为规则集新增内容项（一个规则集只启用一条内容项；enabled=true 时会自动停用同规则集其它项，且启用项必须填写 singBoxUrl(.srs) 以供服务端内核加载）",
 		Parameters: toolParams(map[string]any{
 			"ruleSetId":      toolProp("integer", "规则集 ID"),
@@ -653,7 +658,8 @@ func (a *API) registerRuleSetAITools() {
 		},
 	})
 	a.registerModify(ai.Tool{
-		Name: "update_rule_set_item",
+		Name:  "update_rule_set_item",
+		Defer: true,
 		Description: "按内容项 ID 更新规则集内容项（整块替换：修改前请先调用 list_rule_sets 保留原 remark、singBoxUrl、mihomoUrl、mihomoBehavior 与 enabled；" +
 			"enabled=true 时自动停用同规则集其它项，且启用项必须含 singBoxUrl）",
 		Parameters: toolParams(map[string]any{
@@ -678,6 +684,7 @@ func (a *API) registerRuleSetAITools() {
 	})
 	a.registerModify(ai.Tool{
 		Name:         "delete_rule_set_item",
+		Defer:        true,
 		Description:  "按内容项 ID 删除规则集内容项（每个规则集至少保留一条；删掉启用项时会自动补启最早含 singBoxUrl 的项）",
 		Parameters:   toolParams(map[string]any{"id": toolProp("integer", "内容项 ID")}, "id"),
 		NeedsConfirm: true,

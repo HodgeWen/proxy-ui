@@ -368,7 +368,8 @@ func (a *API) ruleSetIDsByName(names ...string) (map[string]uint, error) {
 // registerDefaultRoutingAITools 注册恢复默认路由配置的 AI 工具。
 func (a *API) registerDefaultRoutingAITools() {
 	a.registerModify(ai.Tool{
-		Name: "reset_default_rules",
+		Name:  "reset_default_rules",
+		Defer: true,
 		Description: "将内置默认分流规则（国内直连 + 海外代理 + 广告拦截）、内置规则集默认源、默认 proxy 策略组与兜底出站恢复默认状态。" +
 			"不会删除或重置用户自行新增的路由规则、自定义规则集与其它策略组",
 		Parameters:   map[string]any{"type": "object", "properties": map[string]any{}},

@@ -7,6 +7,7 @@ import { computed, nextTick, reactive, useTemplateRef, watch } from 'vue'
 import type { DNSRule } from '../../api/dns'
 import DialogFooter from '../../components/DialogFooter.vue'
 import { dialogStyle } from '../../dialog-style'
+import { t } from '../../i18n'
 
 const visible = defineModel<boolean>('visible', { default: false })
 const props = defineProps<{
@@ -49,12 +50,15 @@ const previewText = computed(() => {
   const suffix = splitValues(form.domainSuffix)
   const exact = splitValues(form.domain)
   const keyword = splitValues(form.domainKeyword)
-  if (suffix.length) parts.push(`后缀 ${suffix.join('、')}`)
-  if (exact.length) parts.push(`精确 ${exact.join('、')}`)
-  if (keyword.length) parts.push(`关键字 ${keyword.join('、')}`)
-  const target = form.server || '指定服务器'
-  if (!parts.length) return `填写至少一项域名条件后：命中的查询 → 交给 ${target} 解析`
-  return `命中 ${parts.join(' 或 ')} 的域名查询 → 交给 ${target} 解析`
+  if (suffix.length) parts.push(t('后缀 {values}', { values: suffix.join(t('、')) }))
+  if (exact.length) parts.push(t('精确 {values}', { values: exact.join(t('、')) }))
+  if (keyword.length) parts.push(t('关键字 {values}', { values: keyword.join(t('、')) }))
+  const target = form.server || t('指定服务器')
+  if (!parts.length) return t('填写至少一项域名条件后：命中的查询 → 交给 {target} 解析', { target })
+  return t('命中 {conditions} 的域名查询 → 交给 {target} 解析', {
+    conditions: parts.join(t(' 或 ')),
+    target,
+  })
 })
 
 watch(visible, (open) => {
@@ -81,56 +85,60 @@ async function handleConfirm(): Promise<void> {
 </script>
 
 <template>
-  <u-dialog v-model="visible" :title="editing ? '编辑 DNS 分流规则' : '新增 DNS 分流规则'" :style="dialogStyle(560)">
+  <u-dialog
+    v-model="visible"
+    :title="editing ? t('编辑 DNS 分流规则') : t('新增 DNS 分流规则')"
+    :style="dialogStyle(560)"
+  >
     <u-form ref="formRef" :model="form" :cols="1" label-width="96px">
       <u-form-item
-        label="目标服务器"
+        :label="t('目标服务器')"
         field="server"
         :rules="{
-          required: '请选择目标 DNS 服务器',
+          required: t('请选择目标 DNS 服务器'),
           validator: (value: string) =>
-            value && !serverTags.includes(value) ? '目标服务器不在当前服务器列表中' : '',
+            value && !serverTags.includes(value) ? t('目标服务器不在当前服务器列表中') : '',
         }"
-        tips="命中条件的域名查询将交给该服务器解析"
+        :tips="t('命中条件的域名查询将交给该服务器解析')"
       >
         <u-select
           v-model="form.server"
           :options="serverOptions"
           :text="form.server || undefined"
           :clearable="false"
-          placeholder="选择 DNS 服务器"
+          :placeholder="t('选择 DNS 服务器')"
           filterable
         />
       </u-form-item>
 
       <u-form-item
-        label="域名后缀"
+        :label="t('域名后缀')"
         field="domainSuffix"
         :rules="{
-          validator: () => (hasAnyCondition() ? '' : '域名后缀、精确域名、域名关键字至少填写一项'),
+          validator: () => (hasAnyCondition() ? '' : t('域名后缀、精确域名、域名关键字至少填写一项')),
         }"
-        tips="匹配该后缀及其所有子域；多个值用英文逗号分隔，如 cn, szyzh.cc"
+        :tips="t('匹配该后缀及其所有子域；多个值用英文逗号分隔，如 cn, szyzh.cc')"
       >
-        <u-input v-model="form.domainSuffix" placeholder="如 cn, szyzh.cc（多个用英文逗号分隔）" clearable />
+        <u-input v-model="form.domainSuffix" :placeholder="t('如 cn, szyzh.cc（多个用英文逗号分隔）')" clearable />
       </u-form-item>
 
-      <u-form-item label="精确域名" field="domain" tips="只匹配填写的完整域名本身，不含子域；多个值用英文逗号分隔">
-        <u-input v-model="form.domain" placeholder="如 www.qq.com" clearable />
+      <u-form-item :label="t('精确域名')" field="domain" :tips="t('只匹配填写的完整域名本身，不含子域；多个值用英文逗号分隔')">
+        <u-input v-model="form.domain" :placeholder="t('如 www.qq.com')" clearable />
       </u-form-item>
 
       <u-form-item
-        label="域名关键字"
+        :label="t('域名关键字')"
         field="domainKeyword"
-        tips="域名包含该词即命中（Clash nameserver-policy 仅支持含点域名片段，纯关键字仅 sing-box 生效）"
+        :tips="t('域名包含该词即命中（Clash nameserver-policy 仅支持含点域名片段，纯关键字仅 sing-box 生效）')"
       >
-        <u-input v-model="form.domainKeyword" placeholder="如 taobao" clearable />
+        <u-input v-model="form.domainKeyword" :placeholder="t('如 taobao')" clearable />
       </u-form-item>
     </u-form>
 
     <div class="preview">{{ previewText }}</div>
 
     <template #footer="{ close }">
-      <DialogFooter confirm-text="确定" @cancel="close" @confirm="handleConfirm" />
+      <DialogFooter :confirm-text="t('确定')" @cancel="close" @confirm="handleConfirm" />
     </template>
   </u-dialog>
 </template>

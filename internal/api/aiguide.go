@@ -143,7 +143,8 @@ func (a *API) registerGuideAITools() {
 		topicIDs = append(topicIDs, g.ID)
 	}
 	a.ai.Register(ai.Tool{
-		Name: "get_config_guide",
+		Name:  "get_config_guide",
+		Defer: true,
 		Description: "获取 proxy-ui 新版面板各项配置的最佳实践与常见坑点指南（涵盖 Cloudflare CDN 中转/优选 IP、七大入站协议与更新陷阱、" +
 			"IPv6 双栈防风控与直连地址、路由规则顺序与规则集、DNS 预设、TLS 证书）。配置复杂功能前建议先查阅对应主题",
 		Parameters: toolParams(map[string]any{
@@ -179,7 +180,8 @@ func (a *API) registerGuideAITools() {
 		},
 	})
 	a.ai.Register(ai.Tool{
-		Name: "diagnose_config",
+		Name:  "diagnose_config",
+		Defer: true,
 		Description: "对当前面板全部配置执行实时避坑体检：检查内核运行/回滚状态、聚合构建报错、所有启用入站的弱配置与 Cloudflare CDN 坑点、" +
 			"节点离线/版本不一致/配置待应用、无用户入站、证书解析与过期、面板套 CDN 缺失本机直连地址风险、IPv6 入口与 DNS 策略匹配、规则顺序（geoip-cn 早于海外域名）、" +
 			"规则集缺失 singBoxUrl、策略组循环或混入 direct、兜底出站悬空及订阅用户异常",

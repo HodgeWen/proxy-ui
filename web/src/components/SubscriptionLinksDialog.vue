@@ -9,6 +9,7 @@ import { computed, shallowRef, watch } from 'vue'
 import { subscriptionLink } from '../api/subscription'
 import type { SubscriptionToken } from '../api/subscription'
 import { dialogStyle } from '../dialog-style'
+import { t } from '../i18n'
 import { copyText } from '../utils/clipboard'
 
 const visible = defineModel<boolean>('visible', { default: false })
@@ -21,21 +22,21 @@ const formats = computed(() => {
   return [
     {
       key: 'auto',
-      label: '自动适配',
+      label: t('自动适配'),
       link: subscriptionLink(raw),
-      tip: '扫码导入时自动识别客户端。使用 sing-box 时，请先将内核升级到 1.14 或更高版本。',
+      tip: t('扫码导入时自动识别客户端。使用 sing-box 时，请先将内核升级到 1.14 或更高版本。'),
     },
     {
       key: 'singbox',
       label: 'sing-box',
       link: subscriptionLink(raw, 'singbox'),
-      tip: '导入或刷新订阅前，请确认客户端的 sing-box 内核为 1.14 或更高版本。旧版内核无法加载并发 DNS 规则。',
+      tip: t('导入或刷新订阅前，请确认客户端的 sing-box 内核为 1.14 或更高版本。旧版内核无法加载并发 DNS 规则。'),
     },
     {
       key: 'clash',
       label: 'clash / mihomo',
       link: subscriptionLink(raw, 'clash'),
-      tip: '适合 Clash / mihomo（Clash.Meta）系客户端。',
+      tip: t('适合 Clash / mihomo（Clash.Meta）系客户端。'),
     },
   ]
 })
@@ -62,9 +63,9 @@ const qrSVG = computed(() => {
 const blockedReasons = computed(() => {
   const reasons: string[] = []
   if (!token) return reasons
-  if (token.revoked) reasons.push('该订阅用户已停用，链接已失效')
-  if (token.expired) reasons.push('订阅已到期，客户端拉取订阅返回 403')
-  if (token.overQuota) reasons.push('流量配额已用尽，客户端拉取订阅返回 403')
+  if (token.revoked) reasons.push(t('该订阅用户已停用，链接已失效'))
+  if (token.expired) reasons.push(t('订阅已到期，客户端拉取订阅返回 403'))
+  if (token.overQuota) reasons.push(t('流量配额已用尽，客户端拉取订阅返回 403'))
   return reasons
 })
 </script>
@@ -72,7 +73,7 @@ const blockedReasons = computed(() => {
 <template>
   <u-dialog
     v-model="visible"
-    :title="`订阅链接 · ${token?.name || '未命名'}`"
+    :title="t('订阅链接 · {name}', { name: token?.name || t('未命名') })"
     :style="dialogStyle(560)"
   >
     <template v-if="token">
@@ -80,8 +81,8 @@ const blockedReasons = computed(() => {
         v-if="blockedReasons.length"
         class="blocked"
         type="warning"
-        title="该链接当前不可用"
-        :description="blockedReasons.join('；')"
+        :title="t('该链接当前不可用')"
+        :description="blockedReasons.join(t('；'))"
         show-icon
       />
 
@@ -90,7 +91,7 @@ const blockedReasons = computed(() => {
       <div v-if="activeTab" class="tab-panel">
         <div class="link-head">
           <code class="link-value">{{ activeTab.link }}</code>
-          <u-button size="small" text type="primary" @click="copyText(activeTab.link)">复制</u-button>
+          <u-button size="small" text type="primary" @click="copyText(activeTab.link)">{{ t('复制') }}</u-button>
         </div>
         <div class="qr">
           <!-- etiket 生成的订阅二维码 SVG（内容为面板自身链接，可信） -->
@@ -102,7 +103,7 @@ const blockedReasons = computed(() => {
     </template>
 
     <template #footer="{ close }">
-      <u-button type="primary" @click="close()">关闭</u-button>
+      <u-button type="primary" @click="close()">{{ t('关闭') }}</u-button>
     </template>
   </u-dialog>
 </template>

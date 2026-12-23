@@ -8,6 +8,7 @@ import { computed, nextTick, onUnmounted, shallowRef, useTemplateRef, watch } fr
 import { fetchServerLogs } from '../api/server'
 import type { KernelLogLine } from '../api/server'
 import { dialogStyle } from '../dialog-style'
+import { t } from '../i18n'
 import { formatDateTime } from '../utils/format'
 import EmptyState from './EmptyState.vue'
 
@@ -21,7 +22,9 @@ const logs = shallowRef<KernelLogLine[]>([])
 const loading = shallowRef(false)
 const logBox = useTemplateRef<HTMLElement>('logBox')
 
-const title = computed(() => (props.serverName ? `内核日志 · ${props.serverName}` : '内核日志'))
+const title = computed(() =>
+  props.serverName ? t('内核日志 · {name}', { name: props.serverName }) : t('内核日志'),
+)
 
 let timer: ReturnType<typeof setInterval> | undefined
 let inflight = false
@@ -81,11 +84,11 @@ onUnmounted(stop)
     <template #default="{ maximized }">
       <div class="log-panel" :style="{ height: maximized ? '100%' : 'calc(90vh - 150px)' }">
         <div class="toolbar">
-          <span class="note">最近 500 行，打开期间每 5 秒自动刷新</span>
-          <u-button size="small" :loading="loading" @click="refresh(true)">刷新</u-button>
+          <span class="note">{{ t('最近 500 行，打开期间每 5 秒自动刷新') }}</span>
+          <u-button size="small" :loading="loading" @click="refresh(true)">{{ t('刷新') }}</u-button>
         </div>
         <div v-loading="loading && !logs.length" class="log-wrap">
-          <EmptyState v-if="!loading && !logs.length" title="暂无内核日志" />
+          <EmptyState v-if="!loading && !logs.length" :title="t('暂无内核日志')" />
           <div v-else-if="logs.length" ref="logBox" class="code-block kernel-log">
             <div v-for="(item, index) in logs" :key="index" class="kernel-log-line">
               <span class="kernel-log-time">{{ formatDateTime(item.time) }}</span>

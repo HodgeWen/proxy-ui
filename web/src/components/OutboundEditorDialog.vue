@@ -18,7 +18,8 @@ import { createOutbound, updateOutbound } from '../api/outbound'
 import type { Outbound, OutboundPayload } from '../api/outbound'
 import { confirmAction } from '../confirm-action'
 import { dialogStyle } from '../dialog-style'
-import { DEFAULT_TYPE, TYPE_NOTES, typeOptions } from '../outbound-type-notes'
+import { t } from '../i18n'
+import { DEFAULT_TYPE, getTypeNotes, typeOptions } from '../outbound-type-notes'
 import DialogFooter from './DialogFooter.vue'
 import FormGroupCard from './FormGroupCard.vue'
 
@@ -44,22 +45,31 @@ const advancedCollapsed = shallowRef(true)
 const cheatsheetCollapsed = shallowRef(true)
 const form = reactive(defaultOutboundForm())
 
+const typeNotes = computed(() => getTypeNotes())
+
 /** 当前类型的场景说明（未知类型回落到通用说明） */
 const typeTips = computed(
-  () => TYPE_NOTES[form.type]?.scene ?? '出站协议类型；下拉含常见类型，也可输入其它 sing-box 出站类型',
+  () =>
+    typeNotes.value[form.type]?.scene ??
+    t('出站协议类型；下拉含常见类型，也可输入其它 sing-box 出站类型'),
 )
 
 /** 当前类型的必填附加字段提示（无样例需求的类型说明「填服务器即可」） */
 const requiredText = computed(() => {
-  const note = TYPE_NOTES[form.type]
+  const note = typeNotes.value[form.type]
   if (!note) return ''
-  if (note.required === '无') return `${form.type} 没有必填的附加字段，填好服务器与端口即可保存`
-  return `${form.type} 还需在下方高级选项的附加配置里填：${note.required}`
+  if (note.required === t('无')) {
+    return t('{type} 没有必填的附加字段，填好服务器与端口即可保存', { type: form.type })
+  }
+  return t('{type} 还需在下方高级选项的附加配置里填：{required}', {
+    type: form.type,
+    required: note.required,
+  })
 })
 
 /** 当前类型的附加配置样例文本（无样例的类型不展示） */
 const typeSampleText = computed(() => {
-  const sample = TYPE_NOTES[form.type]?.sample
+  const sample = typeNotes.value[form.type]?.sample
   return sample ? JSON.stringify(sample, null, 2) : ''
 })
 
@@ -68,7 +78,12 @@ async function fillSample(): Promise<void> {
   const text = typeSampleText.value
   if (!text) return
   if (form.extraJson.trim() && form.extraJson.trim() !== text) {
-    const ok = await confirmAction('填入样例', '附加配置里已有内容，填入样例会覆盖当前内容，确认继续吗？', false, '覆盖填入')
+    const ok = await confirmAction(
+      t('填入样例'),
+      t('附加配置里已有内容，填入样例会覆盖当前内容，确认继续吗？'),
+      false,
+      t('覆盖填入'),
+    )
     if (!ok) return
   }
   form.extraJson = text
@@ -79,9 +94,11 @@ function validateExtra(value: string): string {
   if (!value.trim()) return ''
   try {
     const parsed = JSON.parse(value)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? '' : '附加配置须为 JSON 对象'
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? ''
+      : t('附加配置须为 JSON 对象')
   } catch {
-    return '附加配置 JSON 不合法'
+    return t('附加配置 JSON 不合法')
   }
 }
 
@@ -118,7 +135,7 @@ async function handleSave(): Promise<void> {
     const payload: OutboundPayload = { name: form.name, type: form.type, config }
     if (editing) await updateOutbound(editing.id, payload)
     else await createOutbound(payload)
-    message.success(editing ? '出站已更新' : '出站已创建')
+    message.success(editing ? t('出站已更新') : t('出站已创建'))
     visible.value = false
     emit('saved')
   } catch {
@@ -132,63 +149,73 @@ async function handleSave(): Promise<void> {
 <template>
   <u-dialog
     v-model="visible"
-    :title="editing ? `编辑出站 · ${editing.name}` : '新建自定义出站'"
+    :title="editing ? t('编辑出站 · {name}', { name: editing.name }) : t('新建自定义出站')"
     :style="dialogStyle(1120)"
   >
     <!-- 内容超高时由 UDialog 自带滚动容器接管，header / footer 常驻 -->
     <u-form ref="formRef" :model="form" :cols="1" label-width="92px">
-      <FormGroupCard title="基础配置">
+      <FormGroupCard :title="t('基础配置')">
         <u-form-item
-          label="名称"
+          :label="t('名称')"
           field="name"
-          :rules="{ required: '请输入名称' }"
-          tips="出站 tag，供路由规则与策略组引用；需与其它出站、策略组名不重复"
+          :rules="{ required: t('请输入名称') }"
+          :tips="t('出站 tag，供路由规则与策略组引用；需与其它出站、策略组名不重复')"
         >
-          <u-input v-model="form.name" placeholder="出站 tag，供规则引用" clearable />
+          <u-input v-model="form.name" :placeholder="t('出站 tag，供规则引用')" clearable />
         </u-form-item>
-        <u-form-item label="类型" field="type" :rules="{ required: '请选择类型' }" :tips="typeTips">
-          <u-select v-model="form.type" :options="typeOptions" placeholder="选择或输入出站类型" filterable creatable />
+        <u-form-item :label="t('类型')" field="type" :rules="{ required: t('请选择类型') }" :tips="typeTips">
+          <u-select
+            v-model="form.type"
+            :options="typeOptions"
+            :placeholder="t('选择或输入出站类型')"
+            filterable
+            creatable
+          />
         </u-form-item>
         <!-- 当前类型的必填附加字段提示：让用户知道只填服务器还不够 -->
         <p v-if="requiredText" class="type-required">{{ requiredText }}</p>
         <u-form-item
-          label="服务器"
+          :label="t('服务器')"
           field="server"
-          tips="远端代理服务器地址（域名或 IP）；wireguard 的对端地址在附加配置 peers 里，此处可留空"
+          :tips="t('远端代理服务器地址（域名或 IP）；wireguard 的对端地址在附加配置 peers 里，此处可留空')"
         >
-          <u-input v-model="form.server" placeholder="远端服务器地址" clearable />
+          <u-input v-model="form.server" :placeholder="t('远端服务器地址')" clearable />
         </u-form-item>
-        <u-form-item label="服务器端口" field="serverPort" tips="远端代理服务器端口，1-65535；按协议常见值如 443 / 8388">
+        <u-form-item
+          :label="t('服务器端口')"
+          field="serverPort"
+          :tips="t('远端代理服务器端口，1-65535；按协议常见值如 443 / 8388')"
+        >
           <u-number-input v-model="form.serverPort" :min="1" :max="65535" />
         </u-form-item>
       </FormGroupCard>
 
-      <FormGroupCard v-model:collapsed="advancedCollapsed" title="高级选项">
+      <FormGroupCard v-model:collapsed="advancedCollapsed" :title="t('高级选项')">
         <u-form-item
-          label="附加配置"
+          :label="t('附加配置')"
           field="extraJson"
           span="full"
-          tips="JSON 对象，与服务器地址一起合并进出站配置（如密码、UUID、传输层等协议字段），下方有当前类型的字段样例"
+          :tips="t('JSON 对象，与服务器地址一起合并进出站配置（如密码、UUID、传输层等协议字段），下方有当前类型的字段样例')"
           :rules="{ validator: validateExtra }"
         >
-          <u-textarea v-model="form.extraJson" :rows="6" placeholder='例如 { "password": "..." }' />
+          <u-textarea v-model="form.extraJson" :rows="6" :placeholder='t("例如 { \"password\": \"...\" }")' />
         </u-form-item>
         <!-- 当前类型的附加字段样例：可折叠预览、一键填入（已填内容先确认再覆盖） -->
         <div v-if="typeSampleText" class="extra-sample">
           <div class="extra-sample-head">
-            <span>{{ form.type }} 附加字段样例（按实际服务端参数修改占位值）</span>
-            <u-button size="small" @click="fillSample">填入样例</u-button>
+            <span>{{ t('{type} 附加字段样例（按实际服务端参数修改占位值）', { type: form.type }) }}</span>
+            <u-button size="small" @click="fillSample">{{ t('填入样例') }}</u-button>
           </div>
           <pre class="code-block">{{ typeSampleText }}</pre>
         </div>
       </FormGroupCard>
 
       <!-- 每种类型适合什么场景：默认折叠，选型时展开对照 -->
-      <FormGroupCard v-model:collapsed="cheatsheetCollapsed" title="类型速查（每种类型适合什么）">
+      <FormGroupCard v-model:collapsed="cheatsheetCollapsed" :title="t('类型速查（每种类型适合什么）')">
         <dl class="type-cheatsheet">
           <div v-for="opt in typeOptions" :key="opt.value" class="type-cheatsheet-row">
             <dt>{{ opt.label }}</dt>
-            <dd>{{ TYPE_NOTES[opt.value]?.scene }}</dd>
+            <dd>{{ typeNotes[opt.value]?.scene }}</dd>
           </div>
         </dl>
       </FormGroupCard>

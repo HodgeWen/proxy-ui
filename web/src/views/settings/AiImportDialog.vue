@@ -8,6 +8,7 @@ import { fetchAIUpstreamModels, importAIModels } from '../../api/ai'
 import type { AiUpstreamModel } from '../../api/ai'
 import EmptyState from '../../components/EmptyState.vue'
 import { dialogStyle } from '../../dialog-style'
+import { t } from '../../i18n'
 
 const visible = defineModel<boolean>('visible', { default: false })
 const { providerId, existingIds } = defineProps<{
@@ -23,7 +24,11 @@ const selected = shallowRef<string[]>([])
 
 const options = computed(() =>
   upstreamModels.value.map((m) => ({
-    label: existingIds.has(m.id) ? `${m.id}（已存在）` : m.ownedBy ? `${m.id}（${m.ownedBy}）` : m.id,
+    label: existingIds.has(m.id)
+      ? t('{id}（已存在）', { id: m.id })
+      : m.ownedBy
+        ? t('{id}（{owner}）', { id: m.id, owner: m.ownedBy })
+        : m.id,
     value: m.id,
   })),
 )
@@ -51,7 +56,7 @@ async function handleConfirm(): Promise<void> {
   saving.value = true
   try {
     const { imported } = await importAIModels(providerId, selected.value)
-    message.success(`已导入 ${imported} 个模型（已存在的自动跳过）`)
+    message.success(t('已导入 {count} 个模型（已存在的自动跳过）', { count: imported }))
     visible.value = false
     emit('saved')
   } catch {
@@ -63,30 +68,30 @@ async function handleConfirm(): Promise<void> {
 </script>
 
 <template>
-  <u-dialog v-model="visible" title="从 /models 导入模型" :style="dialogStyle(560)">
-    <EmptyState v-if="fetching" title="正在从供应商 /models 拉取…" />
+  <u-dialog v-model="visible" :title="t('从 /models 导入模型')" :style="dialogStyle(560)">
+    <EmptyState v-if="fetching" :title="t('正在从供应商 /models 拉取…')" />
     <template v-else-if="upstreamModels.length">
       <u-multi-select
         v-model="selected"
         :options="options"
         filterable
-        placeholder="搜索并多选要导入的模型"
+        :placeholder="t('搜索并多选要导入的模型')"
         class="import-select"
       />
-      <p class="hint">已存在的模型 id 会自动跳过；导入后可在模型列表里补推理等级与上下文窗口。</p>
+      <p class="hint">{{ t('已存在的模型 id 会自动跳过；导入后可在模型列表里补推理等级与上下文窗口。') }}</p>
     </template>
     <EmptyState
       v-else
       :icon="TriangleAlert"
-      title="拉取失败或没有可用模型"
-      description="请确认供应商接口地址与 API Key 可用后重试"
-      cta-text="重试"
+      :title="t('拉取失败或没有可用模型')"
+      :description="t('请确认供应商接口地址与 API Key 可用后重试')"
+      :cta-text="t('重试')"
       @cta="loadUpstream"
     />
     <template #footer="{ close }">
-      <u-button text @click="close()">取消</u-button>
+      <u-button text @click="close()">{{ t('取消') }}</u-button>
       <u-button type="primary" :disabled="!selected.length" :loading="saving" @click="handleConfirm">
-        导入所选（{{ selected.length }}）
+        {{ t('导入所选（{count}）', { count: selected.length }) }}
       </u-button>
     </template>
   </u-dialog>

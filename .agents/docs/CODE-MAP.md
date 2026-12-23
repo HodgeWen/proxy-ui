@@ -1,6 +1,6 @@
 # 代码地图
 
-> 内核以库形式内嵌（`github.com/sagernet/sing-box v1.14.9`），构建需带 `with_v2ray_api` 等标签，详见 `.agents/docs/SPEC-core-embedded.md`。
+> 内核以库形式内嵌（`github.com/sagernet/sing-box v1.14.10`），构建需带 `with_v2ray_api` 等标签，详见 `.agents/docs/SPEC-core-embedded.md`。
 
 ## 树
 
@@ -16,7 +16,7 @@ proxy-ui/
 │   ├── singbox/          # 内置内核：连接层配置模型与协议映射、多用户凭据生成与 users 渲染、路由规则与规则集、DNS 模型与预设、配置聚合（BuildConfig）、进程内实例生命周期（manager.go：Start 失败回滚 lastGood、Apply 配置未变则跳过重建、统计端口按实例动态分配）、统计采集与落库拆分（collector.go 每秒差分 user/inbound 与日志事件为 Delta；stats.go Recorder 汇总本机与各节点增量、5 分钟桶、5 秒单事务落库、失败重试不丢数）、配置哈希（ConfigHash）
 │   ├── subscription/     # 订阅导出：按 token 取用户在各入站的身份→客户端节点（按入站所属服务器取 host / ipv6：本机 server_host 回落请求 Host，远程用 Server.Host / IPv6；中转覆盖与 Cloudflare CDN 开关处理）、策略组/规则映射（成员留空自动包含全部用户节点；显式指定成员时严格按成员下发：入站 / direct / 策略组）、sing-box 与 mihomo 双格式渲染（含 DNS 段、IPv6 支持与 rule-providers）、配额/到期拒绝、匿名端点、面板内预览（按订阅用户 ID，跳过校验）
 │   ├── update/           # 面板与节点自身更新：GitHub Releases 版本查询、下载校验、二进制替换与同 PID 重启（主控经 server 接口、节点经 agent 触发）
-│   └── ai/               # AI 多供应商/多模型配置存取、上游 /models 拉取、@veltra/ai transport 元数据、按供应商 SSE 对话代理、面板工具注册表
+│   └── ai/               # AI 多供应商/多模型配置存取、上游 /models 拉取、@veltra/ai transport 元数据、按供应商 SSE 对话代理、面板工具注册表（defer 延迟加载标记）
 ├── README.md             # 运行说明：一句话介绍、界面截图、一键安装（自动下载最新版）/ 手动安装、首次向导（一次性设置码）、架构、开发构建、许可证
 ├── CHANGELOG.md          # 发行变更日志（按版本记录面向使用者的变更）
 ├── Makefile              # dev/dev-api/dev-web/run/build/test/clean（已内置内核构建标签）
@@ -27,7 +27,7 @@ proxy-ui/
 │   ├── build.sh          # 一键构建：前端 + linux/amd64、darwin/arm64 交叉编译（禁 CGO，含内置内核标签）；产出 bin/checksums.txt，dirty 树默认拒绝（ALLOW_DIRTY=1 放行）
 │   ├── install.sh        # linux systemd 安装脚本：自动下载最新版并校验 SHA256，可传本地二进制；支持 install / node <key> [port] / status / uninstall（面板与节点两个 unit）
 │   └── release.sh        # Go 应用公开发版入口脚本（检查、门禁、--dry-run、提交 CHANGELOG 并推送分支与附注 tag）
-└── web/                  # Vue3 SPA（独立 npm 包，bun + Vite）
+└── web/                  # Vue3 SPA（独立 npm 包，bun + Vite+）
     ├── dist/             # 前端构建产物（go:embed 嵌入）
     ├── public/           # 原样拷进构建产物根的静态文件：站点图标 favicon.svg 及其 32px PNG 回退（Safari 不支持 SVG 站点图标）
     └── src/
@@ -35,7 +35,8 @@ proxy-ui/
         ├── stores/       # Pinia：auth
         ├── views/        # 向导（一次性设置码）/登录（共用 AuthShell 品牌认证外壳）/仪表盘（服务器在线数/离线/待应用汇总，点击进服务器页；实时速率与 60 秒曲线，用户统计，分时流量/时段热力，服务器流量排名且点击联动过滤入站趋势，入站趋势与入站稳定性）/入站（分页列表，服务器列与筛选带离线标识，保存远程入站后自动探测端口，用户数只读）/服务器（ServersView，本机固定在首行 + 远程节点：在线/版本/内核/pending/延迟、进入时一次性加载、手动检测节点速度、创建后同弹框展示接入命令并轮询上线信息、日志、更新、重置密钥、删除）/出站/证书（分页列表，一键自签、上传/粘贴 PEM、路径引用，到期倒计时）/规则（按对象分四 tab：路由规则/规则集/策略组/兜底与默认）/订阅用户（分页列表 + 配额用量；「服务器设置」入口跳服务器页；链接弹框按格式分 tab 带各自二维码；双格式配置预览弹框；勾选入站按服务器分组展示）/设置（拆分为 settings/ 四个平级 tab：账号/面板更新/AI/DNS；DNS 采用三卡分块 + 表格/弹框维护服务器与规则；主题在底部导航坞按钮的就近气泡面板里选）
         ├── settings/     # 设置页四个 tab 组件（AccountTab/PanelUpdateTab/AiTab/DnsTab）、AI 弹框（AiProviderDialog/AiModelDialog/AiImportDialog）与 DNS 弹框（DnsServerDialog/DnsRuleDialog）
-        ├── components/   # AppLayout（无侧栏/顶栏：UScroll 内容画布 + 全宽吸附玻璃页头（独立毛玻璃参数、按滚动距离连续收起）/Teleport 动作槽 + 底部悬浮导航坞（页面 / 主题 / 退出）+ 右下角独立 AI 浮动按钮；AI 模式用全屏工作台覆盖经典布局并隐藏 Dock，由浮动按钮双向切换；跨页入口经 app-navigation 在 AI 模式先切回经典再导航）、AuthShell（登录/向导品牌外壳：主题氛围背景 + 代理路由动效 + 玻璃表单）、BrandLogo（P 形中继标识 + 字标，与站点图标同源）、ListSurface（表格即表面的列表容器：可选工具条 / 加载遮罩 / 底部分页栏，表格无内层边框）、AiWorkspace（AI 浮动按钮进入的全屏 UAiChat 工作台：对话、工具卡片、加载/失败/无供应商三态）、AiPagePanel（读工具映射到复用页面组件的右侧面板内容）、EmbeddedPage（嵌入页头标题/副标题 + 页面级操作槽，内容随侧边面板滚动）、ThemePicker（导航坞主题按钮的就近气泡面板：13 预设迷你界面缩略图网格，点选即时热切换）、ChartCanvas（Chart.js 画布：ResizeObserver、主题换色、卸载销毁）、EmptyState、FormGroupCard、InboundForm、BrutalTuner（Hysteria2 下行 Brutal 一键测速与采用推荐）、OutboundEditorDialog、RuleListCard、RuleSetCard、RuleSetDialog、RuleEditDialog、PolicyGroupCard、RouteDefaultCard、SubscriptionLinksDialog、SubscriptionEditorDialog、SubscriptionPreviewDialog（sing-box/mihomo 双格式只读预览）、KernelLogDialog（本机 / 节点内核日志弹框，传 serverId，仅打开期间轮询）、DialogFooter
+        ├── components/   # AppLayout（无侧栏/顶栏：UScroll 内容画布 + 全宽吸附玻璃页头（独立毛玻璃参数、按滚动距离连续收起）/Teleport 动作槽 + 底部悬浮导航坞（页面 / 主题 / 退出）+ 右下角独立 AI 浮动按钮；AI 模式用全屏工作台覆盖经典布局并隐藏 Dock，由浮动按钮双向切换；跨页入口经 app-navigation 在 AI 模式先切回经典再导航）、AuthShell（登录/向导品牌外壳：主题氛围背景 + 代理路由动效 + 玻璃表单）、BrandLogo（P 形中继标识 + 字标，与站点图标同源）、ListSurface（表格即表面的列表容器：可选工具条 / 加载遮罩 / 底部分页栏，表格无内层边框）、AiWorkspace（AI 浮动按钮进入的全屏 UAiChat 工作台：对话、工具卡片、加载/失败/无供应商三态）、AiPagePanel（读工具映射到复用页面组件的右侧面板内容）、EmbeddedPage（嵌入页头标题/副标题 + 页面级操作槽，内容随侧边面板滚动）、ThemePicker（导航坞主题按钮的就近气泡面板：13 预设迷你界面缩略图网格，点选即时热切换）、LanguagePicker（导航坞语言按钮气泡面板，四种界面语言即时切换）、ChartCanvas（Chart.js 画布：ResizeObserver、主题换色、卸载销毁）、EmptyState、FormGroupCard、InboundForm、BrutalTuner（Hysteria2 下行 Brutal 一键测速与采用推荐）、OutboundEditorDialog、RuleListCard、RuleSetCard、RuleSetDialog、RuleEditDialog、PolicyGroupCard、RouteDefaultCard、SubscriptionLinksDialog、SubscriptionEditorDialog、SubscriptionPreviewDialog（sing-box/mihomo 双格式只读预览）、KernelLogDialog（本机 / 节点内核日志弹框，传 serverId，仅打开期间轮询）、DialogFooter
+        ├── i18n/         # 轻量多语言（简体中文 / 英文 / 俄语 / 法语）：中文源文案作 key 的扁平词典 + t() 插值 + 语言持久化与 html lang 同步；messages/ 存三份译文
         ├── composables/  # useEnabledOverride（USwitch 失败不下刷 workaround，多列表/卡片共用）
         ├── utils/        # format.ts（formatBytes/formatUptime/formatDateTime）、clipboard.ts（copyText）
         ├── brutal-speed.ts # Hysteria2 浏览器测速（固定 speed.cloudflare.com 流式采样）与下行推荐启发式
@@ -92,4 +93,4 @@ graph TD
 - **分时与健康度**：`GET /api/stats/traffic-series` 按 `scope=total|inbound` 聚合 `traffic_buckets`，`GET /api/stats/inbound-health` 聚合 `inbound_event_buckets`；都是 5 分钟落库、30 天保留，前端按浏览器时区对齐小时/6 小时桶
 - **保存即热应用**：任一写 handler 落库成功后调 `api.applyKernelConfig`（`applyMu` 串行化）→ 本机 `buildKernelConfig(0)` 聚合入站+用户/出站/规则/DNS，各远程服务器并发 `buildKernelConfig(serverID)` → 本机 `core.CheckConfig` + `core.Apply`（配置未变跳过；失败由 Manager 回滚 `lastGood`），远程 `hub.Apply` 同步 PUT 配置（节点侧校验/应用/失败回滚）→ 任一服务器失败时 `applyThenOK` 仍写成功响应、msg 按「本机: …；服务器名: …」携带原因（前端 `request()` 对非 ok msg 弹警告；数据保留），本机失败置 `pendingChanges`、远程 pending 由 Hub 记录，仪表盘/服务器页常驻黄条直到应用成功。不存在「应用配置」接口与按钮
 - **DNS 双端生效**：设置页保存到 `SettingDNS` → `BuildConfig` 与 `RenderSingBox` 共用 `DNSConfig.JSON` 生成并发查询和直连域名规则，分别设置 `route.default_domain_resolver`。`RenderClash` 根据分流策略决定能否省略 `direct-nameserver` 以复用缓存
-- **AI 工具调用**：前端 `@veltra/ai` 编排工具循环 → POST `/api/ai/tools/call` → api 按名回落业务模块 → 结果回灌模型；对话本体按供应商经 `/api/ai/providers/:id/chat` 代理上游 SSE（transport 元数据来自 `GET /api/ai/transport`）
+- **AI 工具调用**：后端 `ai.Tool` 全部标记 `defer` 延迟加载；前端 `@veltra/ai` 顶层仅暴露 `search_tools` 与 `call_tool` 元工具，模型按需检索 Schema 后经 `call_tool` 下发 → POST `/api/ai/tools/call` → api 按名回落业务模块 → 结果回灌模型；对话本体按供应商经 `/api/ai/providers/:id/chat` 代理上游 SSE（transport 元数据来自 `GET /api/ai/transport`）

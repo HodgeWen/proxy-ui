@@ -1,7 +1,9 @@
 // 路由与守卫：未初始化强制进向导，未登录访问管理页重定向登录页，已初始化后向导页不可达。
+import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { setUnauthorizedHandler } from '../api/http'
+import { locale, t } from '../i18n'
 import AppLayout from '../components/AppLayout.vue'
 import { useAuthStore } from '../stores/auth'
 import CertsView from '../views/CertsView.vue'
@@ -125,6 +127,14 @@ router.beforeEach(async (to) => {
   return to.name === 'login' ? { name: 'dashboard' } : true
 })
 
+function syncDocumentTitle(title?: string): void {
+  document.title = title ? `${t(title)} · proxy-ui` : 'proxy-ui'
+}
+
 router.afterEach((to) => {
-  document.title = to.meta.title ? `${to.meta.title} · proxy-ui` : 'proxy-ui'
+  syncDocumentTitle(to.meta.title)
+})
+
+watch(locale, () => {
+  syncDocumentTitle(router.currentRoute.value.meta.title)
 })
