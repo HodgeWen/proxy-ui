@@ -535,12 +535,12 @@ func TestRenderSingBoxRoute(t *testing.T) {
 		if tag == "cf-doh" || tag == "google-doh" {
 			remoteDetours[tag] = srv["detour"]
 		}
-		if tag == "ali-doh" || tag == "dnspod-doh" {
+		if tag == "ali-doh" || tag == "dnspod-doh" || tag == "ali-h3" {
 			if _, hasDetour := srv["detour"]; hasDetour {
-				t.Errorf("国内直连 DoH %s 不应写入 detour 字段: %v", tag, srv)
+				t.Errorf("国内直连加密 DNS %s 不应写入 detour 字段: %v", tag, srv)
 			}
 			if _, hasDR := srv["domain_resolver"]; hasDR {
-				t.Errorf("纯 IP 国内直连 DoH %s 无需 domain_resolver: %v", tag, srv)
+				t.Errorf("纯 IP 国内直连加密 DNS %s 无需 domain_resolver: %v", tag, srv)
 			}
 		}
 	}
@@ -629,9 +629,9 @@ func TestRenderDNSRulePriority(t *testing.T) {
 					remote = append(remote, tag)
 				}
 			}
-			local := []string{"ali-doh", "dnspod-doh"}
+			local := []string{"ali-doh", "dnspod-doh", "ali-h3"}
 			if !slices.Equal(auto, local) || !slices.Equal(geo, local) || !slices.Equal(remote, []string{"cf-doh", "google-doh"}) {
-				t.Errorf("sing-box 双上游分流不符，直连域名 %v，国内规则集 %v，默认 %v", auto, geo, remote)
+				t.Errorf("sing-box 多上游分流不符，直连域名 %v，国内规则集 %v，默认 %v", auto, geo, remote)
 			}
 
 			raw, err := RenderClash(d)
@@ -642,9 +642,9 @@ func TestRenderDNSRulePriority(t *testing.T) {
 			if got := out.NameserverPol["+.pinned.test"]; !slices.Equal(got, []string{tt.addr}) {
 				t.Errorf("Mihomo 手工规则应只使用 %s，得到 %v", tt.addr, got)
 			}
-			cnNS := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"}
+			cnNS := []string{"https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query", "https://223.6.6.6/dns-query#h3=true"}
 			if !slices.Equal(out.NameserverPol["+.auto.test"], cnNS) || !slices.Equal(out.NameserverPol["rule-set:"+singbox.GeoCNTag], cnNS) {
-				t.Errorf("Mihomo 直连域名与国内规则集应保留双 DoH: %v", out.NameserverPol)
+				t.Errorf("Mihomo 直连域名与国内规则集应保留国内加密并发池: %v", out.NameserverPol)
 			}
 			if len(out.Fallback) != 0 || !slices.Equal(out.Nameserver, cnNS) || !slices.Equal(out.DirectNS, cnNS) {
 				t.Errorf("Mihomo 默认与直连上游相同但存在特殊域名策略时，仍应隔离直连解析: %+v", out)

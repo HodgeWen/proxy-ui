@@ -8,6 +8,7 @@ dns:
   enable: true
   ipv6: true
   ipv6-timeout: 100
+  use-system-hosts: false
   cache-algorithm: arc
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
@@ -24,7 +25,33 @@ dns:
     - time.*.edu.cn
     - time.*.apple.com
     - "*.time.edu.cn"
+    - time1.cloud.tencent.com
+    - time1.aliyun.com
+    - time2.aliyun.com
+    - time3.aliyun.com
+    - time4.aliyun.com
+    - time5.aliyun.com
+    - time6.aliyun.com
+    - time7.aliyun.com
+    - time1.apple.com
+    - time2.apple.com
+    - time3.apple.com
+    - time4.apple.com
+    - time5.apple.com
+    - time6.apple.com
+    - time7.apple.com
+    - time1.google.com
+    - time2.google.com
+    - time3.google.com
+    - time4.google.com
     - ntp.*.com
+    - ntp1.aliyun.com
+    - ntp2.aliyun.com
+    - ntp3.aliyun.com
+    - ntp4.aliyun.com
+    - ntp5.aliyun.com
+    - ntp6.aliyun.com
+    - ntp7.aliyun.com
     - +.pool.ntp.org
     - "*.ntp.org.cn"
     - stun.*.*
@@ -37,8 +64,31 @@ dns:
     - music.163.com
     - "*.music.163.com"
     - "*.126.net"
+    - musicapi.taihe.com
+    - music.taihe.com
+    - songsearch.kugou.com
+    - trackercdn.kugou.com
+    - "*.kuwo.cn"
+    - api-jooxtt.sanook.com
+    - api.joox.com
+    - joox.com
     - y.qq.com
     - "*.y.qq.com"
+    - streamoc.music.tc.qq.com
+    - mobileoc.music.tc.qq.com
+    - isure.stream.qqmusic.qq.com
+    - dl.stream.qqmusic.qq.com
+    - aqqmusic.tc.qq.com
+    - amobile.music.tc.qq.com
+    - "*.xiami.com"
+    - music.migu.cn
+    - "*.music.migu.cn"
+    - "*.*.*.srv.nintendo.net"
+    - "*.*.stun.playstation.net"
+    - xbox.*.*.microsoft.com
+    - "*.ipv6.microsoft.com"
+    - "*.*.xboxlive.com"
+    - speedtest.cros.wr.pvp.net
     - rule-set:geosite-cn
   default-nameserver:
     - 223.5.5.5
@@ -46,31 +96,40 @@ dns:
   proxy-server-nameserver:
     - https://223.5.5.5/dns-query
     - https://1.12.12.12/dns-query
+    - "https://223.6.6.6/dns-query#h3=true"
   nameserver:
     - https://223.5.5.5/dns-query
     - https://1.12.12.12/dns-query
+    - "https://223.6.6.6/dns-query#h3=true"
   nameserver-policy:
     +.cn:
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
+      - "https://223.6.6.6/dns-query#h3=true"
     +.qq.com:
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
+      - "https://223.6.6.6/dns-query#h3=true"
     +.baidu.com:
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
+      - "https://223.6.6.6/dns-query#h3=true"
     +.taobao.com:
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
+      - "https://223.6.6.6/dns-query#h3=true"
     +.jd.com:
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
+      - "https://223.6.6.6/dns-query#h3=true"
     +.bilibili.com:
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
+      - "https://223.6.6.6/dns-query#h3=true"
     rule-set:geosite-cn:
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
+      - "https://223.6.6.6/dns-query#h3=true"
 sniffer:
   enable: true
   force-dns-mapping: true

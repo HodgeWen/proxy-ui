@@ -43,10 +43,11 @@ func TestServerDNSRouting(t *testing.T) {
 		{"manual.test", "192.0.2.3"},
 	}
 	// 仅替换上游与规则集数据源，保留 BuildConfig 生成的 DNS 规则、顺序和引用。
-	answers := map[string]string{"dnspod-doh": "192.0.2.1", "google-doh": "192.0.2.2", "ali": "192.0.2.3", "dnspod": "192.0.2.4"}
+	// 让首选 ali-doh 与 dnspod-doh 都不应答，验证第三台 ali-h3 无需等待前两台超时即可返回。
+	answers := map[string]string{"ali-h3": "192.0.2.1", "google-doh": "192.0.2.2", "ali": "192.0.2.3", "dnspod": "192.0.2.4"}
 	servers := cfg.DNS["servers"].([]map[string]any)
 	for i, s := range dns.Servers {
-		if s.Tag == "ali-doh" || s.Tag == "cf-doh" {
+		if s.Tag == "ali-doh" || s.Tag == "dnspod-doh" || s.Tag == "cf-doh" {
 			servers[i] = map[string]any{"type": "udp", "tag": s.Tag, "server": "127.0.0.1", "server_port": silent.LocalAddr().(*net.UDPAddr).Port}
 			continue
 		}
@@ -107,5 +108,24 @@ func TestCustomDNSUpstreamsStaySeparate(t *testing.T) {
 		if r["action"] != "route" || r["server"] != "ali-doh" {
 			t.Fatalf("修改预设服务器后不应将查询同时发给另一台服务器: %v", r)
 		}
+	}
+
+	// 旧预设（不含 ali-h3）仍保留 ali-doh + dnspod-doh 并发。
+	legacy := DefaultDNSConfig()
+	legacy.Servers = legacy.Servers[:0]
+	for _, s := range DefaultDNSConfig().Servers {
+		if s.Tag != aliH3.Tag {
+			legacy.Servers = append(legacy.Servers, s)
+		}
+	}
+	legacyRules := legacy.JSON(nil)["rules"].([]map[string]any)
+	var evaluated []string
+	for _, r := range legacyRules {
+		if suffixes, _ := r["domain_suffix"].([]string); r["action"] == "evaluate" && len(suffixes) == 1 && suffixes[0] == "cn" {
+			evaluated = append(evaluated, r["server"].(string))
+		}
+	}
+	if len(evaluated) != 2 || evaluated[0] != aliDoH.Tag || evaluated[1] != dnsPodDoH.Tag {
+		t.Fatalf("不含 ali-h3 的旧预设应仅并发 ali-doh 与 dnspod-doh，得到 %v", evaluated)
 	}
 }

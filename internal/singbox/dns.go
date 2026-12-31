@@ -81,6 +81,7 @@ type DNSPreset struct {
 var (
 	aliDoH        = DNSServer{Tag: "ali-doh", Type: DNSTypeHTTPS, Server: "223.5.5.5", ServerPort: 443, Path: "/dns-query", Detour: "direct"}
 	dnsPodDoH     = DNSServer{Tag: "dnspod-doh", Type: DNSTypeHTTPS, Server: "1.12.12.12", ServerPort: 443, Path: "/dns-query", Detour: "direct"}
+	aliH3         = DNSServer{Tag: "ali-h3", Type: DNSTypeH3, Server: "223.6.6.6", ServerPort: 443, Path: "/dns-query", Detour: "direct"}
 	cfDoH         = DNSServer{Tag: "cf-doh", Type: DNSTypeHTTPS, Server: "1.1.1.1", ServerPort: 443, Path: "/dns-query"}
 	googleDoH     = DNSServer{Tag: "google-doh", Type: DNSTypeHTTPS, Server: "8.8.8.8", ServerPort: 443, Path: "/dns-query"}
 	domesticRules = []DNSRule{
@@ -95,7 +96,7 @@ func splitDNSConfig(strategy string) DNSConfig {
 		Servers: []DNSServer{
 			{Tag: "ali", Type: DNSTypeUDP, Server: "223.5.5.5", ServerPort: 53},
 			{Tag: "dnspod", Type: DNSTypeUDP, Server: "119.29.29.29", ServerPort: 53},
-			aliDoH, dnsPodDoH, cfDoH, googleDoH,
+			aliDoH, dnsPodDoH, aliH3, cfDoH, googleDoH,
 		},
 		Rules: slices.Clone(domesticRules),
 		Final: cfDoH.Tag,
@@ -115,7 +116,7 @@ var DNSPresets = []DNSPreset{
 	},
 	{
 		ID: DNSPresetAntiPoll, Name: "国内外分流（推荐）",
-		Description: "国内直连域名并发查询阿里与腾讯 DoH，UDP 用于引导解析。海外域名按客户端分流策略解析",
+		Description: "国内直连域名并发查询阿里/腾讯 DoH 与阿里 DoH3，UDP 用于引导解析。海外域名按客户端分流策略解析",
 		Config:      splitDNSConfig(StrategyPreferIPv4),
 	},
 	{
@@ -154,13 +155,23 @@ func (s DNSServer) IsDirectEncrypted() bool {
 	return false
 }
 
-// DomesticDoHBackup 只为未改动的国内预设规则返回第二台并发查询的 DoH 服务器。
-func (d *DNSConfig) DomesticDoHBackup(rule DNSRule) (DNSServer, bool) {
-	return dnsPodDoH, slices.Contains(domesticRules, rule) && d.hasDomesticDoHPair()
+// DomesticDoHBackups 只为未改动的国内预设规则返回参与并发查询的备用加密 DNS 服务器。
+func (d *DNSConfig) DomesticDoHBackups(rule DNSRule) []DNSServer {
+	if !slices.Contains(domesticRules, rule) {
+		return nil
+	}
+	return d.domesticDoHBackups()
 }
 
-func (d *DNSConfig) hasDomesticDoHPair() bool {
-	return slices.Contains(d.Servers, aliDoH) && slices.Contains(d.Servers, dnsPodDoH)
+func (d *DNSConfig) domesticDoHBackups() []DNSServer {
+	if !slices.Contains(d.Servers, aliDoH) || !slices.Contains(d.Servers, dnsPodDoH) {
+		return nil
+	}
+	backups := []DNSServer{dnsPodDoH}
+	if slices.Contains(d.Servers, aliH3) {
+		backups = append(backups, aliH3)
+	}
+	return backups
 }
 
 // RemoteDoHBackup 只为预设的默认海外 DoH 返回第二台并发查询的服务器。

@@ -333,7 +333,7 @@ func TestDNSPresets(t *testing.T) {
 				}
 			}
 		}
-		for _, wantHost := range []string{"223.5.5.5", "119.29.29.29", "1.12.12.12"} {
+		for _, wantHost := range []string{"223.5.5.5", "223.6.6.6", "119.29.29.29", "1.12.12.12"} {
 			if !contains(servers, wantHost) {
 				t.Errorf("预设 %s 缺少国内 DNS %s: %v", pid, wantHost, servers)
 			}

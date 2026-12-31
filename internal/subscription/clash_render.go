@@ -247,7 +247,8 @@ type clashRuleProvider struct {
 	Proxy    string `yaml:"proxy,omitempty"` // 经由代理组下载（避免直连 GitHub 失败）
 }
 
-// clashDefaultFakeIPFilter fake-ip 模式下必须回落真实 IP 的本地、校时、STUN、系统探测与常见音乐客户端域名。
+// clashDefaultFakeIPFilter fake-ip 模式下必须回落真实 IP 的本地、校时、STUN、系统探测、主机联机与常见音乐域名。
+// 已由通配符覆盖的条目（如 time.*.com、ntp.*.com、+.pool.ntp.org）不重复列举。
 var clashDefaultFakeIPFilter = []string{
 	"*.lan",
 	"*.local",
@@ -260,7 +261,33 @@ var clashDefaultFakeIPFilter = []string{
 	"time.*.edu.cn",
 	"time.*.apple.com",
 	"*.time.edu.cn",
+	"time1.cloud.tencent.com",
+	"time1.aliyun.com",
+	"time2.aliyun.com",
+	"time3.aliyun.com",
+	"time4.aliyun.com",
+	"time5.aliyun.com",
+	"time6.aliyun.com",
+	"time7.aliyun.com",
+	"time1.apple.com",
+	"time2.apple.com",
+	"time3.apple.com",
+	"time4.apple.com",
+	"time5.apple.com",
+	"time6.apple.com",
+	"time7.apple.com",
+	"time1.google.com",
+	"time2.google.com",
+	"time3.google.com",
+	"time4.google.com",
 	"ntp.*.com",
+	"ntp1.aliyun.com",
+	"ntp2.aliyun.com",
+	"ntp3.aliyun.com",
+	"ntp4.aliyun.com",
+	"ntp5.aliyun.com",
+	"ntp6.aliyun.com",
+	"ntp7.aliyun.com",
 	"+.pool.ntp.org",
 	"*.ntp.org.cn",
 	"stun.*.*",
@@ -273,14 +300,57 @@ var clashDefaultFakeIPFilter = []string{
 	"music.163.com",
 	"*.music.163.com",
 	"*.126.net",
+	"musicapi.taihe.com",
+	"music.taihe.com",
+	"songsearch.kugou.com",
+	"trackercdn.kugou.com",
+	"*.kuwo.cn",
+	"api-jooxtt.sanook.com",
+	"api.joox.com",
+	"joox.com",
 	"y.qq.com",
 	"*.y.qq.com",
+	"streamoc.music.tc.qq.com",
+	"mobileoc.music.tc.qq.com",
+	"isure.stream.qqmusic.qq.com",
+	"dl.stream.qqmusic.qq.com",
+	"aqqmusic.tc.qq.com",
+	"amobile.music.tc.qq.com",
+	"*.xiami.com",
+	"music.migu.cn",
+	"*.music.migu.cn",
+	"*.*.*.srv.nintendo.net",
+	"*.*.stun.playstation.net",
+	"xbox.*.*.microsoft.com",
+	"*.ipv6.microsoft.com",
+	"*.*.xboxlive.com",
+	"speedtest.cros.wr.pvp.net",
 }
 
-// clashFallbackFilter mihomo fallback-filter 配置：按 GeoIP 判断是否采用 fallback 响应。
+// clashFallbackFilter mihomo fallback-filter 配置：按 GeoIP、保留/虚假 IP 段与常见境外域名决定是否采用 fallback 响应。
 type clashFallbackFilter struct {
-	GeoIP     bool   `yaml:"geoip"`
-	GeoIPCode string `yaml:"geoip-code"`
+	GeoIP     bool     `yaml:"geoip"`
+	GeoIPCode string   `yaml:"geoip-code"`
+	IPCIDR    []string `yaml:"ipcidr,omitempty"`
+	Domain    []string `yaml:"domain,omitempty"`
+}
+
+var clashDefaultFallbackIPCIDR = []string{
+	"240.0.0.0/4",
+	"0.0.0.0/32",
+	"127.0.0.1/32",
+}
+
+var clashDefaultFallbackDomains = []string{
+	"+.google.com",
+	"+.facebook.com",
+	"+.twitter.com",
+	"+.youtube.com",
+	"+.xn--ngstr-lra8j.com",
+	"+.google.cn",
+	"+.googleapis.cn",
+	"+.googleapis.com",
+	"+.gvt1.com",
 }
 
 // clashDNSRouteHints 路由规则对 DNS 分流渲染的影响（由规则集引用、自定义直连域名与兜底出站推导出）。
@@ -297,6 +367,7 @@ type clashDNS struct {
 	Enable             bool                 `yaml:"enable"`
 	IPv6               bool                 `yaml:"ipv6"`
 	IPv6Timeout        int                  `yaml:"ipv6-timeout,omitempty"`
+	UseSystemHosts     bool                 `yaml:"use-system-hosts"`
 	CacheAlgorithm     string               `yaml:"cache-algorithm,omitempty"`
 	EnhancedMode       string               `yaml:"enhanced-mode"`
 	FakeIPRange        string               `yaml:"fake-ip-range"`
@@ -409,7 +480,12 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		// 仅黑名单模式（兜底直连）启用 fallback 防污染；白名单模式（兜底代理）下非 CN 域名直接交远端节点解析
 		if !hints.finalIsProxy {
 			out.Fallback = append([]string(nil), remoteNS...)
-			out.FallbackFilter = &clashFallbackFilter{GeoIP: true, GeoIPCode: "CN"}
+			out.FallbackFilter = &clashFallbackFilter{
+				GeoIP:     true,
+				GeoIPCode: "CN",
+				IPCIDR:    slices.Clone(clashDefaultFallbackIPCIDR),
+				Domain:    slices.Clone(clashDefaultFallbackDomains),
+			}
 		}
 	} else {
 		if d.Final != "" {
@@ -437,9 +513,11 @@ func clashDNSOf(d *singbox.DNSConfig, proxyGroup string, clientTags map[string]b
 		// 指向远程加密 DNS（非直连国内加密 DNS）的规则同样需附带 #proxyGroup，避免在墙内直连 1.1.1.1/8.8.8.8 被阻断
 		serverAddr := clashDNSServerAddr(srv, proxyGroup, !srv.IsDirectEncrypted(), clientTags)
 		targets := []string{serverAddr}
-		// 预设规则使用双 DoH。手工指定的加密 DNS 保持单独查询，公网明文规则仍优先使用加密池。
-		if backup, ok := d.DomesticDoHBackup(r); ok {
-			targets = append(targets, clashDNSServer(backup))
+		// 预设规则使用国内多上游并发。手工指定的加密 DNS 保持单独查询，公网明文规则仍优先使用加密池。
+		if backups := d.DomesticDoHBackups(r); len(backups) > 0 {
+			for _, backup := range backups {
+				targets = append(targets, clashDNSServer(backup))
+			}
 		} else if useSplitDNS && !srv.IsEncrypted() && slices.Contains(publicDomesticNS, serverAddr) {
 			targets = preferredPublicDomestic
 		}

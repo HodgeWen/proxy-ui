@@ -24,8 +24,8 @@ func (d *DNSConfig) rulesJSON(directRules []RuleEntry) []map[string]any {
 		if len(match) == 0 {
 			continue
 		}
-		if backup, ok := d.DomesticDoHBackup(r); ok {
-			rules = appendDNSRace(rules, match, r.Server, backup.Tag)
+		if backups := d.DomesticDoHBackups(r); len(backups) > 0 {
+			rules = appendDNSRace(rules, match, raceTags(r.Server, backups)...)
 		}
 		match["action"], match["server"] = "route", r.Server
 		rules = append(rules, match)
@@ -60,8 +60,10 @@ func (d *DNSConfig) rulesJSON(directRules []RuleEntry) []map[string]any {
 			}
 		}
 		addDirect := func(match map[string]any) {
-			if target == aliDoH.Tag && d.hasDomesticDoHPair() {
-				rules = appendDNSRace(rules, match, target, dnsPodDoH.Tag)
+			if target == aliDoH.Tag {
+				if backups := d.domesticDoHBackups(); len(backups) > 0 {
+					rules = appendDNSRace(rules, match, raceTags(target, backups)...)
+				}
 			}
 			match["action"], match["server"] = "route", target
 			rules = append(rules, match)
@@ -101,16 +103,25 @@ func (d *DNSConfig) directDNSTarget() string {
 	return target
 }
 
-// appendDNSRace 用 sing-box 1.14 的两次 evaluate 并发查询，优先返回首个成功响应。
-// 两者都失败时由紧随的原 route 或 dns.final 处理，国内域名不会继续落入海外规则。
-func appendDNSRace(rules []map[string]any, match map[string]any, primary, secondary string) []map[string]any {
+func raceTags(primary string, backups []DNSServer) []string {
+	tags := make([]string, 0, 1+len(backups))
+	tags = append(tags, primary)
+	for _, s := range backups {
+		tags = append(tags, s.Tag)
+	}
+	return tags
+}
+
+// appendDNSRace 用 sing-box 1.14 的多次 evaluate 并发查询，优先返回首个成功响应。
+// 全部失败时由紧随的原 route 或 dns.final 处理，国内域名不会继续落入海外规则。
+func appendDNSRace(rules []map[string]any, match map[string]any, servers ...string) []map[string]any {
 	prefix := "dns-" + strconv.Itoa(len(rules)) + "-"
-	for _, server := range []string{primary, secondary} {
+	for _, server := range servers {
 		query := maps.Clone(match)
 		query["action"], query["server"], query["tag"] = "evaluate", server, prefix+server
 		rules = append(rules, query)
 	}
-	for _, server := range []string{primary, secondary} {
+	for _, server := range servers {
 		rules = append(rules, map[string]any{
 			"action": "respond", "match_response": prefix + server, "response_rcode": "NOERROR", "race": true,
 		})
