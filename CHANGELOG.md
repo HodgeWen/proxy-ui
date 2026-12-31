@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1 (2026-12-31)
+
+### 新增
+
+- 「国内外分流（推荐）」与「双栈 IPv6 优先」DNS 预设新增阿里 DoH3（`223.6.6.6`，`h3`），与阿里和腾讯 DoH 并发查询国内直连域名（sing-box 并发发起三路查询取首个成功响应，Mihomo 输出 `https://223.6.6.6/dns-query#h3=true`）；不含该服务器的历史预设保持双 DoH 并发。
+
+### 变更
+
+- Clash / Mihomo 订阅显式设置 `dns.use-system-hosts: false`，避免混用系统 hosts 导致分流解析结果异常。
+- Clash / Mihomo 订阅扩充默认 `fake-ip-filter`，补充阿里云、苹果、腾讯、Google 校时域名，酷狗、酷我、QQ 音乐、咪咕、虾米、JOOX、太合音乐域名，以及 Nintendo、PlayStation、Xbox 联机域名；黑名单模式 `fallback-filter` 增加保留/虚假 IP 段（`240.0.0.0/4`、`0.0.0.0/32`、`127.0.0.1/32`）与常见境外域名（Google、Facebook、Twitter、YouTube 等）。
+- 升级前端运行时依赖：`@veltra/ai` 3.1.0、`chart.js` 4.6.4、`vue-router` 5.7.7。
+
 ## 0.4.0 (2026-12-23)
 
 ### 新增
